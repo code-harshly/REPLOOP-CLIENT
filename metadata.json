@@ -1,0 +1,6 @@
+{
+  "name": "Reploop - Fitness & Diet Tracker",
+  "description": "Offline-first, data-dense workout and diet tracker for serious lifters.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

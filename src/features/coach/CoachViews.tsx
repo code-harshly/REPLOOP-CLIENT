@@ -1,0 +1,446 @@
+import React, { useState, useEffect, useRef } from 'react';
+import {
+  View,
+  Text,
+  ScrollView,
+  Image,
+  Pressable,
+  TextInput,
+  Modal,
+  Dimensions,
+  StyleSheet,
+  ActivityIndicator,
+} from 'react-native';
+import {
+  Star,
+  CheckCircle2,
+  MessageCircle,
+  UserPlus,
+  MapPin,
+  X,
+  ShieldCheck,
+  Search,
+} from 'lucide-react-native';
+import { useTheme } from '../../theme/tokens';
+import { BottomSheet } from '../../components/ui/Modals';
+import { Button } from '../../components/ui/BasicComponents';
+import { localDb } from '../../db/localDb';
+import { WorkoutSession } from '../../types';
+
+export interface Coach {
+  id: string;
+  name: string;
+  title: string;
+  rating: number;
+  reviewsCount: number;
+  avatar: string;
+  bio: string;
+  specialties: string[];
+  experience: string;
+  location: string;
+  followers: string;
+  successRate: string;
+  philosophy: string;
+}
+
+const EXPERT_COACHES: Coach[] = [
+  {
+    id: 'c1',
+    name: 'Marcus Vance',
+    title: 'Strength & Hypertrophy Specialist',
+    rating: 4.9,
+    reviewsCount: 128,
+    avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=800&auto=format&fit=crop',
+    bio: 'Former collegiate athlete and IFBB Pro coach with 10+ years helping lifters break through plateaus and build dense muscle mass.',
+    specialties: ['Hypertrophy', 'Powerbuilding', 'Overload'],
+    experience: '10 Years Exp',
+    location: 'Austin, TX',
+    followers: '24.5K',
+    successRate: '98%',
+    philosophy: 'Volume, recovery, and relentless execution of compound movements.',
+  },
+  {
+    id: 'c2',
+    name: 'Elena Rostova',
+    title: 'Powerlifting & Biomechanics Coach',
+    rating: 5.0,
+    reviewsCount: 94,
+    avatar: 'https://images.unsplash.com/photo-1517838277536-f5f99be501cd?q=80&w=800&auto=format&fit=crop',
+    bio: 'National powerlifting champion and strength coach. Specializing in injury-free squat, bench, and deadlift optimization.',
+    specialties: ['Powerlifting', 'Barbell Mechanics', 'Mobility'],
+    experience: '8 Years Exp',
+    location: 'Denver, CO',
+    followers: '19.2K',
+    successRate: '99%',
+    philosophy: 'Technique is the ultimate gateway to superhuman strength.',
+  },
+  {
+    id: 'c3',
+    name: 'Jordan Lee',
+    title: 'Sports Nutritionist & Fat Loss Expert',
+    rating: 4.8,
+    reviewsCount: 156,
+    avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?q=80&w=800&auto=format&fit=crop',
+    bio: 'MS in Nutrition Science. Helping busy professionals shred body fat while retaining peak gym performance.',
+    specialties: ['Macro Coaching', 'Body Recomp', 'Metabolic'],
+    experience: '7 Years Exp',
+    location: 'Miami, FL',
+    followers: '31.8K',
+    successRate: '97%',
+    philosophy: 'Sustainable nutrition without starvation or losing your social life.',
+  },
+  {
+    id: 'c4',
+    name: 'Maya Lin',
+    title: 'Functional & Athletic Conditioning',
+    rating: 4.9,
+    reviewsCount: 112,
+    avatar: 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?q=80&w=800&auto=format&fit=crop',
+    bio: 'CrossFit regional athlete and endurance coach. Focused on bulletproofing joints and building unmatched work capacity.',
+    specialties: ['Conditioning', 'Agility', 'Core Stability'],
+    experience: '6 Years Exp',
+    location: 'Seattle, WA',
+    followers: '15.4K',
+    successRate: '96%',
+    philosophy: 'True fitness means being capable in any physical domain.',
+  },
+];
+
+export const CoachScreen: React.FC = () => {
+  const { tokens } = useTheme();
+  const [selectedCoach, setSelectedCoach] = useState<Coach | null>(null);
+  const [isConnected, setIsConnected] = useState<Record<string, boolean>>({});
+  const [searchQuery, setSearchQuery] = useState('');
+
+  const handleToggleConnect = (coachId: string) => {
+    setIsConnected((prev) => ({
+      ...prev,
+      [coachId]: !prev[coachId],
+    }));
+  };
+
+  const filteredCoaches = EXPERT_COACHES.filter(
+    (coach) =>
+      coach.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      coach.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      coach.specialties.some((s) => s.toLowerCase().includes(searchQuery.toLowerCase())) ||
+      coach.location.toLowerCase().includes(searchQuery.toLowerCase())
+  );
+
+  return (
+    <View className="flex-1 p-4 pb-32">
+      <ScrollView showsVerticalScrollIndicator={false}>
+        {/* Header */}
+        <View className="mb-6">
+          <Text className="text-2xl font-black" style={{ color: tokens.textPrimary }}>
+            Expert Coaches
+          </Text>
+          <Text className="text-sm mt-1" style={{ color: tokens.textSecondary }}>
+            Connect with elite trainers and nutritionists.
+          </Text>
+        </View>
+
+        {/* Search */}
+        <View className="relative mb-6">
+          <View className="absolute left-4 top-3.5 z-10">
+            <Search size={18} color={tokens.textDisabled} />
+          </View>
+          <TextInput
+            value={searchQuery}
+            onChangeText={setSearchQuery}
+            placeholder="Search by name or specialty..."
+            placeholderTextColor={tokens.textDisabled}
+            className="w-full pl-11 pr-4 py-3 rounded-2xl border"
+            style={{
+              backgroundColor: tokens.surfaceElevated,
+              borderColor: tokens.border,
+              color: tokens.textPrimary,
+            }}
+          />
+        </View>
+
+        {/* Grid */}
+        {filteredCoaches.length === 0 ? (
+          <View className="items-center py-12 rounded-3xl border border-dashed" style={{ borderColor: tokens.border }}>
+            <Text className="font-bold mb-1" style={{ color: tokens.textPrimary }}>No coaches found</Text>
+            <Text className="text-xs" style={{ color: tokens.textSecondary }}>Try a different keyword.</Text>
+          </View>
+        ) : (
+          <View className="flex-row flex-wrap justify-between">
+            {filteredCoaches.map((coach) => (
+              <CoachCard
+                key={coach.id}
+                coach={coach}
+                isConnected={!!isConnected[coach.id]}
+                onPress={() => setSelectedCoach(coach)}
+                onToggleConnect={() => handleToggleConnect(coach.id)}
+              />
+            ))}
+          </View>
+        )}
+      </ScrollView>
+
+      {/* Modal Detail */}
+      {selectedCoach && (
+        <CoachDetailModal
+          coach={selectedCoach}
+          isConnected={!!isConnected[selectedCoach.id]}
+          onClose={() => setSelectedCoach(null)}
+          onToggleConnect={() => handleToggleConnect(selectedCoach.id)}
+        />
+      )}
+    </View>
+  );
+};
+
+const CoachCard: React.FC<{
+  coach: Coach;
+  isConnected: boolean;
+  onPress: () => void;
+  onToggleConnect: () => void;
+}> = ({ coach, isConnected, onPress, onToggleConnect }) => {
+  const { tokens } = useTheme();
+  const screenWidth = Dimensions.get('window').width;
+  const cardWidth = (screenWidth - 48) / 2;
+
+  return (
+    <Pressable
+      onPress={onPress}
+      className="mb-4 rounded-3xl overflow-hidden border shadow-sm"
+      style={{
+        width: cardWidth,
+        backgroundColor: tokens.surfaceElevated,
+        borderColor: tokens.border,
+      }}
+    >
+      <View className="aspect-[3/4] w-full relative">
+        <Image
+          source={{ uri: coach.avatar }}
+          className="w-full h-full"
+          resizeMode="cover"
+        />
+        <View className="absolute inset-0 bg-black/30" />
+        <View className="absolute top-3 right-3 bg-black/60 px-2 py-1 rounded-full flex-row items-center">
+          <Star size={10} color="#FBBF24" fill="#FBBF24" />
+          <Text className="text-white text-[10px] font-bold ml-1">{coach.rating}</Text>
+        </View>
+        <View className="absolute bottom-3 left-3 right-3">
+          <Text className="text-white text-[10px] opacity-80">{coach.location}</Text>
+          <Text className="text-white font-bold" numberOfLines={1}>{coach.name}</Text>
+        </View>
+      </View>
+
+      <View className="p-3">
+        <Text className="text-[10px] font-bold text-blue-400 mb-1" numberOfLines={1}>
+          {coach.title}
+        </Text>
+        <Pressable
+          onPress={onToggleConnect}
+          className={`py-2 rounded-xl flex-row items-center justify-center ${
+            isConnected ? 'bg-emerald-500/20' : 'bg-blue-600'
+          }`}
+        >
+          {isConnected ? (
+            <CheckCircle2 size={12} color="#10B981" />
+          ) : (
+            <UserPlus size={12} color="white" />
+          )}
+          <Text
+            className={`text-[10px] font-bold ml-1 ${
+              isConnected ? 'text-emerald-500' : 'text-white'
+            }`}
+          >
+            {isConnected ? 'Connected' : 'Connect'}
+          </Text>
+        </Pressable>
+      </View>
+    </Pressable>
+  );
+};
+
+const CoachDetailModal: React.FC<{
+  coach: Coach;
+  isConnected: boolean;
+  onClose: () => void;
+  onToggleConnect: () => void;
+}> = ({ coach, isConnected, onClose, onToggleConnect }) => {
+  const { tokens } = useTheme();
+
+  return (
+    <Modal visible transparent animationType="slide" onRequestClose={onClose}>
+      <View className="flex-1 justify-end">
+        <Pressable className="absolute inset-0 bg-black/70" onPress={onClose} />
+        <View
+          className="w-full rounded-t-[32px] overflow-hidden"
+          style={{ backgroundColor: tokens.surface, height: '85%' }}
+        >
+          <View className="p-5 flex-row items-center justify-between border-b" style={{ borderColor: tokens.border }}>
+            <View className="flex-row items-center">
+              <ShieldCheck size={18} color="#60A5FA" />
+              <Text className="ml-2 font-bold" style={{ color: tokens.textPrimary }}>Verified Profile</Text>
+            </View>
+            <Pressable onPress={onClose} className="p-2 rounded-full" style={{ backgroundColor: tokens.surfaceElevated }}>
+              <X size={16} color={tokens.textSecondary} />
+            </Pressable>
+          </View>
+
+          <ScrollView className="p-5" showsVerticalScrollIndicator={false}>
+            <View className="flex-row mb-6">
+              <Image
+                source={{ uri: coach.avatar }}
+                className="w-24 h-32 rounded-2xl"
+                resizeMode="cover"
+              />
+              <View className="flex-1 ml-4">
+                <View className="flex-row items-center mb-1">
+                  <Text className="text-xl font-bold mr-2" style={{ color: tokens.textPrimary }}>{coach.name}</Text>
+                  <CheckCircle2 size={16} color="#60A5FA" fill="rgba(96, 165, 250, 0.2)" />
+                </View>
+                <Text className="text-xs font-bold text-blue-400 mb-2">{coach.title}</Text>
+                <View className="flex-row items-center mb-4">
+                  <MapPin size={12} color={tokens.textSecondary} />
+                  <Text className="text-[10px] ml-1 mr-2" style={{ color: tokens.textSecondary }}>{coach.location}</Text>
+                  <Text className="text-[10px]" style={{ color: tokens.textSecondary }}>• {coach.experience}</Text>
+                </View>
+
+                <View className="flex-row gap-2">
+                  <View className="flex-1 items-center p-2 rounded-xl border" style={{ backgroundColor: tokens.surfaceElevated, borderColor: tokens.border }}>
+                    <Text className="text-xs font-bold" style={{ color: tokens.textPrimary }}>{coach.followers}</Text>
+                    <Text className="text-[8px]" style={{ color: tokens.textSecondary }}>Followers</Text>
+                  </View>
+                  <View className="flex-1 items-center p-2 rounded-xl border" style={{ backgroundColor: tokens.surfaceElevated, borderColor: tokens.border }}>
+                    <Text className="text-xs font-bold" style={{ color: tokens.textPrimary }}>{coach.rating}★</Text>
+                    <Text className="text-[8px]" style={{ color: tokens.textSecondary }}>Rating</Text>
+                  </View>
+                </View>
+              </View>
+            </View>
+
+            <View className="mb-6 p-4 rounded-2xl border" style={{ backgroundColor: tokens.surfaceElevated, borderColor: tokens.border }}>
+              <Text className="text-[10px] font-bold uppercase tracking-wider text-blue-400 mb-1">About</Text>
+              <Text className="text-xs leading-relaxed" style={{ color: tokens.textSecondary }}>{coach.bio}</Text>
+            </View>
+
+            <View className="mb-6">
+              <Text className="text-[10px] font-bold uppercase tracking-wider mb-2" style={{ color: tokens.textSecondary }}>Specialties</Text>
+              <View className="flex-row flex-wrap">
+                {coach.specialties.map(s => (
+                  <View key={s} className="mr-2 mb-2 px-3 py-1 rounded-xl border" style={{ backgroundColor: tokens.surfaceElevated, borderColor: tokens.border }}>
+                    <Text className="text-xs" style={{ color: tokens.textPrimary }}>✓ {s}</Text>
+                  </View>
+                ))}
+              </View>
+            </View>
+          </ScrollView>
+
+          <View className="p-5 flex-row gap-3 border-t" style={{ borderColor: tokens.border, backgroundColor: tokens.surfaceElevated }}>
+            <Pressable className="flex-1 py-3 rounded-xl border flex-row items-center justify-center" style={{ backgroundColor: tokens.surface, borderColor: tokens.border }}>
+              <MessageCircle size={16} color={tokens.textPrimary} />
+              <Text className="ml-2 font-bold text-xs" style={{ color: tokens.textPrimary }}>Message</Text>
+            </Pressable>
+            <Pressable
+              onPress={onToggleConnect}
+              className={`flex-1 py-3 rounded-xl flex-row items-center justify-center ${isConnected ? 'bg-emerald-500/20' : 'bg-blue-600'}`}
+            >
+              <UserPlus size={16} color={isConnected ? '#10B981' : 'white'} />
+              <Text className={`ml-2 font-bold text-xs ${isConnected ? 'text-emerald-500' : 'text-white'}`}>
+                {isConnected ? 'Connected' : 'Connect'}
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+      </View>
+    </Modal>
+  );
+};
+
+export const AiChatModal: React.FC<{
+  isOpen: boolean;
+  onClose: () => void;
+}> = ({ isOpen, onClose }) => {
+  const { tokens } = useTheme();
+  const [messages, setMessages] = useState<{ role: 'user' | 'assistant'; content: string }[]>([
+    { role: 'assistant', content: 'Hello! I am your Reploop AI Coach. How can I help you today?' },
+  ]);
+  const [input, setInput] = useState('');
+  const [isLoading, setIsLoading] = useState(false);
+  const scrollRef = useRef<ScrollView>(null);
+
+  const handleSend = async () => {
+    if (!input.trim() || isLoading) return;
+    const userMsg = input.trim();
+    setInput('');
+    setMessages(prev => [...prev, { role: 'user', content: userMsg }]);
+    setIsLoading(true);
+
+    try {
+      const response = await fetch('/api/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ messages: [...messages, { role: 'user', content: userMsg }] }),
+      });
+      const data = await response.json();
+      setMessages(prev => [...prev, { role: 'assistant', content: data.content || 'Error fetching response' }]);
+    } catch (err) {
+      setMessages(prev => [...prev, { role: 'assistant', content: 'Connection error. Please try again.' }]);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  return (
+    <BottomSheet isOpen={isOpen} onClose={onClose} title="AI Coach Assistant">
+      <View style={{ height: Dimensions.get('window').height * 0.6 }}>
+        <ScrollView
+          ref={scrollRef}
+          onContentSizeChange={() => scrollRef.current?.scrollToEnd({ animated: true })}
+          className="flex-1"
+          showsVerticalScrollIndicator={false}
+        >
+          {messages.map((m, i) => (
+            <View key={i} className={`mb-4 flex-row ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+              <View
+                className={`max-w-[80%] px-4 py-3 rounded-2xl ${
+                  m.role === 'user' ? 'bg-blue-600 rounded-tr-none' : 'rounded-tl-none border'
+                }`}
+                style={{
+                  backgroundColor: m.role === 'user' ? undefined : tokens.surfaceElevated,
+                  borderColor: m.role === 'user' ? undefined : tokens.border,
+                }}
+              >
+                <Text style={{ color: m.role === 'user' ? 'white' : tokens.textPrimary }} className="text-xs leading-relaxed">
+                  {m.content}
+                </Text>
+              </View>
+            </View>
+          ))}
+          {isLoading && (
+            <View className="flex-row justify-start mb-4">
+              <View className="px-4 py-3 rounded-2xl rounded-tl-none border" style={{ backgroundColor: tokens.surfaceElevated, borderColor: tokens.border }}>
+                <ActivityIndicator size="small" color={tokens.textSecondary} />
+              </View>
+            </View>
+          )}
+        </ScrollView>
+
+        <View className="flex-row items-center gap-2 pt-4 border-t" style={{ borderColor: tokens.border }}>
+          <TextInput
+            value={input}
+            onChangeText={setInput}
+            placeholder="Ask anything..."
+            placeholderTextColor={tokens.textDisabled}
+            className="flex-1 p-3 rounded-xl border"
+            style={{ backgroundColor: tokens.surfaceElevated, borderColor: tokens.border, color: tokens.textPrimary }}
+          />
+          <Pressable
+            onPress={handleSend}
+            disabled={!input.trim() || isLoading}
+            className="w-12 h-12 rounded-xl bg-blue-600 items-center justify-center opacity-90"
+          >
+            <MessageCircle size={20} color="white" />
+          </Pressable>
+        </View>
+      </View>
+    </BottomSheet>
+  );
+};

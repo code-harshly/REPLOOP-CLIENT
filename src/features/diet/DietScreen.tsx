@@ -1,0 +1,612 @@
+import React, { useState, useEffect, useMemo } from 'react';
+import { View, Text, ScrollView, StyleSheet } from 'react-native';
+import { useTheme } from '../../theme/tokens';
+import {
+  DietProfile,
+  FoodLog,
+  CustomFood,
+  Recipe,
+  MealSlot,
+} from '../../types';
+import { localDb } from '../../db/localDb';
+import { ProgressRing } from '../../components/ui/DataVisuals';
+import {
+  Button,
+  Card,
+  SectionHeader,
+  IconButton,
+  Screen,
+  Input,
+} from '../../components/ui/BasicComponents';
+import { Dialog } from '../../components/ui/Modals';
+import {
+  Plus,
+  Minus,
+  Trash2,
+  ChevronLeft,
+  ChevronRight,
+  Droplet,
+} from 'lucide-react-native';
+
+// Internal subcomponents moved to separate files
+import { AddFoodModal } from './AddFoodModal';
+import { CustomFoodsModal } from './CustomFoodsModal';
+import { RecipeBuilderModal } from './RecipeBuilderModal';
+import { DietOnboardingModal } from './DietOnboardingModal';
+
+export const DietScreen: React.FC = () => {
+  const { tokens } = useTheme();
+  const user = localDb.getUser();
+
+  // Selected date YYYY-MM-DD
+  const [selectedDate, setSelectedDate] = useState(() => new Date().toISOString().slice(0, 10));
+
+  // State
+  const [dietProfile, setDietProfile] = useState<DietProfile | null>(null);
+  const [foodLogs, setFoodLogs] = useState<FoodLog[]>([]);
+  const [waterTotalMl, setWaterTotalMl] = useState<number>(0);
+  const [customFoods, setCustomFoods] = useState<CustomFood[]>([]);
+  const [recipes, setRecipes] = useState<Recipe[]>([]);
+
+  // Modals
+  const [showOnboarding, setShowOnboarding] = useState(false);
+  const [showAddMealModal, setShowAddMealModal] = useState(false);
+  const [showCustomFoodModal, setShowCustomFoodModal] = useState(false);
+  const [showRecipeModal, setShowRecipeModal] = useState(false);
+  const [showWaterEditDialog, setShowWaterEditDialog] = useState(false);
+  const [waterEditInput, setWaterEditInput] = useState('0');
+
+  // Ring display mode: 'remaining' vs 'consumed'
+  const [ringDisplayMode, setRingDisplayMode] = useState<'remaining' | 'consumed'>('remaining');
+
+  // Load from localDb
+  const refreshDietData = () => {
+    setDietProfile(localDb.getDietProfile());
+    setFoodLogs(localDb.getFoodLogs(selectedDate));
+    setWaterTotalMl(localDb.getWaterTotal(selectedDate));
+    setCustomFoods(localDb.getCustomFoods());
+    setRecipes(localDb.getRecipes());
+  };
+
+  useEffect(() => {
+    refreshDietData();
+    const unsub = localDb.subscribe(() => {
+      refreshDietData();
+    });
+    return unsub;
+  }, [selectedDate]);
+
+  // If no diet profile, trigger onboarding
+  useEffect(() => {
+    if (!localDb.getDietProfile()) {
+      setShowOnboarding(true);
+    }
+  }, []);
+
+  // Compute daily totals
+  const dailyTotals = useMemo(() => {
+    return foodLogs.reduce(
+      (acc, log) => {
+        acc.kcal += log.kcal;
+        acc.protein += log.proteinG;
+        acc.carbs += log.carbsG;
+        acc.fat += log.fatG;
+        return acc;
+      },
+      { kcal: 0, protein: 0, carbs: 0, fat: 0 }
+    );
+  }, [foodLogs]);
+
+  // Date nav helpers
+  const handleDateShift = (deltaDays: number) => {
+    const d = new Date(selectedDate);
+    d.setDate(d.getDate() + deltaDays);
+    setSelectedDate(d.toISOString().slice(0, 10));
+  };
+
+  const isToday = selectedDate === new Date().toISOString().slice(0, 10);
+
+  // Water helpers (+500ml quick add / -500ml undo)
+  const handleAddWater = (deltaMl: number) => {
+    const current = localDb.getWaterTotal(selectedDate);
+    const updated = Math.max(0, current + deltaMl);
+    localDb.setWaterTotalForDay(selectedDate, updated);
+  };
+
+  // Grouped logs by meal slot
+  const mealSlots: { id: MealSlot; label: string }[] = [
+    { id: 'breakfast', label: 'Breakfast' },
+    { id: 'lunch', label: 'Lunch' },
+    { id: 'dinner', label: 'Dinner' },
+    { id: 'snack', label: 'Snacks' },
+  ];
+
+  const targetKcal = dietProfile?.calorieTarget || 2400;
+  const targetProtein = dietProfile?.proteinG || 160;
+  const targetCarbs = dietProfile?.carbsG || 240;
+  const targetFat = dietProfile?.fatG || 65;
+
+  const kcalRemaining = targetKcal - dailyTotals.kcal;
+
+  return (
+    <Screen>
+      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+        {/* Date Navigator Header */}
+        <View style={styles.dateHeader}>
+          <View style={styles.dateNav}>
+            <IconButton
+              size="sm"
+              label="Previous Day"
+              icon={<ChevronLeft size={18} color={tokens.textPrimary} />}
+              onPress={() => handleDateShift(-1)}
+            />
+            <Text style={[styles.dateText, { color: tokens.textPrimary }]}>
+              {isToday
+                ? 'Today'
+                : new Date(selectedDate + 'T00:00:00').toLocaleDateString(undefined, {
+                    month: 'short',
+                    day: 'numeric',
+                    weekday: 'short',
+                  })}
+            </Text>
+            <IconButton
+              size="sm"
+              label="Next Day"
+              icon={<ChevronRight size={18} color={tokens.textPrimary} />}
+              onPress={() => handleDateShift(1)}
+            />
+          </View>
+
+          <View style={styles.headerActions}>
+            <Button
+              size="sm"
+              variant="secondary"
+              onPress={() => setShowCustomFoodModal(true)}
+            >
+              Custom
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              onPress={() => setShowRecipeModal(true)}
+            >
+              Library
+            </Button>
+          </View>
+        </View>
+
+        {/* 1. Large Central Calorie Ring */}
+        <Card style={styles.energyCard}>
+          <Text style={[styles.energyLabel, { color: tokens.textSecondary }]}>
+            Energy Balance
+          </Text>
+
+          <ProgressRing
+            size={180}
+            strokeWidth={14}
+            progress={dailyTotals.kcal / (targetKcal || 1)}
+            label={
+              ringDisplayMode === 'remaining'
+                ? `${Math.round(kcalRemaining)}`
+                : `${Math.round(dailyTotals.kcal)}`
+            }
+            sublabel={ringDisplayMode === 'remaining' ? 'Kcal Left' : 'Kcal Consumed'}
+            onPress={() =>
+              setRingDisplayMode(ringDisplayMode === 'remaining' ? 'consumed' : 'remaining')
+            }
+          />
+
+          <View style={styles.energyStats}>
+            <Text style={[styles.energyStatText, { color: tokens.textSecondary }]}>
+              Consumed: <Text style={{ color: tokens.textPrimary, fontWeight: '700' }}>{Math.round(dailyTotals.kcal)}</Text>
+            </Text>
+            <Text style={[styles.energyDivider, { color: tokens.textSecondary }]}>•</Text>
+            <Text style={[styles.energyStatText, { color: tokens.textSecondary }]}>
+              Target: <Text style={{ color: tokens.textPrimary, fontWeight: '700' }}>{targetKcal}</Text>
+            </Text>
+          </View>
+        </Card>
+
+        {/* Add Meal Button */}
+        <Button
+          onPress={() => setShowAddMealModal(true)}
+          fullWidth
+          size="lg"
+          icon={<Plus size={20} color={tokens.onAccent} />}
+          style={styles.addMealButton}
+        >
+          Add Meal
+        </Button>
+
+        {/* 2. Three Smaller Macro Rings */}
+        <View style={styles.macroGrid}>
+          {/* Protein */}
+          <Card style={styles.macroCard}>
+            <Text style={[styles.macroLabel, { color: tokens.textPrimary }]}>Protein</Text>
+            <ProgressRing
+              size={80}
+              strokeWidth={8}
+              progress={dailyTotals.protein / (targetProtein || 1)}
+              label={`${Math.round(dailyTotals.protein)}`}
+              sublabel="g"
+              color={tokens.success}
+            />
+            <Text style={[styles.macroTarget, { color: tokens.textSecondary }]}>
+              Target: {targetProtein}g
+            </Text>
+          </Card>
+
+          {/* Carbs */}
+          <Card style={styles.macroCard}>
+            <Text style={[styles.macroLabel, { color: tokens.textPrimary }]}>Carbs</Text>
+            <ProgressRing
+              size={80}
+              strokeWidth={8}
+              progress={dailyTotals.carbs / (targetCarbs || 1)}
+              label={`${Math.round(dailyTotals.carbs)}`}
+              sublabel="g"
+              color="#0EA5E9"
+            />
+            <Text style={[styles.macroTarget, { color: tokens.textSecondary }]}>
+              Target: {targetCarbs}g
+            </Text>
+          </Card>
+
+          {/* Fat */}
+          <Card style={styles.macroCard}>
+            <Text style={[styles.macroLabel, { color: tokens.textPrimary }]}>Fat</Text>
+            <ProgressRing
+              size={80}
+              strokeWidth={8}
+              progress={dailyTotals.fat / (targetFat || 1)}
+              label={`${Math.round(dailyTotals.fat)}`}
+              sublabel="g"
+              color="#F59E0B"
+            />
+            <Text style={[styles.macroTarget, { color: tokens.textSecondary }]}>
+              Target: {targetFat}g
+            </Text>
+          </Card>
+        </View>
+
+        {/* 3. Water Tracker */}
+        <Card style={styles.waterCard}>
+          <View style={styles.waterInfo}>
+            <View style={[styles.waterIconBox, { backgroundColor: tokens.surfaceElevated, borderColor: tokens.border }]}>
+              <Droplet size={20} color={tokens.accent} />
+            </View>
+            <View>
+              <Text
+                onPress={() => {
+                  setWaterEditInput(String(waterTotalMl));
+                  setShowWaterEditDialog(true);
+                }}
+                style={[styles.waterVolume, { color: tokens.textPrimary }]}
+              >
+                {waterTotalMl} ml
+              </Text>
+              <Text style={[styles.waterHint, { color: tokens.textSecondary }]}>Tap to edit exact</Text>
+            </View>
+          </View>
+
+          <View style={styles.waterActions}>
+            <Button
+              size="sm"
+              variant="secondary"
+              onPress={() => handleAddWater(-500)}
+              disabled={waterTotalMl <= 0}
+              icon={<Minus size={14} color={tokens.textPrimary} />}
+            >
+              500
+            </Button>
+            <Button
+              size="sm"
+              onPress={() => handleAddWater(500)}
+              icon={<Plus size={14} color={tokens.onAccent} />}
+            >
+              500 ml
+            </Button>
+          </View>
+        </Card>
+
+        {/* 4. Meal Groups */}
+        <SectionHeader
+          title="Logged Meals"
+          subtitle="Snapshotted nutrition records"
+          style={styles.sectionHeader}
+        />
+
+        <View style={styles.mealSlotList}>
+          {mealSlots.map((slot) => {
+            const slotLogs = foodLogs.filter((l) => l.mealSlot === slot.id);
+            const slotKcal = Math.round(slotLogs.reduce((sum, l) => sum + l.kcal, 0));
+
+            return (
+              <Card key={slot.id} style={styles.slotCard}>
+                <View style={styles.slotHeader}>
+                  <View>
+                    <Text style={[styles.slotTitle, { color: tokens.textPrimary }]}>{slot.label}</Text>
+                    <Text style={[styles.slotMeta, { color: tokens.textSecondary }]}>
+                      {slotLogs.length} item{slotLogs.length === 1 ? '' : 's'}
+                    </Text>
+                  </View>
+                  <Text style={[styles.slotKcal, { color: tokens.textPrimary }]}>{slotKcal} kcal</Text>
+                </View>
+
+                {slotLogs.length > 0 && (
+                  <View style={[styles.slotItems, { borderTopColor: tokens.border }]}>
+                    {slotLogs.map((log) => (
+                      <View
+                        key={log.id}
+                        style={[styles.foodRow, { backgroundColor: tokens.surfaceElevated }]}
+                      >
+                        <View style={styles.foodInfo}>
+                          <Text style={[styles.foodName, { color: tokens.textPrimary }]} numberOfLines={1}>
+                            {log.name}
+                          </Text>
+                          <Text style={[styles.foodMeta, { color: tokens.textSecondary }]}>
+                            {log.grams ? `${log.grams}g • ` : ''}P: {Math.round(log.proteinG)}g | C: {Math.round(log.carbsG)}g | F: {Math.round(log.fatG)}g
+                          </Text>
+                        </View>
+
+                        <View style={styles.foodActions}>
+                          <Text style={[styles.foodKcal, { color: tokens.textPrimary }]}>
+                            {Math.round(log.kcal)}
+                          </Text>
+                          <IconButton
+                            size="sm"
+                            variant="destructive"
+                            label="Delete food item"
+                            icon={<Trash2 size={14} color="#FFFFFF" />}
+                            onPress={() => localDb.deleteFoodLog(log.id)}
+                            style={{ backgroundColor: tokens.destructive, width: 28, height: 28 }}
+                          />
+                        </View>
+                      </View>
+                    ))}
+                  </View>
+                )}
+              </Card>
+            );
+          })}
+        </View>
+      </ScrollView>
+
+      {/* Modals */}
+      {showAddMealModal && (
+        <AddFoodModal
+          isOpen={showAddMealModal}
+          onClose={() => setShowAddMealModal(false)}
+          date={selectedDate}
+          customFoods={customFoods}
+          recipes={recipes}
+        />
+      )}
+
+      {showCustomFoodModal && (
+        <CustomFoodsModal
+          isOpen={showCustomFoodModal}
+          onClose={() => setShowCustomFoodModal(false)}
+          customFoods={customFoods}
+        />
+      )}
+
+      {showRecipeModal && (
+        <RecipeBuilderModal
+          isOpen={showRecipeModal}
+          onClose={() => setShowRecipeModal(false)}
+          recipes={recipes}
+          customFoods={customFoods}
+        />
+      )}
+
+      {showOnboarding && (
+        <DietOnboardingModal
+          isOpen={showOnboarding}
+          onClose={() => setShowOnboarding(false)}
+          user={user}
+          currentProfile={dietProfile}
+          onSaveProfile={(profile) => {
+            localDb.saveDietProfile(profile);
+            setShowOnboarding(false);
+          }}
+        />
+      )}
+
+      {/* Edit Water Dialog */}
+      <Dialog
+        isOpen={showWaterEditDialog}
+        onClose={() => setShowWaterEditDialog(false)}
+        title="Exact Water Volume"
+        confirmText="Save"
+        onConfirm={() => {
+          const val = parseInt(waterEditInput) || 0;
+          localDb.setWaterTotalForDay(selectedDate, Math.max(0, val));
+          setShowWaterEditDialog(false);
+        }}
+      >
+        <Input
+          label="Milliliters today (ml)"
+          type="number"
+          value={waterEditInput}
+          onChange={setWaterEditInput}
+        />
+      </Dialog>
+    </Screen>
+  );
+};
+
+const styles = StyleSheet.create({
+  scrollContent: {
+    paddingBottom: 40,
+    gap: 20,
+  },
+  dateHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: 8,
+  },
+  dateNav: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  dateText: {
+    fontSize: 14,
+    fontWeight: '700',
+    minWidth: 80,
+    textAlign: 'center',
+  },
+  headerActions: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  energyCard: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 24,
+  },
+  energyLabel: {
+    fontSize: 10,
+    fontWeight: '800',
+    textTransform: 'uppercase',
+    letterSpacing: 1,
+    marginBottom: 16,
+  },
+  energyStats: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginTop: 16,
+  },
+  energyStatText: {
+    fontSize: 12,
+  },
+  energyDivider: {
+    fontSize: 12,
+    opacity: 0.5,
+  },
+  addMealButton: {
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.1,
+    shadowRadius: 8,
+    elevation: 4,
+  },
+  macroGrid: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  macroCard: {
+    flex: 1,
+    alignItems: 'center',
+    padding: 12,
+    gap: 8,
+  },
+  macroLabel: {
+    fontSize: 11,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
+  macroTarget: {
+    fontSize: 10,
+    fontWeight: '600',
+    marginTop: 4,
+  },
+  waterCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    padding: 16,
+  },
+  waterInfo: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  waterIconBox: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+  },
+  waterVolume: {
+    fontSize: 18,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  waterHint: {
+    fontSize: 10,
+    marginTop: 2,
+  },
+  waterActions: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  sectionHeader: {
+    marginBottom: -8,
+  },
+  mealSlotList: {
+    gap: 12,
+  },
+  slotCard: {
+    padding: 16,
+    gap: 16,
+  },
+  slotHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  slotTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  slotMeta: {
+    fontSize: 11,
+    marginTop: 2,
+  },
+  slotKcal: {
+    fontSize: 16,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  slotItems: {
+    borderTopWidth: 1,
+    paddingTop: 12,
+    gap: 8,
+  },
+  foodRow: {
+    padding: 12,
+    borderRadius: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  foodInfo: {
+    flex: 1,
+    marginRight: 12,
+  },
+  foodName: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  foodMeta: {
+    fontSize: 10,
+    marginTop: 2,
+  },
+  foodActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  foodKcal: {
+    fontSize: 13,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+});

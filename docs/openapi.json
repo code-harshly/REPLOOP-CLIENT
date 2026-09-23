@@ -1,0 +1,84 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Reploop REST API",
+    "version": "1.0.0",
+    "description": "Offline-first sync and reference API for Reploop fitness & nutrition tracker."
+  },
+  "servers": [
+    {
+      "url": "/v1",
+      "description": "Primary API Server"
+    }
+  ],
+  "paths": {
+    "/health/live": {
+      "get": {
+        "summary": "Liveness Probe",
+        "responses": {
+          "200": { "description": "Process alive" }
+        }
+      }
+    },
+    "/health/ready": {
+      "get": {
+        "summary": "Readiness Probe",
+        "responses": {
+          "200": { "description": "Database and dependencies ready" }
+        }
+      }
+    },
+    "/sync/push": {
+      "post": {
+        "summary": "Push Outbox Mutations Batch",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "mutations": { "type": "array" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Batch processed idempotently" }
+        }
+      }
+    },
+    "/sync/pull": {
+      "get": {
+        "summary": "Pull Changes Since Cursor",
+        "parameters": [
+          { "name": "cursor", "in": "query", "schema": { "type": "integer" } },
+          { "name": "limit", "in": "query", "schema": { "type": "integer" } }
+        ],
+        "responses": {
+          "200": { "description": "List of new rows and tombstones" }
+        }
+      }
+    },
+    "/exercises": {
+      "get": {
+        "summary": "Get Exercise Library",
+        "responses": {
+          "200": { "description": "List of exercises" }
+        }
+      }
+    },
+    "/foods/search": {
+      "get": {
+        "summary": "Search USDA Food Database",
+        "parameters": [
+          { "name": "q", "in": "query", "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "description": "Search results with per-100g macros" }
+        }
+      }
+    }
+  }
+}
