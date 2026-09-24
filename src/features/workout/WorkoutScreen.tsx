@@ -29,6 +29,7 @@ import {
   SegmentedControl,
   Screen,
 } from '../../components/ui/BasicComponents';
+import { SPACING, BORDER_RADIUS } from '../../theme/spacing';
 import { BottomSheet } from '../../components/ui/Modals';
 import { WorkoutPreviewModal } from './WorkoutPreviewModal';
 import { WorkoutAnalysisModal } from './WorkoutAnalysisModal';
@@ -500,6 +501,7 @@ export const WorkoutScreen: React.FC = () => {
             setEditingTemplate(null);
           }}
           title={editingTemplate.name ? 'Edit Template' : 'New Workout Template'}
+          size="lg"
         >
           <View style={styles.modalContent}>
             <Input
@@ -708,6 +710,7 @@ export const WorkoutScreen: React.FC = () => {
           isOpen={!!selectedExerciseForLibrary}
           onClose={() => setSelectedExerciseForLibrary(null)}
           title={selectedExerciseForLibrary.name}
+          size="md"
         >
           <View style={styles.modalContent}>
             <View style={styles.exDetailGrid}>
@@ -796,8 +799,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingTop: 8,
-    marginBottom: 20,
+    paddingTop: 0,
+    marginBottom: SPACING.lg,
   },
   headerTitle: {
     fontSize: 24,
@@ -809,10 +812,10 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   tabContainer: {
-    marginBottom: 20,
+    marginBottom: SPACING.lg,
   },
   scrollContent: {
-    paddingBottom: 40,
+    paddingBottom: 96,
   },
   section: {
     flex: 1,
@@ -821,7 +824,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 16,
+    marginBottom: SPACING.md,
   },
   sectionLabel: {
     fontSize: 10,
@@ -829,12 +832,13 @@ const styles = StyleSheet.create({
     letterSpacing: 1,
   },
   list: {
-    gap: 12,
+    gap: SPACING.elementGap,
   },
   emptyCard: {
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 40,
+    borderRadius: BORDER_RADIUS.lg,
   },
   emptyTitle: {
     fontSize: 16,
@@ -848,8 +852,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
   },
   templateCard: {
-    padding: 16,
-    gap: 12,
+    padding: SPACING.cardPadding,
+    gap: SPACING.elementGap,
+    borderRadius: BORDER_RADIUS.lg,
   },
   templateHeader: {
     flexDirection: 'row',
@@ -889,8 +894,9 @@ const styles = StyleSheet.create({
   historyCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 16,
-    gap: 12,
+    padding: SPACING.cardPadding,
+    gap: SPACING.elementGap,
+    borderRadius: BORDER_RADIUS.lg,
   },
   historyName: {
     fontSize: 15,
@@ -912,13 +918,14 @@ const styles = StyleSheet.create({
   },
   filterRow: {
     flexDirection: 'row',
-    marginBottom: 16,
+    marginBottom: SPACING.md,
   },
   libraryCard: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    padding: 12,
+    padding: SPACING.cardPadding,
+    borderRadius: BORDER_RADIUS.lg,
   },
   libraryCardContent: {
     flexDirection: 'row',

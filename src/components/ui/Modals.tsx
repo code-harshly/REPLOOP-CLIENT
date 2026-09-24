@@ -9,6 +9,7 @@ import {
   Dimensions,
   StyleProp,
   ViewStyle,
+  DimensionValue,
 } from 'react-native';
 import { useTheme } from '../../theme/tokens';
 import { X } from 'lucide-react-native';
@@ -20,8 +21,20 @@ export const BottomSheet: React.FC<{
   onClose: () => void;
   title?: string;
   children: React.ReactNode;
-}> = ({ isOpen, onClose, title, children }) => {
+  size?: 'sm' | 'md' | 'lg';
+  maxHeight?: DimensionValue;
+  compact?: boolean;
+}> = ({ isOpen, onClose, title, children, size = 'md', maxHeight, compact = false }) => {
   const { tokens } = useTheme();
+
+  // Height mapping for calibrated sizes
+  const heightMap: Record<'sm' | 'md' | 'lg', number> = {
+    sm: Math.round(SCREEN_HEIGHT * 0.45), // Small modals (quick actions, 45%)
+    md: Math.round(SCREEN_HEIGHT * 0.70), // Medium modals (standard, most common, 70%)
+    lg: Math.round(SCREEN_HEIGHT * 0.85), // Large modals (long lists, detailed forms, 85%)
+  };
+
+  const targetHeight = maxHeight ?? (compact ? heightMap.sm : heightMap[size]);
 
   return (
     <Modal
@@ -38,6 +51,8 @@ export const BottomSheet: React.FC<{
             {
               backgroundColor: tokens.surface,
               borderColor: tokens.border,
+              height: targetHeight,
+              maxHeight: targetHeight,
             },
           ]}
         >
@@ -45,12 +60,24 @@ export const BottomSheet: React.FC<{
           <View style={styles.dragHandle} />
 
           {/* Header */}
-          <View style={[styles.modalHeader, { borderColor: tokens.border }]}>
-            <Text style={[styles.modalTitle, { color: tokens.textPrimary }]}>
+          <View
+            style={[
+              styles.modalHeader,
+              { borderBottomColor: tokens.border, borderColor: tokens.border },
+            ]}
+          >
+            <Text
+              style={[
+                styles.modalTitle,
+                { color: tokens.textPrimary },
+              ]}
+              numberOfLines={1}
+            >
               {title || ''}
             </Text>
             <Pressable
               onPress={onClose}
+              accessibilityLabel="Close"
               style={({ pressed }) => [
                 styles.closeButton,
                 {
@@ -67,6 +94,7 @@ export const BottomSheet: React.FC<{
           <ScrollView
             style={styles.modalContent}
             contentContainerStyle={styles.modalContentInner}
+            showsVerticalScrollIndicator={false}
           >
             {children}
           </ScrollView>
@@ -261,37 +289,36 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 512,
     alignSelf: 'center',
-    // Expand to 90% of the screen height (or full height on large screens)
-    height: SCREEN_HEIGHT * 0.9,
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
     borderTopWidth: 1,
     overflow: 'hidden',
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: -10 },
-    shadowOpacity: 0.2,
-    shadowRadius: 15,
-    elevation: 24,
+    shadowOffset: { width: 0, height: -4 },
+    shadowOpacity: 0.25,
+    shadowRadius: 10,
+    elevation: 20,
   },
   dragHandle: {
-    width: 44,
+    width: 42,
     height: 4,
     borderRadius: 2,
-    backgroundColor: 'rgba(156, 163, 175, 0.4)',
+    backgroundColor: '#CCCCCC',
+    opacity: 0.5,
     alignSelf: 'center',
-    marginTop: 12,
-    marginBottom: 4,
+    marginTop: 10,
+    marginBottom: 8,
   },
   modalHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 24,
+    paddingHorizontal: 20,
     paddingVertical: 12,
     borderBottomWidth: 1,
   },
   modalTitle: {
-    fontSize: 18,
+    fontSize: 17,
     fontWeight: '700',
     letterSpacing: -0.3,
   },
@@ -306,33 +333,37 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   modalContentInner: {
-    padding: 24,
+    paddingHorizontal: 20,
+    paddingVertical: 16,
+    paddingBottom: 16,
   },
   dialogContainer: {
     width: '100%',
     maxWidth: 384,
     borderRadius: 20,
     borderWidth: 1,
-    padding: 24,
+    padding: 20,
+    paddingTop: 16,
+    overflow: 'hidden',
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 12 },
-    shadowOpacity: 0.3,
-    shadowRadius: 16,
-    elevation: 24,
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.25,
+    shadowRadius: 14,
+    elevation: 20,
   },
   dialogDescription: {
     fontSize: 12,
     lineHeight: 18,
-    marginTop: 12,
+    marginTop: 8,
   },
   dialogChildren: {
-    marginVertical: 12,
+    marginVertical: 8,
   },
   dialogActions: {
     flexDirection: 'row',
     justifyContent: 'flex-end',
-    gap: 12,
-    marginTop: 16,
+    gap: 10,
+    marginTop: 14,
   },
   dialogButton: {
     paddingHorizontal: 16,

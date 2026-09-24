@@ -114,8 +114,9 @@ export const MotivationQuotesModal: React.FC<MotivationQuotesModalProps> = ({
                 onPress={() => onModeChange('rotate')}
                 className="flex-1 p-4 rounded-2xl border gap-2"
                 style={{
-                  backgroundColor: mode === 'rotate' ? (isLight ? '#EFF6FF' : 'rgba(56, 189, 248, 0.1)') : tokens.surfaceElevated,
+                  backgroundColor: mode === 'rotate' ? tokens.surface : tokens.surfaceElevated,
                   borderColor: mode === 'rotate' ? tokens.accent : tokens.border,
+                  borderWidth: mode === 'rotate' ? 1.5 : 1,
                 }}
               >
                 <View className="flex-row justify-between">
@@ -130,8 +131,9 @@ export const MotivationQuotesModal: React.FC<MotivationQuotesModalProps> = ({
                 onPress={() => onModeChange('custom')}
                 className="flex-1 p-4 rounded-2xl border gap-2"
                 style={{
-                  backgroundColor: mode === 'custom' ? (isLight ? '#EFF6FF' : 'rgba(56, 189, 248, 0.1)') : tokens.surfaceElevated,
+                  backgroundColor: mode === 'custom' ? tokens.surface : tokens.surfaceElevated,
                   borderColor: mode === 'custom' ? tokens.accent : tokens.border,
+                  borderWidth: mode === 'custom' ? 1.5 : 1,
                 }}
               >
                 <View className="flex-row justify-between">
@@ -214,8 +216,9 @@ export const MotivationQuotesModal: React.FC<MotivationQuotesModalProps> = ({
                       key={idx}
                       className="p-3.5 rounded-xl border flex-row items-center justify-between gap-3"
                       style={{
-                        backgroundColor: isCurrent ? (isLight ? '#EFF6FF' : 'rgba(56, 189, 248, 0.1)') : tokens.surfaceElevated,
-                        borderColor: isCurrent ? tokens.accent : tokens.border
+                        backgroundColor: isCurrent ? tokens.surface : tokens.surfaceElevated,
+                        borderColor: isCurrent ? tokens.accent : tokens.border,
+                        borderWidth: isCurrent ? 1.5 : 1,
                       }}
                     >
                       <Pressable onPress={() => onSelectCustomQuote(q)} className="flex-1 flex-row gap-2">

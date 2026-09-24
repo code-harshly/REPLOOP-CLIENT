@@ -4,35 +4,58 @@ import { ThemeTokens, ThemeMode } from '../types';
 import { safeStorage } from '../storage/storageAdapter';
 
 export const LIGHT_THEME: ThemeTokens = {
-  bg: '#F8F9FA',
-  surface: '#FFFFFF',
-  surfaceElevated: '#F1F3F5',
-  border: '#E5E7EB',
-  textPrimary: '#111827',
-  textSecondary: '#6B7280',
-  textDisabled: '#9CA3AF',
-  accent: '#1A73E8',
-  onAccent: '#FFFFFF',
-  glass: 'rgba(255, 255, 255, 0.85)',
+  bg: '#FFFFFF',              // Primary background (white)
+  surface: '#FFFFFF',         // Card surface (white)
+  surfaceElevated: '#F5F5F5', // Slightly off-white elevated surfaces
+  border: '#EEEEEE',          // Subtle light borders
+  textPrimary: '#0A0A0A',     // Near-black primary text
+  textSecondary: '#888888',   // Medium gray secondary text
+  textDisabled: '#C8C8C8',    // Light gray disabled text
+  accent: '#0A0A0A',          // Black accent
+  onAccent: '#FFFFFF',        // White text on accent
+  glass: 'rgba(255,255,255,0.92)',
   ringTrack: '#E5E7EB',
   destructive: '#EF4444',
   success: '#10B981',
+  premium: '#C9A84C',         // Muted gold for light backgrounds
 };
 
 export const DARK_THEME: ThemeTokens = {
-  bg: '#0B0D10',
-  surface: '#121418',
-  surfaceElevated: '#181A20',
-  border: '#232730',
-  textPrimary: '#F3F4F6',
-  textSecondary: '#9CA3AF',
-  textDisabled: '#4B5563',
-  accent: '#1A73E8',
-  onAccent: '#FFFFFF',
-  glass: 'rgba(18, 20, 24, 0.85)',
-  ringTrack: '#1F242D',
-  destructive: '#EF4444',
-  success: '#10B981',
+  bg: '#0C0C0E',              // Deep near-black background
+  surface: '#161618',         // Slightly lighter card surface
+  surfaceElevated: '#1E1E22', // Elevated elements (modals, inputs)
+  border: '#2A2A2E',          // Subtle dark borders
+  textPrimary: '#F2F2F2',     // Off-white primary text
+  textSecondary: '#8A8A90',   // Muted gray secondary text
+  textDisabled: '#44444A',    // Dark disabled text
+  accent: '#F2F2F2',          // White accent (inverted from black)
+  onAccent: '#0C0C0E',        // Dark text on white accent
+  glass: 'rgba(22,22,24,0.92)',
+  ringTrack: '#2A2A2E',
+  destructive: '#F87171',
+  success: '#34D399',
+  premium: '#FFD700',         // Gold pops on dark backgrounds
+};
+
+export const REPLOOP_LIGHT_COLORS = {
+  white: '#FFFFFF',
+  black: '#0A0A0A',
+  lightGray: '#F5F5F5',
+  gray: '#888888',
+  lightBorder: '#EEEEEE',
+  gold: '#C9A84C',
+  red: '#EF4444',
+  green: '#10B981',
+};
+
+export const REPLOOP_DARK_COLORS = {
+  bg: '#0C0C0E',
+  surface: '#161618',
+  elevated: '#1E1E22',
+  border: '#2A2A2E',
+  gold: '#FFD700',
+  red: '#F87171',
+  green: '#34D399',
 };
 
 interface ThemeContextType {
@@ -78,8 +101,11 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   };
 
+  // Resolve actual mode: explicit user choice overrides system
   const resolvedMode: 'light' | 'dark' =
-    mode === 'system' ? (systemColorScheme === 'dark' ? 'dark' : 'light') : mode;
+    mode === 'system'
+      ? (systemColorScheme === 'dark' ? 'dark' : 'light')
+      : mode;
 
   const tokens = resolvedMode === 'dark' ? DARK_THEME : LIGHT_THEME;
 

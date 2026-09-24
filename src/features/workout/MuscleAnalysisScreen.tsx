@@ -1465,8 +1465,9 @@ export const MuscleAnalysisScreen: React.FC<MuscleAnalysisScreenProps> = ({ onBa
             setActiveModalExercise(null);
           }}
           title={`${selectedMusclePR.name} Personal Records`}
+          size="lg"
         >
-          <ScrollView contentContainerStyle={styles.bsContent}>
+          <View style={styles.bsContent}>
             {selectedMusclePR.allGroupExercises.length > 1 && (
               <View>
                 <Text style={[styles.filterLabel, { marginBottom: 8, fontWeight: 'bold' }]}>
@@ -1615,7 +1616,7 @@ export const MuscleAnalysisScreen: React.FC<MuscleAnalysisScreenProps> = ({ onBa
             >
               <Text style={styles.startButtonText}>Done</Text>
             </Pressable>
-          </ScrollView>
+          </View>
         </BottomSheet>
       )}
       <View style={{ height: 80 }} />

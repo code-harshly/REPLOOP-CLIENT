@@ -18,6 +18,7 @@ import {
   Screen,
   Input,
 } from '../../components/ui/BasicComponents';
+import { SPACING, BORDER_RADIUS } from '../../theme/spacing';
 import { Dialog } from '../../components/ui/Modals';
 import {
   Plus,
@@ -438,14 +439,15 @@ export const DietScreen: React.FC = () => {
 
 const styles = StyleSheet.create({
   scrollContent: {
-    paddingBottom: 40,
-    gap: 20,
+    paddingBottom: 96,
+    gap: SPACING.sectionGap,
   },
   dateHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingTop: 8,
+    paddingTop: 0,
+    marginBottom: SPACING.xs,
   },
   dateNav: {
     flexDirection: 'row',
@@ -465,20 +467,21 @@ const styles = StyleSheet.create({
   energyCard: {
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 24,
+    paddingVertical: SPACING.xl,
+    borderRadius: BORDER_RADIUS.lg,
   },
   energyLabel: {
     fontSize: 10,
     fontWeight: '800',
     textTransform: 'uppercase',
     letterSpacing: 1,
-    marginBottom: 16,
+    marginBottom: SPACING.lg,
   },
   energyStats: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    marginTop: 16,
+    gap: SPACING.elementGap,
+    marginTop: SPACING.lg,
   },
   energyStatText: {
     fontSize: 12,
@@ -489,20 +492,21 @@ const styles = StyleSheet.create({
   },
   addMealButton: {
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.1,
-    shadowRadius: 8,
-    elevation: 4,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.08,
+    shadowRadius: 4,
+    elevation: 2,
   },
   macroGrid: {
     flexDirection: 'row',
-    gap: 12,
+    gap: SPACING.elementGap,
   },
   macroCard: {
     flex: 1,
     alignItems: 'center',
-    padding: 12,
-    gap: 8,
+    padding: SPACING.elementGap,
+    gap: SPACING.sm,
+    borderRadius: BORDER_RADIUS.lg,
   },
   macroLabel: {
     fontSize: 11,
@@ -519,17 +523,18 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    padding: 16,
+    padding: SPACING.cardPadding,
+    borderRadius: BORDER_RADIUS.lg,
   },
   waterInfo: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: SPACING.elementGap,
   },
   waterIconBox: {
     width: 44,
     height: 44,
-    borderRadius: 22,
+    borderRadius: BORDER_RADIUS.full,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
@@ -548,14 +553,15 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   sectionHeader: {
-    marginBottom: -8,
+    marginBottom: 0,
   },
   mealSlotList: {
-    gap: 12,
+    gap: SPACING.elementGap,
   },
   slotCard: {
-    padding: 16,
-    gap: 16,
+    padding: SPACING.cardPadding,
+    gap: SPACING.cardPadding,
+    borderRadius: BORDER_RADIUS.lg,
   },
   slotHeader: {
     flexDirection: 'row',
@@ -577,12 +583,12 @@ const styles = StyleSheet.create({
   },
   slotItems: {
     borderTopWidth: 1,
-    paddingTop: 12,
-    gap: 8,
+    paddingTop: SPACING.elementGap,
+    gap: SPACING.sm,
   },
   foodRow: {
-    padding: 12,
-    borderRadius: 12,
+    padding: SPACING.elementGap,
+    borderRadius: BORDER_RADIUS.md,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',

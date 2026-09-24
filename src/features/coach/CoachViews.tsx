@@ -231,19 +231,18 @@ const CoachCard: React.FC<{
       </View>
 
       <View className="p-3">
-        <Text className="text-[10px] font-bold text-blue-400 mb-1" numberOfLines={1}>
+        <Text className="text-[10px] font-bold mb-1" style={{ color: tokens.textSecondary }} numberOfLines={1}>
           {coach.title}
         </Text>
         <Pressable
           onPress={onToggleConnect}
-          className={`py-2 rounded-xl flex-row items-center justify-center ${
-            isConnected ? 'bg-emerald-500/20' : 'bg-blue-600'
-          }`}
+          className="py-2 rounded-xl flex-row items-center justify-center"
+          style={{ backgroundColor: isConnected ? 'rgba(16, 185, 129, 0.15)' : tokens.accent }}
         >
           {isConnected ? (
             <CheckCircle2 size={12} color="#10B981" />
           ) : (
-            <UserPlus size={12} color="white" />
+            <UserPlus size={12} color={tokens.onAccent} />
           )}
           <Text
             className={`text-[10px] font-bold ml-1 ${
@@ -276,7 +275,7 @@ const CoachDetailModal: React.FC<{
         >
           <View className="p-5 flex-row items-center justify-between border-b" style={{ borderColor: tokens.border }}>
             <View className="flex-row items-center">
-              <ShieldCheck size={18} color="#60A5FA" />
+              <ShieldCheck size={18} color={tokens.accent} />
               <Text className="ml-2 font-bold" style={{ color: tokens.textPrimary }}>Verified Profile</Text>
             </View>
             <Pressable onPress={onClose} className="p-2 rounded-full" style={{ backgroundColor: tokens.surfaceElevated }}>
@@ -294,9 +293,9 @@ const CoachDetailModal: React.FC<{
               <View className="flex-1 ml-4">
                 <View className="flex-row items-center mb-1">
                   <Text className="text-xl font-bold mr-2" style={{ color: tokens.textPrimary }}>{coach.name}</Text>
-                  <CheckCircle2 size={16} color="#60A5FA" fill="rgba(96, 165, 250, 0.2)" />
+                  <CheckCircle2 size={16} color={tokens.accent} />
                 </View>
-                <Text className="text-xs font-bold text-blue-400 mb-2">{coach.title}</Text>
+                <Text className="text-xs font-bold mb-2" style={{ color: tokens.textSecondary }}>{coach.title}</Text>
                 <View className="flex-row items-center mb-4">
                   <MapPin size={12} color={tokens.textSecondary} />
                   <Text className="text-[10px] ml-1 mr-2" style={{ color: tokens.textSecondary }}>{coach.location}</Text>
@@ -317,7 +316,7 @@ const CoachDetailModal: React.FC<{
             </View>
 
             <View className="mb-6 p-4 rounded-2xl border" style={{ backgroundColor: tokens.surfaceElevated, borderColor: tokens.border }}>
-              <Text className="text-[10px] font-bold uppercase tracking-wider text-blue-400 mb-1">About</Text>
+              <Text className="text-[10px] font-bold uppercase tracking-wider mb-1" style={{ color: tokens.textSecondary }}>About</Text>
               <Text className="text-xs leading-relaxed" style={{ color: tokens.textSecondary }}>{coach.bio}</Text>
             </View>
 
@@ -340,9 +339,10 @@ const CoachDetailModal: React.FC<{
             </Pressable>
             <Pressable
               onPress={onToggleConnect}
-              className={`flex-1 py-3 rounded-xl flex-row items-center justify-center ${isConnected ? 'bg-emerald-500/20' : 'bg-blue-600'}`}
+              className="flex-1 py-3 rounded-xl flex-row items-center justify-center"
+              style={{ backgroundColor: isConnected ? 'rgba(16, 185, 129, 0.15)' : tokens.accent }}
             >
-              <UserPlus size={16} color={isConnected ? '#10B981' : 'white'} />
+              <UserPlus size={16} color={isConnected ? '#10B981' : tokens.onAccent} />
               <Text className={`ml-2 font-bold text-xs ${isConnected ? 'text-emerald-500' : 'text-white'}`}>
                 {isConnected ? 'Connected' : 'Connect'}
               </Text>
@@ -401,14 +401,14 @@ export const AiChatModal: React.FC<{
             <View key={i} className={`mb-4 flex-row ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
               <View
                 className={`max-w-[80%] px-4 py-3 rounded-2xl ${
-                  m.role === 'user' ? 'bg-blue-600 rounded-tr-none' : 'rounded-tl-none border'
+                  m.role === 'user' ? 'rounded-tr-none' : 'rounded-tl-none border'
                 }`}
                 style={{
-                  backgroundColor: m.role === 'user' ? undefined : tokens.surfaceElevated,
+                  backgroundColor: m.role === 'user' ? tokens.accent : tokens.surfaceElevated,
                   borderColor: m.role === 'user' ? undefined : tokens.border,
                 }}
               >
-                <Text style={{ color: m.role === 'user' ? 'white' : tokens.textPrimary }} className="text-xs leading-relaxed">
+                <Text style={{ color: m.role === 'user' ? tokens.onAccent : tokens.textPrimary }} className="text-xs leading-relaxed">
                   {m.content}
                 </Text>
               </View>
@@ -435,9 +435,10 @@ export const AiChatModal: React.FC<{
           <Pressable
             onPress={handleSend}
             disabled={!input.trim() || isLoading}
-            className="w-12 h-12 rounded-xl bg-blue-600 items-center justify-center opacity-90"
+            className="w-12 h-12 rounded-xl items-center justify-center opacity-90"
+            style={{ backgroundColor: tokens.accent }}
           >
-            <MessageCircle size={20} color="white" />
+            <MessageCircle size={20} color={tokens.onAccent} />
           </Pressable>
         </View>
       </View>

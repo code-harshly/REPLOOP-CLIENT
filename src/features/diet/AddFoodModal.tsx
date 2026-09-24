@@ -268,7 +268,7 @@ export const AddFoodModal: React.FC<AddFoodModalProps> = ({
   };
 
   return (
-    <BottomSheet isOpen={isOpen} onClose={onClose} title="Log Food & Meals">
+    <BottomSheet isOpen={isOpen} onClose={onClose} title="Log Food & Meals" size="lg">
       <View style={styles.container}>
         <SegmentedControl
           options={[

@@ -52,7 +52,7 @@ export const FloatingNav: React.FC<FloatingNavProps> = ({
             {
               backgroundColor: tokens.surface,
               borderColor: tokens.border,
-              shadowOpacity: tokens.bg === '#F8F9FA' ? 0.08 : 0.25,
+              shadowOpacity: 0.08,
             },
           ]}
         >
@@ -107,7 +107,7 @@ export const FloatingNav: React.FC<FloatingNavProps> = ({
             {
               backgroundColor: tokens.surface,
               borderColor: tokens.border,
-              shadowOpacity: tokens.bg === '#F8F9FA' ? 0.08 : 0.25,
+              shadowOpacity: 0.08,
               opacity: pressed ? 0.8 : 1,
             },
           ]}

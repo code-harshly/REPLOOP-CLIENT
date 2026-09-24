@@ -17,6 +17,7 @@ import { calculateE1RM } from '../../lib/calc';
 import { AnchoredMenu, BottomSheet } from '../../components/ui/Modals';
 import { Card, SectionHeader, SegmentedControl, Button } from '../../components/ui/BasicComponents';
 import { PRLineChart, ChartPoint } from '../../components/ui/DataVisuals';
+import { SPACING, BORDER_RADIUS, SHADOWS } from '../../theme/spacing';
 import {
   Dumbbell,
   Trophy,
@@ -400,13 +401,18 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   }, []);
 
   const personalRecords = useMemo(() => {
-    const majorExerciseIds = ['ex_bb_bench', 'ex_bb_squat', 'ex_bb_deadlift', 'ex_ohp', 'ex_bb_row', 'ex_rdl'];
+    const bigThree = [
+      { id: 'ex_bb_bench', label: 'BENCH', displayName: 'Bench Press', defaultKg: 60, defaultReps: 8 },
+      { id: 'ex_bb_squat', label: 'SQUAT', displayName: 'Squat', defaultKg: 80, defaultReps: 6 },
+      { id: 'ex_bb_deadlift', label: 'DEADLIFT', displayName: 'Deadlift', defaultKg: 100, defaultReps: 5 },
+    ];
     const workingSets = allSets.filter((s) => s.type !== 'warmup');
 
     const prMap = new Map<string, { maxWeightKg: number; maxReps: number; date: string }>();
 
     workingSets.forEach((st) => {
-      if (!majorExerciseIds.includes(st.exerciseId)) return;
+      const match = bigThree.find((b) => b.id === st.exerciseId);
+      if (!match) return;
       const current = prMap.get(st.exerciseId) || { maxWeightKg: 0, maxReps: 0, date: '' };
       const session = sessions.find((s) => s.id === st.sessionId);
       const dateStr = session?.startedAt ? session.startedAt.slice(0, 10) : 'Recent';
@@ -420,18 +426,17 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       }
     });
 
-    return majorExerciseIds.map((exId) => {
-      const exercise = EXERCISE_LIBRARY.find((e) => e.id === exId);
-      const pr = prMap.get(exId);
-      const defaultKg = exId === 'ex_bb_deadlift' ? 90 : exId === 'ex_bb_squat' ? 70 : 45;
-      const defaultReps = exId === 'ex_bb_deadlift' ? 6 : exId === 'ex_bb_squat' ? 8 : 10;
+    return bigThree.map((item) => {
+      const exercise = EXERCISE_LIBRARY.find((e) => e.id === item.id);
+      const pr = prMap.get(item.id);
 
       return {
-        exerciseId: exId,
-        exerciseName: exercise?.name || exId,
+        exerciseId: item.id,
+        exerciseName: item.displayName,
+        shortLabel: item.label,
         muscle: exercise?.primaryMuscle || 'Strength',
-        maxWeightKg: pr?.maxWeightKg || defaultKg,
-        maxReps: pr?.maxReps || defaultReps,
+        maxWeightKg: pr?.maxWeightKg || item.defaultKg,
+        maxReps: pr?.maxReps || item.defaultReps,
         date: pr?.date || 'Recent',
       };
     });
@@ -613,7 +618,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         contentContainerStyle={[
           styles.container,
           {
-            paddingTop: 8,
+            paddingTop: SPACING.screenPadding,
             paddingBottom: Math.max(insets.bottom, 12) + 96,
           },
         ]}
@@ -639,13 +644,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             style={({ pressed }) => [
               styles.avatarButton,
               {
-                backgroundColor: tokens.accent,
+                backgroundColor: tokens.surfaceElevated,
                 borderColor: tokens.border,
                 opacity: pressed ? 0.9 : 1,
               },
             ]}
           >
-            <Text style={[styles.avatarText, { color: tokens.onAccent }]}>
+            <Text style={[styles.avatarText, { color: tokens.textPrimary }]}>
               {getInitials(user?.name)}
             </Text>
           </Pressable>
@@ -662,7 +667,30 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           />
         </View>
 
-        {/* 2. Today's Action Hero: Active Session OR Quick Start Launcher */}
+        {/* 2. Daily Mindset / Motivational Quote — prime position, always visible */}
+        <Pressable
+          id="home-motivation-quote-card"
+          onPress={() => setIsQuotesModalOpen(true)}
+          style={({ pressed }) => [
+            styles.quoteCard,
+            {
+              backgroundColor: tokens.accent,
+              opacity: pressed ? 0.88 : 1,
+            },
+          ]}
+        >
+          <View style={styles.quoteTopRow}>
+            <Sparkles size={12} color={tokens.premium ?? tokens.onAccent} />
+            <Text style={[styles.quoteTag, { color: tokens.premium ?? tokens.onAccent }]}>
+              DAILY MINDSET
+            </Text>
+          </View>
+          <Text style={[styles.quoteText, { color: tokens.onAccent }]} numberOfLines={3}>
+            {quote || 'Tap to set your daily motivation.'}
+          </Text>
+        </Pressable>
+
+        {/* 3. Today's Action Hero: Active Session OR Quick Start Launcher */}
         {activeSession ? (
           <Card elevated style={[styles.activeSessionCard, { borderColor: tokens.accent }]}>
             <View style={styles.activeSessionHeader}>
@@ -795,63 +823,56 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           />
 
           <View style={styles.prCardsGrid}>
-            {personalRecords.slice(0, 4).map((pr) => {
-              const shortName = pr.exerciseName
-                .replace(' (Barbell)', '')
-                .replace('Barbell ', '')
-                .replace('Dumbbell ', 'DB ');
-
-              return (
-                <Pressable
-                  key={pr.exerciseId}
-                  onPress={() => {
-                    const liftData = getLiftDataForExercise(pr.exerciseId);
-                    if (liftData) setSelectedLift(liftData);
-                  }}
-                  style={({ pressed }) => [
-                    styles.prCard,
-                    {
-                      backgroundColor: tokens.surface,
-                      borderColor: tokens.border,
-                      opacity: pressed ? 0.85 : 1,
-                    },
-                  ]}
-                >
-                  <View style={styles.prCardTop}>
-                    <View style={[styles.musclePill, { backgroundColor: tokens.surfaceElevated, borderColor: tokens.border }]}>
-                      <Text style={[styles.muscleText, { color: tokens.accent }]}>
-                        {pr.muscle.toUpperCase()}
-                      </Text>
-                    </View>
-                    <Trophy size={14} color={tokens.accent} />
+            {personalRecords.map((pr) => (
+              <Pressable
+                key={pr.exerciseId}
+                onPress={() => {
+                  const liftData = getLiftDataForExercise(pr.exerciseId);
+                  if (liftData) setSelectedLift(liftData);
+                }}
+                style={({ pressed }) => [
+                  styles.prCard,
+                  {
+                    backgroundColor: tokens.surface,
+                    borderColor: tokens.border,
+                    opacity: pressed ? 0.85 : 1,
+                  },
+                ]}
+              >
+                <View style={styles.prCardTop}>
+                  <View style={[styles.musclePill, { backgroundColor: tokens.surfaceElevated, borderColor: tokens.border }]}>
+                    <Text style={[styles.muscleText, { color: tokens.accent }]}>
+                      {pr.shortLabel}
+                    </Text>
                   </View>
+                  <Trophy size={13} color={tokens.accent} />
+                </View>
 
-                  <Text style={[styles.prCardName, { color: tokens.textPrimary }]} numberOfLines={1}>
-                    {shortName}
+                <Text style={[styles.prCardName, { color: tokens.textPrimary }]} numberOfLines={1}>
+                  {pr.exerciseName}
+                </Text>
+
+                <View style={styles.prCardValueRow}>
+                  <Text style={[styles.prCardWeight, { color: tokens.textPrimary }]}>
+                    {pr.maxWeightKg}
                   </Text>
-
-                  <View style={styles.prCardValueRow}>
-                    <Text style={[styles.prCardWeight, { color: tokens.textPrimary }]}>
-                      {pr.maxWeightKg}
-                    </Text>
-                    <Text style={[styles.prCardUnit, { color: tokens.textSecondary }]}>
-                      kg
-                    </Text>
-                  </View>
-
-                  <Text style={[styles.prCardSubtext, { color: tokens.textSecondary }]}>
-                    {pr.maxReps} reps • 1RM {Math.round(pr.maxWeightKg * 1.15)}kg
+                  <Text style={[styles.prCardUnit, { color: tokens.textSecondary }]}>
+                    kg
                   </Text>
+                </View>
 
-                  <View style={styles.prCardFooter}>
-                    <TrendingUp size={11} color={tokens.accent} />
-                    <Text style={[styles.prCardFooterText, { color: tokens.accent }]}>
-                      Graph
-                    </Text>
-                  </View>
-                </Pressable>
-              );
-            })}
+                <Text style={[styles.prCardSubtext, { color: tokens.textSecondary }]} numberOfLines={1}>
+                  {pr.maxReps} reps • 1RM {Math.round(pr.maxWeightKg * 1.15)}k
+                </Text>
+
+                <View style={styles.prCardFooter}>
+                  <TrendingUp size={10} color={tokens.accent} />
+                  <Text style={[styles.prCardFooterText, { color: tokens.accent }]}>
+                    Graph
+                  </Text>
+                </View>
+              </Pressable>
+            ))}
           </View>
         </View>
 
@@ -911,26 +932,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           )}
         </View>
 
-        {/* 6. Daily Mindset / Motivational Quote */}
-        <Card
-          id="home-motivation-quote-card"
-          elevated
-          style={styles.quoteCard}
-          onPress={() => setIsQuotesModalOpen(true)}
-        >
-          <View style={[styles.quoteAccent, { backgroundColor: tokens.accent }]} />
-          <View style={{ flex: 1 }}>
-            <View style={styles.quoteTopRow}>
-              <Sparkles size={12} color={tokens.accent} />
-              <Text style={[styles.quoteTag, { color: tokens.accent }]}>
-                DAILY MINDSET
-              </Text>
-            </View>
-            <Text style={[styles.quoteText, { color: tokens.textPrimary }]} numberOfLines={3}>
-              {quote}
-            </Text>
-          </View>
-        </Card>
+        {/* Quote card moved above — see section 2 */}
 
         {/* Detail BottomSheet for Top Lift PR Chart & Insights */}
         {selectedLift && (
@@ -938,6 +940,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             isOpen={!!selectedLift}
             onClose={() => setSelectedLift(null)}
             title={selectedLift.exercise.name}
+            size="md"
           >
             <View style={styles.modalBody}>
               <View style={styles.modalStatsGrid}>
@@ -1074,18 +1077,18 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 512,
     alignSelf: 'center',
-    paddingHorizontal: 16,
-    gap: 20,
+    paddingHorizontal: SPACING.screenPadding,
+    gap: SPACING.sectionGap,
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingTop: 4,
+    paddingTop: 0,
   },
   headerInfo: {
     flex: 1,
-    gap: 4,
+    gap: SPACING.xs,
   },
   dateRow: {
     flexDirection: 'row',
@@ -1105,35 +1108,31 @@ const styles = StyleSheet.create({
   avatarButton: {
     width: 44,
     height: 44,
-    borderRadius: 22,
+    borderRadius: BORDER_RADIUS.full,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.15,
-    shadowRadius: 4,
-    elevation: 3,
+    borderColor: '#EEEEEE',
+    ...SHADOWS.light,
   },
   avatarText: {
-    fontSize: 14,
-    fontWeight: '800',
-    letterSpacing: 0.5,
+    fontSize: 16,
+    fontWeight: '700',
   },
   heroCard: {
-    padding: 18,
-    gap: 12,
-    borderRadius: 20,
+    padding: SPACING.cardPadding,
+    gap: SPACING.elementGap,
+    borderRadius: BORDER_RADIUS.lg,
   },
   heroHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: SPACING.elementGap,
   },
   heroIconBox: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
+    width: 40,
+    height: 40,
+    borderRadius: BORDER_RADIUS.full,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
@@ -1155,13 +1154,13 @@ const styles = StyleSheet.create({
   },
   heroActionRow: {
     flexDirection: 'row',
-    gap: 10,
-    marginTop: 4,
+    gap: SPACING.elementGap,
+    marginTop: SPACING.xs,
   },
   activeSessionCard: {
-    padding: 18,
-    gap: 10,
-    borderRadius: 20,
+    padding: SPACING.cardPadding,
+    gap: SPACING.elementGap,
+    borderRadius: BORDER_RADIUS.lg,
     borderWidth: 1.5,
   },
   activeSessionHeader: {
@@ -1193,17 +1192,17 @@ const styles = StyleSheet.create({
     fontSize: 13,
   },
   heroButton: {
-    marginTop: 4,
+    marginTop: SPACING.xs,
   },
   snapshotRow: {
     flexDirection: 'row',
-    gap: 10,
+    gap: SPACING.elementGap,
   },
   snapshotTile: {
     flex: 1,
-    padding: 12,
-    borderRadius: 16,
-    gap: 4,
+    padding: SPACING.elementGap,
+    borderRadius: BORDER_RADIUS.lg,
+    gap: SPACING.xs,
   },
   snapshotHeader: {
     flexDirection: 'row',
@@ -1229,19 +1228,20 @@ const styles = StyleSheet.create({
     fontSize: 10,
   },
   sectionWrap: {
-    gap: 12,
+    gap: SPACING.elementGap,
   },
   prCardsGrid: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 10,
+    gap: 8,
   },
   prCard: {
-    width: '48.5%',
-    padding: 14,
-    borderRadius: 18,
+    flex: 1,
+    paddingVertical: 12,
+    paddingHorizontal: 8,
+    borderRadius: BORDER_RADIUS.lg,
     borderWidth: 1,
-    gap: 6,
+    gap: 4,
+    ...SHADOWS.light,
   },
   prCardTop: {
     flexDirection: 'row',
@@ -1249,62 +1249,63 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   musclePill: {
-    paddingHorizontal: 6,
+    paddingHorizontal: 4,
     paddingVertical: 2,
     borderRadius: 6,
     borderWidth: 1,
   },
   muscleText: {
-    fontSize: 8,
+    fontSize: 7.5,
     fontWeight: '800',
     letterSpacing: 0.5,
   },
   prCardName: {
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: '700',
     marginTop: 2,
   },
   prCardValueRow: {
     flexDirection: 'row',
     alignItems: 'baseline',
-    gap: 3,
+    gap: 2,
   },
   prCardWeight: {
-    fontSize: 22,
+    fontSize: 19,
     fontWeight: '900',
     letterSpacing: -0.5,
   },
   prCardUnit: {
-    fontSize: 11,
+    fontSize: 10,
     fontWeight: '700',
   },
   prCardSubtext: {
-    fontSize: 10,
+    fontSize: 9,
+    lineHeight: 12,
   },
   prCardFooter: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    gap: 3,
     marginTop: 2,
   },
   prCardFooterText: {
-    fontSize: 10,
+    fontSize: 9,
     fontWeight: '700',
   },
   recentList: {
-    gap: 8,
+    gap: SPACING.minorGap,
   },
   recentSessionItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 14,
-    borderRadius: 16,
-    gap: 12,
+    padding: SPACING.cardPadding,
+    borderRadius: BORDER_RADIUS.lg,
+    gap: SPACING.elementGap,
   },
   recentIconCircle: {
     width: 36,
     height: 36,
-    borderRadius: 18,
+    borderRadius: BORDER_RADIUS.full,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
@@ -1320,7 +1321,7 @@ const styles = StyleSheet.create({
   completedChip: {
     paddingHorizontal: 8,
     paddingVertical: 3,
-    borderRadius: 8,
+    borderRadius: BORDER_RADIUS.sm,
     borderWidth: 1,
   },
   completedText: {
@@ -1329,9 +1330,9 @@ const styles = StyleSheet.create({
     letterSpacing: 0.5,
   },
   emptyRecentCard: {
-    padding: 20,
+    padding: SPACING.xl,
     alignItems: 'center',
-    borderRadius: 16,
+    borderRadius: BORDER_RADIUS.lg,
   },
   emptyRecentTitle: {
     fontSize: 14,
@@ -1343,33 +1344,25 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   quoteCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 14,
-    paddingHorizontal: 16,
-    gap: 14,
-    borderRadius: 16,
-  },
-  quoteAccent: {
-    width: 4,
-    height: '100%',
-    borderRadius: 2,
+    padding: SPACING.cardPadding,
+    borderRadius: BORDER_RADIUS.lg,
+    gap: SPACING.minorGap,
   },
   quoteTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    marginBottom: 4,
   },
   quoteTag: {
-    fontSize: 9,
+    fontSize: 10,
     fontWeight: '800',
-    letterSpacing: 0.8,
+    letterSpacing: 0.9,
   },
   quoteText: {
-    fontSize: 12,
-    lineHeight: 18,
+    fontSize: 15,
+    lineHeight: 22,
     fontStyle: 'italic',
+    fontWeight: '500',
   },
   modalBody: {
     gap: 16,
@@ -1416,11 +1409,12 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   insightLabel: {
-    fontSize: 10,
-    fontWeight: '700',
+    fontSize: 11,
+    fontWeight: '600',
+    textTransform: 'uppercase',
   },
   insightText: {
-    fontSize: 12,
+    fontSize: 13,
     lineHeight: 18,
   },
 });

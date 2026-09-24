@@ -21,6 +21,7 @@ export interface ThemeTokens {
   ringTrack: string;
   destructive: string;
   success: string;
+  premium?: string;
 }
 
 export interface User {

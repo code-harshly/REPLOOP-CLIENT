@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import { useTheme } from '../../theme/tokens';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SPACING, BORDER_RADIUS, SHADOWS } from '../../theme/spacing';
 
 export const Screen: React.FC<{
   children: React.ReactNode;
@@ -30,12 +31,19 @@ export const Screen: React.FC<{
           width: '100%',
           backgroundColor: tokens.bg,
           paddingTop: safeTop ? insets.top : 0,
-          paddingBottom: hasFloatingNav ? Math.max(insets.bottom, 12) + 84 : Math.max(insets.bottom, 12),
+          // Extra clearance for floating nav (nav height ~64 + gap + safe area)
+          paddingBottom: hasFloatingNav ? Math.max(insets.bottom, 12) + 96 : Math.max(insets.bottom, SPACING.lg),
         },
         style,
       ]}
     >
-      <View style={{ flex: 1, width: '100%', maxWidth: 512, alignSelf: 'center', paddingHorizontal: 16 }}>
+      <View style={{
+        flex: 1,
+        width: '100%',
+        maxWidth: 512,
+        alignSelf: 'center',
+        paddingHorizontal: SPACING.screenPadding,
+      }}>
         {children}
       </View>
     </View>
@@ -58,7 +66,7 @@ export const SectionHeader: React.FC<{
           {title}
         </Text>
         {subtitle ? (
-          <Text style={[styles.sectionSubtitle, { color: tokens.textSecondary }]}>
+          <Text style={[styles.sectionSubtitle, { color: tokens.textSecondary, marginTop: SPACING.xs }]}>
             {subtitle}
           </Text>
         ) : null}
@@ -73,24 +81,20 @@ export const Card: React.FC<{
   onPress?: () => void;
   elevated?: boolean;
   border?: boolean;
+  compact?: boolean;
   style?: StyleProp<ViewStyle>;
   className?: string;
   id?: string;
-}> = ({ children, onPress, elevated = false, border = true, style, className }) => {
+}> = ({ children, onPress, elevated = false, border = true, compact = false, style, className }) => {
   const { tokens } = useTheme();
 
-  const isLight = tokens.bg === '#F8F9FA';
   const cardStyle: ViewStyle = {
     backgroundColor: elevated ? tokens.surfaceElevated : tokens.surface,
     borderColor: border ? tokens.border : 'transparent',
     borderWidth: border ? 1 : 0,
-    borderRadius: 16,
-    padding: 16,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: isLight ? 0.03 : 0.2,
-    shadowRadius: 3,
-    elevation: isLight ? 1 : 2,
+    borderRadius: BORDER_RADIUS.lg,           // 16px — consistent everywhere
+    padding: compact ? SPACING.md : SPACING.cardPadding,  // 12 compact / 16 standard
+    ...SHADOWS.light,
   };
 
   if (onPress) {
@@ -135,14 +139,14 @@ export const Button: React.FC<{
 }) => {
   const { tokens } = useTheme();
 
-  let bg = tokens.accent;
-  let color = tokens.onAccent;
+  let bg = tokens.accent; // Now black (#000000)
+  let color = tokens.onAccent; // White text
   let borderColor = 'transparent';
 
   if (variant === 'secondary') {
-    bg = tokens.surfaceElevated;
-    color = tokens.textPrimary;
-    borderColor = tokens.border;
+    bg = tokens.surface;
+    color = tokens.textPrimary; // Black text on white
+    borderColor = tokens.border; // Light gray border
   } else if (variant === 'ghost') {
     bg = 'transparent';
     color = tokens.textPrimary;
@@ -153,8 +157,8 @@ export const Button: React.FC<{
     borderColor = 'transparent';
   }
 
-  const height = size === 'sm' ? 36 : size === 'lg' ? 52 : 44;
-  const paddingHorizontal = size === 'sm' ? 12 : size === 'lg' ? 24 : 18;
+  const height = size === 'sm' ? 36 : size === 'lg' ? 48 : 44;
+  const paddingHorizontal = size === 'sm' ? SPACING.lg : size === 'lg' ? SPACING.xxl : SPACING.xl;
   const fontSize = size === 'sm' ? 12 : size === 'lg' ? 16 : 14;
 
   return (
@@ -326,6 +330,9 @@ export const Input: React.FC<{
             backgroundColor: tokens.surfaceElevated,
             color: tokens.textPrimary,
             borderColor: error ? tokens.destructive : tokens.border,
+            borderRadius: BORDER_RADIUS.md,
+            paddingVertical: SPACING.md,
+            paddingHorizontal: SPACING.lg,
           },
         ]}
       />
@@ -526,14 +533,14 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 512,
     marginHorizontal: 'auto',
-    paddingHorizontal: 16,
-    paddingTop: 16,
+    paddingHorizontal: SPACING.screenPadding,
+    paddingTop: SPACING.lg,
   },
   sectionHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 12,
+    marginBottom: SPACING.md,    // 12px — consistent
   },
   sectionTitle: {
     fontSize: 18,
@@ -542,36 +549,36 @@ const styles = StyleSheet.create({
   },
   sectionSubtitle: {
     fontSize: 12,
-    marginTop: 2,
+    marginTop: SPACING.xs,
   },
   button: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 12,
+    borderRadius: BORDER_RADIUS.md,
   },
   iconButton: {
     alignItems: 'center',
     justifyContent: 'center',
   },
   chip: {
-    height: 32,
-    paddingHorizontal: 12,
-    borderRadius: 16,
+    height: 34,
+    paddingHorizontal: SPACING.md,
+    borderRadius: BORDER_RADIUS.full,   // pill shape
     borderWidth: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    marginRight: 6,
+    marginRight: SPACING.sm,
   },
   chipText: {
     fontSize: 12,
     fontWeight: '600',
   },
   chipBadge: {
-    marginLeft: 6,
-    paddingHorizontal: 6,
+    marginLeft: SPACING.sm,
+    paddingHorizontal: SPACING.sm,
     paddingVertical: 2,
-    borderRadius: 10,
+    borderRadius: BORDER_RADIUS.full,
   },
   chipBadgeText: {
     fontSize: 10,
@@ -579,37 +586,38 @@ const styles = StyleSheet.create({
   },
   inputContainer: {
     width: '100%',
-    marginBottom: 10,
+    marginBottom: SPACING.md,
   },
   inputLabel: {
     fontSize: 12,
     fontWeight: '500',
-    marginBottom: 6,
+    marginBottom: SPACING.sm,
   },
   textInput: {
-    height: 44,
-    paddingHorizontal: 14,
-    borderRadius: 12,
+    height: 46,
+    paddingHorizontal: SPACING.lg,
+    paddingVertical: SPACING.md,
+    borderRadius: BORDER_RADIUS.md,
     borderWidth: 1,
-    fontSize: 14,
+    fontSize: 15,
   },
   inputError: {
     fontSize: 11,
-    marginTop: 4,
+    marginTop: SPACING.xs,
   },
   numberInputRow: {
-    height: 44,
+    height: 46,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    borderRadius: 12,
+    borderRadius: BORDER_RADIUS.md,
     borderWidth: 1,
-    paddingHorizontal: 4,
+    paddingHorizontal: SPACING.xs,
   },
   stepButton: {
-    width: 36,
-    height: 36,
-    borderRadius: 8,
+    width: 38,
+    height: 38,
+    borderRadius: BORDER_RADIUS.sm,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -628,17 +636,17 @@ const styles = StyleSheet.create({
   },
   numberDisplayUnit: {
     fontSize: 12,
-    marginLeft: 4,
+    marginLeft: SPACING.xs,
   },
   segmentedContainer: {
     flexDirection: 'row',
-    borderRadius: 12,
+    borderRadius: BORDER_RADIUS.md,
     borderWidth: 1,
     padding: 3,
   },
   segmentedOption: {
     flex: 1,
-    paddingVertical: 7,
+    paddingVertical: 8,
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 9,
@@ -650,7 +658,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: 14,
+    paddingVertical: SPACING.lg,   // 16px — generous tap target
   },
   listRowTitle: {
     fontSize: 14,
@@ -658,7 +666,7 @@ const styles = StyleSheet.create({
   },
   listRowSubtitle: {
     fontSize: 12,
-    marginTop: 2,
+    marginTop: SPACING.xs,
   },
   listRowValue: {
     fontSize: 13,

@@ -12,8 +12,8 @@ interface MuscleAnatomyIconProps {
 export const MuscleAnatomyIcon: React.FC<MuscleAnatomyIconProps> = ({
   muscle,
   size = 54,
-  highlightColor = '#FFFFFF',
-  baseColor = '#272B35',
+  highlightColor = '#000000',
+  baseColor = '#EEEEEE',
 }) => {
   const norm = (muscle || '').toLowerCase().trim();
 

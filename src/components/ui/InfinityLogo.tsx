@@ -1,7 +1,7 @@
 import React from 'react';
 import { View, StyleSheet } from 'react-native';
 
-export const InfinityLogo: React.FC<{ size?: number; color?: string }> = ({ size = 22, color = '#1A73E8' }) => {
+export const InfinityLogo: React.FC<{ size?: number; color?: string }> = ({ size = 22, color = '#000000' }) => {
   const loopWidth = Math.round(size * 0.44);
   const loopHeight = Math.round(size * 0.52);
   const borderWidth = Math.max(2, Math.round(size * 0.1));
