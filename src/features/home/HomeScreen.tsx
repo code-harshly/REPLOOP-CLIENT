@@ -972,7 +972,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   { value: 'e1rm', label: 'Estimated 1RM' },
                 ]}
                 value={chartMetric}
-                onChange={setChartMetric}
+                onChange={(val) => setChartMetric(val as 'weight' | 'e1rm')}
               />
 
               <Card elevated style={styles.chartCard}>
