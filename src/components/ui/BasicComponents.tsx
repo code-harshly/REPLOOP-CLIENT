@@ -125,6 +125,7 @@ export const Button: React.FC<{
   style?: StyleProp<ViewStyle>;
   className?: string;
   type?: string;
+  textColor?: string;
 }> = ({
   children,
   onPress,
@@ -134,6 +135,7 @@ export const Button: React.FC<{
   disabled = false,
   icon,
   style,
+  textColor,
 }) => {
   const { tokens } = useTheme();
 
@@ -179,7 +181,7 @@ export const Button: React.FC<{
       {icon ? <View style={{ marginRight: 6 }}>{icon}</View> : null}
       <Text
         style={{
-          color,
+          color: textColor ?? color,
           fontSize,
           fontWeight: '600',
         }}

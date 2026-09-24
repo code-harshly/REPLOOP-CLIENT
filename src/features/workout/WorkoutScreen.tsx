@@ -236,7 +236,9 @@ export const WorkoutScreen: React.FC = () => {
         <Button
           onPress={() => handleOpenPreview()}
           size="sm"
-          icon={<Play size={14} color={tokens.onAccent} />}
+          icon={<Play size={14} color="#000000" />}
+          style={{ backgroundColor: '#22C55E', borderColor: '#22C55E' }}
+          textColor="#000000"
         >
           Quick Start
         </Button>
@@ -329,7 +331,7 @@ export const WorkoutScreen: React.FC = () => {
                           size="sm"
                           variant="destructive"
                           label="Delete Template"
-                          icon={<Trash2 size={15} color="#FFFFFF" />}
+                          icon={<Trash2 size={15} color="#EF4444" />}
                           onPress={() => localDb.deleteTemplate(tmpl.id)}
                         />
                       </View>
@@ -355,7 +357,9 @@ export const WorkoutScreen: React.FC = () => {
                     <Button
                       fullWidth
                       onPress={() => handleOpenPreview(tmpl)}
-                      icon={<Play size={15} color={tokens.onAccent} />}
+                      icon={<Play size={15} color="#000000" />}
+                      style={{ backgroundColor: '#22C55E', borderColor: '#22C55E' }}
+                      textColor="#000000"
                     >
                       Start Workout
                     </Button>
@@ -604,7 +608,7 @@ export const WorkoutScreen: React.FC = () => {
                             size="sm"
                             variant="destructive"
                             label="Remove exercise"
-                            icon={<Trash2 size={14} color="#FFFFFF" />}
+                            icon={<Trash2 size={14} color="#EF4444" />}
                             onPress={() => {
                               const updated = editingTemplate.exercises.filter((_, i) => i !== index);
                               setEditingTemplate({ ...editingTemplate, exercises: updated });
@@ -762,7 +766,9 @@ export const WorkoutScreen: React.FC = () => {
                 setSelectedExerciseForLibrary(null);
                 handleStartSession();
               }}
-              icon={<Play size={14} color={tokens.onAccent} />}
+              icon={<Play size={14} color="#000000" />}
+              style={{ backgroundColor: '#22C55E', borderColor: '#22C55E' }}
+              textColor="#000000"
             >
               Start Workout With Exercise
             </Button>

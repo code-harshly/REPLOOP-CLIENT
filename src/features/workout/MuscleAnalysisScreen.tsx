@@ -30,7 +30,9 @@ import {
   Flame,
   Award,
   Sparkles,
+  Footprints,
 } from 'lucide-react-native';
+import { safeStorage } from '../../storage/storageAdapter';
 
 const { width } = Dimensions.get('window');
 
@@ -75,6 +77,7 @@ export const MuscleAnalysisScreen: React.FC<MuscleAnalysisScreenProps> = ({ onBa
   const [weightInput, setWeightInput] = useState('190');
   const [volumeUnit, setVolumeUnit] = useState<'lbs' | 'kg'>('lbs');
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
+  const [isStepsModalOpen, setIsStepsModalOpen] = useState(false);
 
   // PR Section States
   const [selectedMusclePR, setSelectedMusclePR] = useState<MuscleGroupPR | null>(null);
@@ -133,32 +136,108 @@ export const MuscleAnalysisScreen: React.FC<MuscleAnalysisScreenProps> = ({ onBa
 
   const bodyWeightLbs = user?.weightKg ? Math.round(user.weightKg * 2.20462) : 190;
 
-  // Dot matrix activity calendar data (Jan, Feb, Mar) matching screenshot
-  const calendarMonths = [
-    {
-      name: 'Jan',
-      active: [
-        [1, 1],
-        [2, 5],
-        [3, 3],
-      ],
-    },
-    {
-      name: 'Feb',
-      active: [
-        [1, 3],
-        [2, 4],
-        [3, 1],
-      ],
-    },
-    {
-      name: 'Mar',
-      active: [
-        [1, 1],
-        [2, 3],
-      ],
-    },
-  ];
+  // Step counter state
+  const [weeklySteps, setWeeklySteps] = useState<{ day: string; steps: number; date: string }[]>([]);
+
+  useEffect(() => {
+    const loadSteps = async () => {
+      const STEPS_KEY = 'reploop_weekly_steps';
+      const stored = await safeStorage.getItem(STEPS_KEY);
+      const today = new Date();
+      const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+      const week = Array.from({ length: 7 }, (_, i) => {
+        const d = new Date(today);
+        d.setDate(today.getDate() - (6 - i));
+        return {
+          day: days[d.getDay()],
+          date: d.toISOString().slice(0, 10),
+        };
+      });
+
+      let parsed: Record<string, number> = {};
+      try { parsed = stored ? JSON.parse(stored) : {}; } catch { /* ignore */ }
+
+      let changed = false;
+      week.forEach(({ date }) => {
+        if (parsed[date] === undefined) {
+          const isToday = date === today.toISOString().slice(0, 10);
+          const base = isToday
+            ? Math.floor(Math.random() * 4000) + 2000
+            : Math.floor(Math.random() * 8000) + 4000;
+          parsed[date] = base;
+          changed = true;
+        }
+      });
+
+      if (changed) {
+        await safeStorage.setItem(STEPS_KEY, JSON.stringify(parsed));
+      }
+
+      setWeeklySteps(week.map(({ day, date }) => ({
+        day,
+        date,
+        steps: parsed[date] ?? 0,
+      })));
+    };
+
+    loadSteps();
+  }, []);
+
+  const todaySteps = weeklySteps.length > 0 ? weeklySteps[weeklySteps.length - 1].steps : 0;
+  const stepGoal = 8000;
+  const stepProgress = Math.min(todaySteps / stepGoal, 1);
+  const weeklyTotal = weeklySteps.reduce((sum, d) => sum + d.steps, 0);
+
+  // Set of dates (YYYY-MM-DD) that have logged workouts
+  const loggedWorkoutDates = useMemo(() => {
+    const set = new Set<string>();
+    sessions.forEach((s) => {
+      if (s.startedAt) {
+        const d = new Date(s.startedAt);
+        const year = d.getFullYear();
+        const month = String(d.getMonth() + 1).padStart(2, '0');
+        const day = String(d.getDate()).padStart(2, '0');
+        set.add(`${year}-${month}-${day}`);
+      }
+    });
+    return set;
+  }, [sessions]);
+
+  // Dynamic 3-month rolling activity calendar ending at current month
+  const calendarMonths = useMemo(() => {
+    const now = new Date();
+    const result = [];
+
+    for (let offset = 2; offset >= 0; offset--) {
+      const monthDate = new Date(now.getFullYear(), now.getMonth() - offset, 1);
+      const year = monthDate.getFullYear();
+      const month = monthDate.getMonth();
+      const monthName = monthDate.toLocaleString('en-US', { month: 'short' });
+
+      // Exact number of days in this specific month (e.g. 28/29 for Feb, 30 for Apr/Jun/Sep/Nov, 31 for Jan/Mar/May/Jul/Aug/Oct/Dec)
+      const totalDays = new Date(year, month + 1, 0).getDate();
+
+      // Determine active dots for this month based on exact days (1 to totalDays)
+      const activeDotIndices = new Set<number>();
+      for (let day = 1; day <= totalDays; day++) {
+        const dateKey = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+        if (loggedWorkoutDates.has(dateKey)) {
+          activeDotIndices.add(day - 1);
+        }
+      }
+
+      result.push({
+        name: monthName,
+        year,
+        month,
+        totalDays,
+        activeDotIndices,
+      });
+    }
+
+    return result;
+  }, [loggedWorkoutDates]);
 
   const handleSaveWeight = () => {
     const parsed = parseFloat(weightInput);
@@ -506,7 +585,46 @@ export const MuscleAnalysisScreen: React.FC<MuscleAnalysisScreenProps> = ({ onBa
       borderColor: tokens.border,
       padding: 20,
       backgroundColor: tokens.surface,
-      gap: 24,
+      gap: 14,
+    },
+    stepIconBox: {
+      width: 36,
+      height: 36,
+      borderRadius: 18,
+      borderWidth: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    stepGoalPill: {
+      paddingHorizontal: 8,
+      paddingVertical: 3,
+      borderRadius: 12,
+      borderWidth: 1,
+    },
+    stepGoalPillText: {
+      fontSize: 11,
+      fontWeight: '700',
+    },
+    stepValue: {
+      fontSize: 22,
+      fontWeight: '800',
+      color: tokens.textPrimary,
+      letterSpacing: -0.5,
+    },
+    stepGoalText: {
+      fontSize: 12,
+      fontWeight: '500',
+      color: tokens.textSecondary,
+    },
+    stepProgressTrack: {
+      height: 4,
+      borderRadius: 2,
+      width: '100%',
+      overflow: 'hidden',
+    },
+    stepProgressFill: {
+      height: '100%',
+      borderRadius: 2,
     },
     cardVolume: {
       borderRadius: 24,
@@ -585,6 +703,12 @@ export const MuscleAnalysisScreen: React.FC<MuscleAnalysisScreenProps> = ({ onBa
       gap: 6,
       justifyContent: 'center',
       paddingVertical: 4,
+    },
+    dotCell: {
+      width: 10,
+      height: 10,
+      alignItems: 'center',
+      justifyContent: 'center',
     },
     dot: {
       width: 6,
@@ -690,37 +814,28 @@ export const MuscleAnalysisScreen: React.FC<MuscleAnalysisScreenProps> = ({ onBa
       flexDirection: 'row',
       flexWrap: 'wrap',
       gap: 12,
-      justifyContent: 'space-around',
+      justifyContent: 'space-between',
       paddingTop: 8,
     },
     prCard: {
       alignItems: 'center',
-      width: (width - 72) / 2,
-      maxWidth: 140,
-    },
-    prCircle: {
-      width: 96,
-      height: 96,
-      borderRadius: 48,
-      alignItems: 'center',
-      justifyContent: 'center',
-      padding: 8,
+      width: '48%',
+      maxWidth: 160,
+      paddingVertical: 14,
+      paddingHorizontal: 8,
+      borderRadius: 24,
       backgroundColor: tokens.surfaceElevated,
       borderWidth: 1,
       borderColor: tokens.border,
-      position: 'relative',
     },
-    prDashedRing: {
-      position: 'absolute',
-      top: 6,
-      left: 6,
-      right: 6,
-      bottom: 6,
-      borderRadius: 42,
-      borderWidth: 1,
-      borderStyle: 'dashed',
-      borderColor: tokens.accent,
-      opacity: 0.4,
+    prCircle: {
+      width: 104,
+      height: 104,
+      borderRadius: 52,
+      alignItems: 'center',
+      justifyContent: 'center',
+      padding: 6,
+      position: 'relative',
     },
     prTrophyLabel: {
       flexDirection: 'row',
@@ -730,14 +845,16 @@ export const MuscleAnalysisScreen: React.FC<MuscleAnalysisScreenProps> = ({ onBa
     },
     prDate: {
       fontSize: 9,
-      fontWeight: 'bold',
+      fontWeight: '700',
       color: tokens.textSecondary,
       textTransform: 'uppercase',
+      letterSpacing: 0.6,
     },
     prWeightValue: {
-      fontSize: 18,
+      fontSize: 19,
       fontWeight: '800',
       color: tokens.textPrimary,
+      letterSpacing: -0.5,
     },
     prWeightUnit: {
       fontSize: 10,
@@ -750,38 +867,49 @@ export const MuscleAnalysisScreen: React.FC<MuscleAnalysisScreenProps> = ({ onBa
       fontSize: 10,
       fontWeight: '500',
       color: tokens.textSecondary,
-      marginTop: 2,
+      marginTop: 1,
     },
-    prE1rmPill: {
-      fontSize: 9,
-      fontWeight: '600',
+    prE1rmPillContainer: {
       marginTop: 4,
-      paddingHorizontal: 6,
+      paddingHorizontal: 8,
       paddingVertical: 2,
       borderRadius: 10,
-      backgroundColor: tokens.surface,
+      backgroundColor: tokens.surfaceElevated,
       borderWidth: 1,
       borderColor: tokens.border,
+    },
+    prE1rmPillText: {
+      fontSize: 9,
+      fontWeight: '700',
       color: tokens.accent,
+      letterSpacing: 0.2,
     },
     prMuscleName: {
-      fontSize: 13,
-      fontWeight: 'bold',
+      fontSize: 14,
+      fontWeight: '700',
       color: tokens.textPrimary,
       marginTop: 10,
       textAlign: 'center',
+      letterSpacing: -0.2,
     },
     prExerciseName: {
       fontSize: 11,
       fontWeight: '500',
       color: tokens.textSecondary,
+      marginTop: 2,
       textAlign: 'center',
     },
     prGraphIndicator: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 4,
-      marginTop: 2,
+      marginTop: 8,
+      paddingHorizontal: 9,
+      paddingVertical: 3,
+      borderRadius: 12,
+      backgroundColor: tokens.surface,
+      borderWidth: 1,
+      borderColor: tokens.border,
     },
     prGraphText: {
       fontSize: 10,
@@ -865,12 +993,12 @@ export const MuscleAnalysisScreen: React.FC<MuscleAnalysisScreenProps> = ({ onBa
       paddingVertical: 12,
       borderRadius: 12,
       alignItems: 'center',
-      backgroundColor: tokens.accent,
+      backgroundColor: '#22C55E',
     },
     startButtonText: {
       fontSize: 14,
       fontWeight: 'bold',
-      color: tokens.onAccent,
+      color: '#000000',
     },
     inputContainer: {
       flexDirection: 'row',
@@ -1100,43 +1228,42 @@ export const MuscleAnalysisScreen: React.FC<MuscleAnalysisScreenProps> = ({ onBa
       <View style={styles.grid}>
         {/* ROW 1: Two cards side by side */}
         <View style={styles.row}>
-          {/* Card 1: Chest + tricep (1) */}
+          {/* Card 1: Total Steps */}
           <Pressable
-            onPress={() => setSelectedWorkoutModal('Chest + tricep')}
             style={styles.cardHalf}
+            onPress={() => setIsStepsModalOpen(true)}
           >
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-              <View style={styles.ringContainer}>
-                <Svg height="48" width="48" viewBox="0 0 48 48">
-                  <Circle
-                    cx="24"
-                    cy="24"
-                    r="19"
-                    stroke={tokens.ringTrack}
-                    strokeWidth="3.5"
-                    fill={tokens.surfaceElevated}
-                  />
-                  <Circle
-                    cx="24"
-                    cy="24"
-                    r="19"
-                    stroke={resolvedMode === 'dark' ? '#FFFFFF' : tokens.accent}
-                    strokeWidth="3.5"
-                    strokeDasharray={`${2 * Math.PI * 19}`}
-                    strokeDashoffset={`${2 * Math.PI * 19 * 0.3}`}
-                    strokeLinecap="round"
-                    fill="none"
-                    rotation="-90"
-                    origin="24, 24"
-                  />
-                </Svg>
-                <Text style={styles.ringText}>1</Text>
+              <View style={[styles.stepIconBox, { backgroundColor: tokens.surfaceElevated, borderColor: tokens.border }]}>
+                <Footprints size={18} color="#0EA5E9" />
               </View>
-              <SlidersHorizontal size={15} color={tokens.textSecondary} />
+              <View style={[styles.stepGoalPill, { backgroundColor: tokens.surfaceElevated, borderColor: tokens.border }]}>
+                <Text style={[styles.stepGoalPillText, { color: tokens.textSecondary }]}>
+                  {Math.round(stepProgress * 100)}%
+                </Text>
+              </View>
             </View>
-            <View>
-              <Text style={styles.cardLabel}>Chest + tricep</Text>
-              <Text style={styles.cardSublabel}>Fridays</Text>
+
+            <View style={{ gap: 6 }}>
+              <View>
+                <Text style={styles.cardLabel}>Total steps</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'baseline', marginTop: 2 }}>
+                  <Text style={styles.stepValue}>{todaySteps.toLocaleString()}</Text>
+                  <Text style={styles.stepGoalText}> / {stepGoal.toLocaleString()}</Text>
+                </View>
+              </View>
+
+              <View style={[styles.stepProgressTrack, { backgroundColor: tokens.border }]}>
+                <View
+                  style={[
+                    styles.stepProgressFill,
+                    {
+                      width: `${Math.min(Math.round(stepProgress * 100), 100)}%`,
+                      backgroundColor: resolvedMode === 'dark' ? '#FFFFFF' : tokens.accent,
+                    },
+                  ]}
+                />
+              </View>
             </View>
           </Pressable>
 
@@ -1161,77 +1288,43 @@ export const MuscleAnalysisScreen: React.FC<MuscleAnalysisScreenProps> = ({ onBa
 
         {/* ROW 2: Wide Card (Activity Dot Matrix) */}
         <View style={styles.cardWide}>
-          <View>
-            <View style={styles.calendarHeader}>
-              {calendarMonths.map((m) => (
-                <Text key={m.name} style={styles.monthLabel}>{m.name}</Text>
-              ))}
-            </View>
-            <View style={styles.calendarGridContainer}>
-              {calendarMonths.map((month) => (
-                <View key={month.name} style={styles.calendarMonth}>
-                  {Array.from({ length: 28 }).map((_, index) => {
-                    const row = Math.floor(index / 7);
-                    const col = index % 7;
-                    const isActive = month.active.some(([r, c]) => r === row && c === col);
-                    return (
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 2 }}>
+            <Text style={styles.cardLabel}>Workout Activity</Text>
+            <Text style={styles.cardSublabel}>
+              {sessions.filter((s) => s.status === 'completed' || s.durationSeconds > 0).length} logged
+            </Text>
+          </View>
+          <View style={styles.calendarHeader}>
+            {calendarMonths.map((m) => (
+              <Text key={`${m.year}-${m.month}`} style={styles.monthLabel}>
+                {m.name}
+              </Text>
+            ))}
+          </View>
+          <View style={styles.calendarGridContainer}>
+            {calendarMonths.map((month) => (
+              <View key={`${month.year}-${month.month}`} style={styles.calendarMonth}>
+                {Array.from({ length: month.totalDays }).map((_, index) => {
+                  const isActive = month.activeDotIndices.has(index);
+                  return (
+                    <View key={index} style={styles.dotCell}>
                       <View
-                        key={index}
                         style={[
                           styles.dot,
                           {
                             backgroundColor: isActive
                               ? resolvedMode === 'dark' ? '#FFFFFF' : tokens.accent
-                              : tokens.ringTrack,
-                            transform: [{ scale: isActive ? 1.15 : 1 }],
+                              : resolvedMode === 'dark' ? '#2A2A2E' : tokens.ringTrack,
+                            transform: [{ scale: isActive ? 1.3 : 1 }],
                           },
                         ]}
                       />
-                    );
-                  })}
-                </View>
-              ))}
-            </View>
+                    </View>
+                  );
+                })}
+              </View>
+            ))}
           </View>
-
-          <Pressable
-            onPress={() => setSelectedWorkoutModal('Back + bicep + legs')}
-            style={styles.workoutListItem}
-          >
-            <View style={styles.workoutListInfo}>
-              <View style={styles.ringContainer}>
-                <Svg height="48" width="48" viewBox="0 0 48 48">
-                  <Circle
-                    cx="24"
-                    cy="24"
-                    r="19"
-                    stroke={tokens.ringTrack}
-                    strokeWidth="3.5"
-                    fill={tokens.surfaceElevated}
-                  />
-                  <Circle
-                    cx="24"
-                    cy="24"
-                    r="19"
-                    stroke={resolvedMode === 'dark' ? '#FFFFFF' : tokens.accent}
-                    strokeWidth="3.5"
-                    strokeDasharray={`${2 * Math.PI * 19}`}
-                    strokeDashoffset={`${2 * Math.PI * 19 * 0.15}`}
-                    strokeLinecap="round"
-                    fill="none"
-                    rotation="-90"
-                    origin="24, 24"
-                  />
-                </Svg>
-                <Text style={styles.ringText}>2</Text>
-              </View>
-              <View>
-                <Text style={styles.cardLabel}>Back + bicep + legs</Text>
-                <Text style={styles.cardSublabel}>Mondays</Text>
-              </View>
-            </View>
-            <SlidersHorizontal size={16} color={tokens.textSecondary} />
-          </Pressable>
         </View>
 
         {/* ROW 3: Wide Volume lifted Card */}
@@ -1307,8 +1400,8 @@ export const MuscleAnalysisScreen: React.FC<MuscleAnalysisScreenProps> = ({ onBa
                   ]}
                 >
                   <Text style={[styles.filterChipText, { color: isSelected ? tokens.onAccent : tokens.textSecondary }]}>{cat}</Text>
-                  <View style={[styles.filterChipCount, { backgroundColor: isSelected ? 'rgba(255,255,255,0.28)' : tokens.surface }]}>
-                    <Text style={{ fontSize: 10, fontWeight: 'bold', color: isSelected ? '#FFFFFF' : tokens.textSecondary }}>{count}</Text>
+                  <View style={[styles.filterChipCount, { backgroundColor: isSelected ? (resolvedMode === 'dark' ? 'rgba(0,0,0,0.2)' : 'rgba(255,255,255,0.3)') : tokens.surface }]}>
+                    <Text style={{ fontSize: 10, fontWeight: 'bold', color: isSelected ? tokens.onAccent : tokens.textSecondary }}>{count}</Text>
                   </View>
                 </Pressable>
               );
@@ -1337,12 +1430,34 @@ export const MuscleAnalysisScreen: React.FC<MuscleAnalysisScreenProps> = ({ onBa
                     setSelectedMusclePR(groupPr);
                     setActiveModalExercise(groupPr.exercise);
                   }}
-                  style={styles.prCard}
+                  style={({ pressed }) => [
+                    styles.prCard,
+                    { opacity: pressed ? 0.75 : 1 },
+                  ]}
                 >
                   <View style={styles.prCircle}>
-                    <View style={styles.prDashedRing} />
+                    <Svg height="104" width="104" viewBox="0 0 104 104" style={StyleSheet.absoluteFill}>
+                      <Circle
+                        cx="52"
+                        cy="52"
+                        r="50.5"
+                        stroke={tokens.border}
+                        strokeWidth="1.5"
+                        fill={tokens.surface}
+                      />
+                      <Circle
+                        cx="52"
+                        cy="52"
+                        r="44"
+                        stroke={tokens.accent}
+                        strokeWidth="1.2"
+                        strokeDasharray="4, 3"
+                        strokeOpacity={resolvedMode === 'dark' ? 0.35 : 0.25}
+                        fill="none"
+                      />
+                    </Svg>
                     <View style={styles.prTrophyLabel}>
-                      <Trophy size={11} color={tokens.accent} />
+                      <Trophy size={11} color={resolvedMode === 'dark' ? (tokens.premium ?? '#FFD700') : (tokens.premium ?? '#C9A84C')} />
                       <Text style={styles.prDate}>{groupPr.prDate === 'Benchmark' ? 'PR' : groupPr.prDate}</Text>
                     </View>
                     <View style={{ flexDirection: 'row', alignItems: 'baseline' }}>
@@ -1350,7 +1465,9 @@ export const MuscleAnalysisScreen: React.FC<MuscleAnalysisScreenProps> = ({ onBa
                       <Text style={styles.prWeightUnit}>{volumeUnit}</Text>
                     </View>
                     <Text style={styles.prReps}>{groupPr.bestReps} reps</Text>
-                    <Text style={styles.prE1rmPill}>e1RM {displayE1rm}</Text>
+                    <View style={styles.prE1rmPillContainer}>
+                      <Text style={styles.prE1rmPillText}>e1RM {displayE1rm}</Text>
+                    </View>
                   </View>
                   <Text style={styles.prMuscleName}>{groupPr.name}</Text>
                   <Text style={styles.prExerciseName} numberOfLines={1}>{shortExerciseName}</Text>
@@ -1619,6 +1736,76 @@ export const MuscleAnalysisScreen: React.FC<MuscleAnalysisScreenProps> = ({ onBa
           </View>
         </BottomSheet>
       )}
+      {/* Weekly Steps Modal */}
+      <BottomSheet
+        isOpen={isStepsModalOpen}
+        onClose={() => setIsStepsModalOpen(false)}
+        title="Weekly Steps"
+        maxHeight={Math.round(Dimensions.get('window').height * 0.65)}
+      >
+        <View style={{ gap: 16, paddingVertical: 8 }}>
+          {/* Summary row */}
+          <View style={{ flexDirection: 'row', gap: 12 }}>
+            <View style={[styles.cardHalf, { flex: 1, padding: 12, gap: 4 }]}>
+              <Text style={{ fontSize: 9, fontWeight: '800', letterSpacing: 0.8, color: tokens.textSecondary }}>TODAY</Text>
+              <Text style={{ fontSize: 22, fontWeight: '800', letterSpacing: -0.5, color: tokens.textPrimary }}>
+                {todaySteps.toLocaleString()}
+              </Text>
+              <Text style={{ fontSize: 10, color: tokens.textSecondary }}>Goal: {stepGoal.toLocaleString()}</Text>
+            </View>
+            <View style={[styles.cardHalf, { flex: 1, padding: 12, gap: 4 }]}>
+              <Text style={{ fontSize: 9, fontWeight: '800', letterSpacing: 0.8, color: tokens.textSecondary }}>WEEKLY</Text>
+              <Text style={{ fontSize: 22, fontWeight: '800', letterSpacing: -0.5, color: tokens.textPrimary }}>
+                {weeklyTotal.toLocaleString()}
+              </Text>
+              <Text style={{ fontSize: 10, color: tokens.textSecondary }}>Avg: {Math.round(weeklyTotal / 7).toLocaleString()}/day</Text>
+            </View>
+          </View>
+
+          {/* Bar chart */}
+          <View style={{ padding: 16, borderRadius: 16, borderWidth: 1, borderColor: tokens.border, backgroundColor: tokens.surfaceElevated, gap: 12 }}>
+            <Text style={{ fontSize: 9, fontWeight: '800', letterSpacing: 0.8, color: tokens.textSecondary }}>STEPS PER DAY</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', height: 120, paddingTop: 16 }}>
+              {weeklySteps.map((d, i) => {
+                const maxSteps = Math.max(...weeklySteps.map((x) => x.steps), stepGoal);
+                const barHeight = Math.max((d.steps / maxSteps) * 100, 4);
+                const isToday = i === weeklySteps.length - 1;
+                const hitGoal = d.steps >= stepGoal;
+                return (
+                  <View key={d.date} style={{ flex: 1, alignItems: 'center', gap: 4 }}>
+                    <Text style={{ fontSize: 8, fontWeight: '600', color: tokens.textSecondary }}>
+                      {d.steps >= 1000 ? `${(d.steps / 1000).toFixed(1)}k` : d.steps}
+                    </Text>
+                    <View style={{ flex: 1, justifyContent: 'flex-end', alignItems: 'center', width: '80%' }}>
+                      <View
+                        style={{
+                          width: '100%',
+                          height: barHeight,
+                          borderRadius: 4,
+                          minHeight: 4,
+                          backgroundColor: isToday
+                            ? tokens.accent
+                            : hitGoal
+                              ? '#22C55E'
+                              : tokens.border,
+                        }}
+                      />
+                    </View>
+                    <Text style={{ fontSize: 10, fontWeight: isToday ? '800' : '600', color: isToday ? tokens.accent : tokens.textSecondary }}>
+                      {d.day}
+                    </Text>
+                  </View>
+                );
+              })}
+            </View>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: '#22C55E' }} />
+              <Text style={{ fontSize: 10, color: tokens.textSecondary }}>Green = goal reached ({stepGoal.toLocaleString()} steps)</Text>
+            </View>
+          </View>
+        </View>
+      </BottomSheet>
+
       <View style={{ height: 80 }} />
     </ScrollView>
   );

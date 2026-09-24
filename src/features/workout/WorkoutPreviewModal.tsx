@@ -354,7 +354,7 @@ export const WorkoutPreviewModal: React.FC<WorkoutPreviewModalProps> = ({
                       <View style={styles.exerciseItemRight}>
                         <Text style={[styles.setsCount, { color: tokens.textSecondary }]}>{te.plannedSets || 3} sets</Text>
                         <Pressable onPress={() => handleRemoveExercise(index)} style={styles.removeBtn}>
-                          <Trash2 size={16} color={tokens.textSecondary} opacity={0.6} />
+                          <Trash2 size={16} color="#EF4444" />
                         </Pressable>
                       </View>
                     </View>

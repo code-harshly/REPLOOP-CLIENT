@@ -201,6 +201,7 @@ export const DietScreen: React.FC = () => {
                 : `${Math.round(dailyTotals.kcal)}`
             }
             sublabel={ringDisplayMode === 'remaining' ? 'Kcal Left' : 'Kcal Consumed'}
+            color="#EC4899"
             onPress={() =>
               setRingDisplayMode(ringDisplayMode === 'remaining' ? 'consumed' : 'remaining')
             }
@@ -222,8 +223,9 @@ export const DietScreen: React.FC = () => {
           onPress={() => setShowAddMealModal(true)}
           fullWidth
           size="lg"
-          icon={<Plus size={20} color={tokens.onAccent} />}
-          style={styles.addMealButton}
+          icon={<Plus size={20} color="#000000" />}
+          style={[styles.addMealButton, { backgroundColor: '#22C55E', borderColor: '#22C55E' }]}
+          textColor="#000000"
         >
           Add Meal
         </Button>
@@ -283,7 +285,7 @@ export const DietScreen: React.FC = () => {
         <Card style={styles.waterCard}>
           <View style={styles.waterInfo}>
             <View style={[styles.waterIconBox, { backgroundColor: tokens.surfaceElevated, borderColor: tokens.border }]}>
-              <Droplet size={20} color={tokens.accent} />
+              <Droplet size={20} color="#0EA5E9" />
             </View>
             <View>
               <Text

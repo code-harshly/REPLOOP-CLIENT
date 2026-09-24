@@ -60,6 +60,128 @@ interface TopLiftData {
   insight: string;
 }
 
+const QUOTE_AUTHOR_MAP: Record<string, string> = {
+  "Discipline equals freedom.": "Jocko Willink",
+  "We are what we repeatedly do. Excellence, then, is not an act, but a habit.": "Will Durant",
+  "The iron never lies to you.": "Henry Rollins",
+  "Action cures fear.": "David J. Schwartz",
+  "Consistency is the foundation of progress.": "Unknown",
+  "Small disciplines repeated with consistency every day lead to great achievements gained slowly over time.": "John C. Maxwell",
+  "Effort is between you and you.": "Ray Lewis",
+  "Do not pray for an easy life, pray for the strength to endure a difficult one.": "Bruce Lee",
+  "What hurts today makes you stronger tomorrow.": "Jay Cutler",
+  "Focus on the work, not the outcome.": "Stoic Wisdom",
+  "The resistance that you fight physically in the gym and the resistance that you fight in life can only build a strong character.": "Arnold Schwarzenegger",
+  "Strength does not come from winning. Your struggles develop your strengths.": "Arnold Schwarzenegger",
+  "No citizen has a right to be an amateur in the matter of physical training.": "Socrates",
+  "Waste no more time arguing what a good man should be. Be one.": "Marcus Aurelius",
+  "The impediment to action advances action. What stands in the way becomes the way.": "Marcus Aurelius",
+  "You have power over your mind - not outside events. Realize this, and you will find strength.": "Marcus Aurelius",
+  "Self-control is strength. Right thought is mastery. Calmness is power.": "James Allen",
+  "Show up even when you don't feel like it.": "Athlete Mindset",
+  "The standard you walk past is the standard you accept.": "David Morrison",
+  "Simplicity of life, even the barest, is not a misery, but the very condition of mastery.": "Seneca",
+  "First say to yourself what you would be; and then do what you have to do.": "Epictetus",
+  "Quality is not an act, it is a habit.": "Aristotle",
+  "It is a shame for a man to grow old without seeing the beauty and strength of which his body is capable.": "Socrates",
+  "Suffer the pain of discipline or suffer the pain of regret.": "Jim Rohn",
+  "Hard work beats talent when talent fails to work hard.": "Tim Notke",
+  "Results happen over time, not overnight. Work hard, stay consistent, and be patient.": "Unknown",
+  "Look in the mirror. That's your competition.": "John Cena",
+  "The only bad workout is the one that didn't happen.": "Unknown",
+  "Physical strength builds mental resilience.": "Unknown",
+  "The pain you feel today will be the strength you feel tomorrow.": "Unknown",
+  "Do the work in the dark to shine in the light.": "Kobe Bryant",
+  "Success isn't always about greatness. It's about consistency. Consistent hard work leads to success.": "Dwayne Johnson",
+  "Don't count the days, make the days count.": "Muhammad Ali",
+  "There are no shortcuts - everything is reps, reps, reps.": "Arnold Schwarzenegger",
+  "Earn your rest through effort.": "Unknown",
+  "Patience, persistence and perspiration make an unbeatable combination for success.": "Napoleon Hill",
+  "Build the machine from the inside out.": "Unknown",
+  "Demand more of yourself than anyone else could ever expect.": "Tony Robbins",
+  "Mastery requires patience and relentless pursuit.": "Unknown",
+  "The weight remains constant; it is your capacity that expands.": "Unknown",
+  "Stay hungry. Stay humble.": "Unknown",
+  "The struggle you're in today is developing the strength you need for tomorrow.": "Unknown",
+  "Form first. Intensity follows.": "Unknown",
+  "Never sacrifice posture for load.": "Unknown",
+  "Leave your ego at the door.": "Unknown",
+  "Tough times never last, but tough people do.": "Robert H. Schuller",
+  "Routine in training produces freedom in performance.": "Unknown",
+  "Great works are performed not by strength, but by perseverance.": "Samuel Johnson",
+  "Be stronger than your excuses.": "Unknown",
+  "Energy flows where attention goes.": "Tony Robbins",
+  "Focus on the process and trust the adaptation.": "Unknown",
+  "The body achieves what the mind believes.": "Napoleon Hill",
+  "True strength is quiet confidence.": "Unknown",
+  "Lift with purpose, eat with intention, rest with discipline.": "Unknown",
+  "Progress is earned one set at a time.": "Unknown",
+  "Treat every rep as an opportunity for precision.": "Unknown",
+  "Do what needs to be done, regardless of how you feel.": "Unknown",
+  "The bar is indifferent to feelings. Pull.": "Unknown",
+  "Quiet the noise. Execute the set.": "Unknown",
+  "Every single plate earned through labor.": "Unknown",
+  "No drama, just volume.": "Unknown",
+  "Build the foundation deep enough to support the tower.": "Unknown",
+  "Patience under tension.": "Unknown",
+  "A champion is defined not by their wins, but by how they recover from their falls.": "Serena Williams",
+  "Dedication is not an emotion; it is an obligation to oneself.": "Unknown",
+  "Do not let comfort rob you of your potential.": "Unknown",
+  "Iron sharpens iron.": "Proverbs",
+  "Precision in form, honesty in loading.": "Unknown",
+  "No applause needed. The logbook knows.": "Unknown",
+  "You cannot cheat the bar.": "Unknown",
+  "Turn sweat into standard.": "Unknown",
+  "Momentum starts with the first rep.": "Unknown",
+  "He who has a why to live can bear almost any how.": "Friedrich Nietzsche",
+  "Conquer yourself before you try to conquer the world.": "René Descartes",
+  "Calm mind, steady hands, forceful contraction.": "Unknown",
+  "Progressive overload is the law of nature.": "Unknown",
+  "Adaptation follows demand.": "Unknown",
+  "Work until your idols become your peers.": "Unknown",
+  "Control the eccentric. Explode the concentric.": "Unknown",
+  "A disciplined routine eliminates decision fatigue.": "Unknown",
+  "Fuel the body you want, not the body you have.": "Unknown",
+  "Small daily improvements over time lead to stunning results.": "Robin Sharma",
+  "Earn your self-respect in the rack.": "Unknown",
+  "Quiet execution speaks loudest.": "Unknown",
+  "The heaviest weight is the one never attempted.": "Unknown",
+  "Train smart, train hard, train consistently.": "Unknown",
+  "Respect the warmup. Own the working set.": "Unknown",
+  "Never mistake motion for progress.": "Denzel Washington",
+  "Relentless forward momentum.": "Unknown",
+  "What gets measured gets managed.": "Peter Drucker",
+  "Accountability begins with the log.": "Unknown",
+  "Your potential is determined by your daily habits.": "James Clear",
+  "Keep your standards higher than anyone else expects.": "Unknown",
+  "The log never lies.": "Unknown",
+  "Show up. Execute. Repeat.": "Unknown",
+  "Physical discipline is the root of mental composure.": "Unknown",
+  "Clear mind. Pure intention.": "Unknown",
+  "There is no finish line, only a continuous pursuit.": "Unknown",
+  "Own the journey. Respect the craft.": "Unknown",
+};
+
+const getQuoteAndAuthor = (rawQuote: string): { text: string; author: string } => {
+  if (!rawQuote) return { text: 'Tap to set your daily motivation.', author: '' };
+  
+  if (rawQuote.includes('—')) {
+    const parts = rawQuote.split('—');
+    return { text: parts[0].trim(), author: parts.slice(1).join('—').trim() };
+  }
+  if (rawQuote.includes(' - ')) {
+    const parts = rawQuote.split(' - ');
+    return { text: parts[0].trim(), author: parts.slice(1).join(' - ').trim() };
+  }
+
+  const mapped = QUOTE_AUTHOR_MAP[rawQuote.trim()];
+  if (mapped) {
+    return { text: rawQuote.trim(), author: mapped };
+  }
+
+  return { text: rawQuote.trim(), author: 'Unknown' };
+};
+
 export const HomeScreen: React.FC<HomeScreenProps> = ({
   user,
   onOpenProfile,
@@ -79,6 +201,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const [autoRotate, setAutoRotate] = useState<boolean>(true);
   const [autoRotateInterval, setAutoRotateInterval] = useState<number>(15);
   const [includeCustomInRotation, setIncludeCustomInRotation] = useState<boolean>(true);
+
+  const { text: quoteTextDisplay, author: quoteAuthor } = useMemo(() => {
+    return getQuoteAndAuthor(quote);
+  }, [quote]);
 
   const insets = useSafeAreaInsets();
   const [activeSession, setActiveSession] = useState<WorkoutSession | null>(localDb.getActiveSession());
@@ -723,120 +849,164 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           />
         </View>
 
-        {/* 2. Daily Mindset / Motivational Quote — prime position, always visible */}
-        <Pressable
-          id="home-motivation-quote-card"
-          onPress={() => setIsQuotesModalOpen(true)}
-          style={({ pressed }) => [
-            styles.quoteCard,
-            resolvedMode === 'dark'
-              ? {
-                  backgroundColor: tokens.surfaceElevated,
-                  borderWidth: 1,
-                  borderColor: tokens.border,
-                  borderLeftWidth: 3,
-                  borderLeftColor: tokens.textPrimary,
-                  opacity: pressed ? 0.85 : 1,
-                }
-              : {
-                  backgroundColor: tokens.accent,
-                  opacity: pressed ? 0.88 : 1,
-                },
+        {/* 2. Motivation / Mindset Quote Card */}
+        <Card
+          elevated
+          style={[
+            styles.motivationCard,
+            { borderColor: resolvedMode === 'dark' ? 'rgba(255, 255, 255, 0.12)' : tokens.border },
           ]}
         >
-          <View style={styles.quoteTopRow}>
-            <Sparkles
-              size={12}
-              color={resolvedMode === 'dark' ? (tokens.premium ?? tokens.textSecondary) : (tokens.premium ?? tokens.onAccent)}
-            />
-            <Text style={[styles.quoteTag, {
-              color: resolvedMode === 'dark' ? (tokens.premium ?? tokens.textSecondary) : (tokens.premium ?? tokens.onAccent),
-            }]}>
-              DAILY MINDSET
-            </Text>
-          </View>
-          <Text
-            style={[styles.quoteText, {
-              color: resolvedMode === 'dark' ? tokens.textPrimary : tokens.onAccent,
-            }]}
-            numberOfLines={3}
+          <Pressable
+            id="home-motivation-quote-card"
+            onPress={() => setIsQuotesModalOpen(true)}
+            style={({ pressed }) => [
+              styles.quoteSection,
+              { opacity: pressed ? 0.75 : 1 },
+            ]}
           >
-            {quote || 'Tap to set your daily motivation.'}
-          </Text>
-        </Pressable>
+            <View style={styles.quoteTopRow}>
+              <View
+                style={[
+                  styles.quoteBadge,
+                  {
+                    backgroundColor: resolvedMode === 'dark' ? 'rgba(255, 215, 0, 0.12)' : 'rgba(201, 168, 76, 0.12)',
+                    borderColor: resolvedMode === 'dark' ? 'rgba(255, 215, 0, 0.28)' : 'rgba(201, 168, 76, 0.28)',
+                  },
+                ]}
+              >
+                <Sparkles
+                  size={11}
+                  color={tokens.premium ?? (resolvedMode === 'dark' ? '#FFD700' : '#B8860B')}
+                />
+                <Text
+                  style={[
+                    styles.quoteTag,
+                    {
+                      color: tokens.premium ?? (resolvedMode === 'dark' ? '#FFD700' : '#B8860B'),
+                    },
+                  ]}
+                >
+                  MOTIVATION
+                </Text>
+              </View>
+            </View>
 
-        {/* 3. Today's Action Hero: Active Session OR Quick Start Launcher */}
-        {activeSession ? (
-          <Card elevated style={[styles.activeSessionCard, { borderColor: tokens.accent }]}>
-            <View style={styles.activeSessionHeader}>
-              <View style={styles.activeBadge}>
-                <Flame size={14} color={tokens.accent} />
-                <Text style={[styles.activeBadgeText, { color: tokens.accent }]}>
-                  WORKOUT IN PROGRESS
+            <View style={styles.quoteBody}>
+              <View
+                style={[
+                  styles.quoteAccentBar,
+                  {
+                    backgroundColor: tokens.premium ?? (resolvedMode === 'dark' ? '#FFD700' : '#B8860B'),
+                  },
+                ]}
+              />
+              <View style={styles.quoteContentCol}>
+                <Text
+                  style={[
+                    styles.quoteText,
+                    { color: tokens.textPrimary },
+                  ]}
+                  numberOfLines={3}
+                >
+                  "{quoteTextDisplay || 'Tap to set your daily motivation.'}"
                 </Text>
-              </View>
-              <View style={[styles.pulseDot, { backgroundColor: tokens.accent }]} />
-            </View>
-            <Text style={[styles.activeSessionTitle, { color: tokens.textPrimary }]}>
-              {activeSession.name}
-            </Text>
-            <Text style={[styles.activeSessionSubtitle, { color: tokens.textSecondary }]}>
-              Session is actively running. Tap to continue logging sets.
-            </Text>
-            <Button
-              onPress={onNavigateToWorkout}
-              size="md"
-              icon={<Play size={16} color={tokens.onAccent} fill={tokens.onAccent} />}
-              style={styles.heroButton}
-            >
-              Resume Workout
-            </Button>
-          </Card>
-        ) : (
-          <Card elevated style={styles.heroCard}>
-            <View style={styles.heroHeader}>
-              <View style={[styles.heroIconBox, { backgroundColor: tokens.surfaceElevated, borderColor: tokens.border }]}>
-                <Dumbbell size={18} color={tokens.accent} />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.heroPretitle, { color: tokens.textSecondary }]}>
-                  TODAY'S TRAINING
-                </Text>
-                <Text style={[styles.heroTitle, { color: tokens.textPrimary }]}>
-                  Ready for your session?
-                </Text>
+
+                {/* Right bottom corner author */}
+                {quoteAuthor ? (
+                  <View style={styles.quoteAuthorBottom}>
+                    <Text
+                      style={[styles.quoteAuthorText, { color: tokens.textSecondary }]}
+                      numberOfLines={1}
+                    >
+                      — {quoteAuthor}
+                    </Text>
+                  </View>
+                ) : null}
               </View>
             </View>
-            <Text style={[styles.heroSubtitle, { color: tokens.textSecondary }]}>
-              Pick a structured template or launch a blank session to record sets.
-            </Text>
-            <View style={styles.heroActionRow}>
+          </Pressable>
+        </Card>
+
+        {/* 3. Today's Training Card */}
+        <Card
+          elevated
+          style={activeSession ? styles.activeSessionCard : styles.heroCard}
+        >
+          {activeSession ? (
+            <View style={styles.trainingSection}>
+              <View style={styles.activeSessionHeader}>
+                <View style={styles.activeBadge}>
+                  <Flame size={14} color={tokens.accent} />
+                  <Text style={[styles.activeBadgeText, { color: tokens.accent }]}>
+                    WORKOUT IN PROGRESS
+                  </Text>
+                </View>
+                <View style={[styles.pulseDot, { backgroundColor: tokens.accent }]} />
+              </View>
+              <Text style={[styles.activeSessionTitle, { color: tokens.textPrimary }]}>
+                {activeSession.name}
+              </Text>
+              <Text style={[styles.activeSessionSubtitle, { color: tokens.textSecondary }]}>
+                Session is actively running. Tap to continue logging sets.
+              </Text>
               <Button
-                onPress={handleStartEmptyWorkout}
+                onPress={onNavigateToWorkout}
                 size="md"
-                icon={<Play size={15} color={tokens.onAccent} fill={tokens.onAccent} />}
-                style={{ flex: 1 }}
+                icon={<Play size={16} color="#000000" fill="#000000" />}
+                style={[styles.heroButton, { backgroundColor: '#22C55E', borderColor: '#22C55E' }]}
+                textColor="#000000"
               >
-                Quick Start
-              </Button>
-              <Button
-                onPress={() => setIsWorkoutPreviewOpen(true)}
-                variant="secondary"
-                size="md"
-                icon={<Plus size={15} color={tokens.textPrimary} />}
-                style={{ flex: 1 }}
-              >
-                From Template
+                Resume Workout
               </Button>
             </View>
-          </Card>
-        )}
+          ) : (
+            <View style={styles.trainingSection}>
+              <View style={styles.heroHeader}>
+                <View style={[styles.heroIconBox, { backgroundColor: tokens.surfaceElevated, borderColor: tokens.border }]}>
+                  <Dumbbell size={18} color={tokens.accent} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.heroPretitle, { color: tokens.textSecondary }]}>
+                    TODAY'S TRAINING
+                  </Text>
+                  <Text style={[styles.heroTitle, { color: tokens.textPrimary }]}>
+                    Ready for your session?
+                  </Text>
+                </View>
+              </View>
+              <Text style={[styles.heroSubtitle, { color: tokens.textSecondary }]}>
+                Pick a structured template or launch a blank session to record sets.
+              </Text>
+              <View style={styles.heroActionRow}>
+                <Button
+                  onPress={handleStartEmptyWorkout}
+                  size="md"
+                  icon={<Play size={15} color="#000000" fill="#000000" />}
+                  style={{ flex: 1, backgroundColor: '#22C55E', borderColor: '#22C55E' }}
+                  textColor="#000000"
+                >
+                  Quick Start
+                </Button>
+                <Button
+                  onPress={() => setIsWorkoutPreviewOpen(true)}
+                  variant="secondary"
+                  size="md"
+                  icon={<Plus size={15} color={tokens.textPrimary} />}
+                  style={{ flex: 1 }}
+                >
+                  From Template
+                </Button>
+              </View>
+            </View>
+          )}
+        </Card>
 
         {/* 3. Training Snapshot Strip (3 balanced metrics) */}
         <View style={styles.snapshotRow}>
           <Card elevated style={styles.snapshotTile}>
             <View style={styles.snapshotHeader}>
-              <Award size={14} color={tokens.accent} />
+              <Award size={14} color="#EC4899" />
               <Text style={[styles.snapshotLabel, { color: tokens.textSecondary }]}>
                 WORKOUTS
               </Text>
@@ -851,7 +1021,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
           <Card elevated style={styles.snapshotTile}>
             <View style={styles.snapshotHeader}>
-              <Trophy size={14} color={tokens.accent} />
+              <Trophy size={14} color={resolvedMode === 'dark' ? (tokens.premium ?? '#FFD700') : (tokens.premium ?? '#B8860B')} />
               <Text style={[styles.snapshotLabel, { color: tokens.textSecondary }]}>
                 TOP PR
               </Text>
@@ -866,7 +1036,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
           <Card elevated style={styles.snapshotTile}>
             <View style={styles.snapshotHeader}>
-              <TrendingUp size={14} color={tokens.accent} />
+              <TrendingUp size={14} color="#22C55E" />
               <Text style={[styles.snapshotLabel, { color: tokens.textSecondary }]}>
                 TOTAL SETS
               </Text>
@@ -886,14 +1056,31 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             title="Personal Records"
             subtitle="Tap any lift for progression graph"
             action={
-              <Button
-                size="sm"
-                variant="ghost"
+              <Pressable
                 onPress={onOpenMuscleAnalysis}
-                icon={<ChevronRight size={14} color={tokens.accent} />}
+                style={({ pressed }) => [
+                  styles.analysisBtn,
+                  {
+                    borderColor: '#FFFFFF',
+                    backgroundColor: resolvedMode === 'dark' ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.04)',
+                    opacity: pressed ? 0.75 : 1,
+                  },
+                ]}
               >
-                Analysis
-              </Button>
+                <Text
+                  style={[
+                    styles.analysisBtnText,
+                    { color: resolvedMode === 'dark' ? '#FFFFFF' : '#0A0A0A' },
+                  ]}
+                >
+                  Analysis
+                </Text>
+                <ChevronRight
+                  size={13}
+                  color={resolvedMode === 'dark' ? '#FFFFFF' : '#0A0A0A'}
+                  strokeWidth={2.4}
+                />
+              </Pressable>
             }
           />
 
@@ -920,7 +1107,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       {pr.shortLabel}
                     </Text>
                   </View>
-                  <Trophy size={13} color={tokens.accent} />
+                  <Trophy size={13} color={resolvedMode === 'dark' ? (tokens.premium ?? '#FFD700') : (tokens.premium ?? '#B8860B')} />
                 </View>
 
                 <Text style={[styles.prCardName, { color: tokens.textPrimary }]} numberOfLines={1}>
@@ -962,7 +1149,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           <Card elevated style={styles.stepsCard}>
             <View style={styles.stepsCardLeft}>
               <View style={[styles.stepsIconBox, { backgroundColor: tokens.surfaceElevated, borderColor: tokens.border }]}>
-                <Footprints size={18} color={tokens.accent} />
+                <Footprints size={18} color="#0EA5E9" />
               </View>
               <View style={styles.stepsInfo}>
                 <Text style={[styles.stepsPretitle, { color: tokens.textSecondary }]}>TODAY'S STEPS</Text>
@@ -1282,17 +1469,17 @@ const styles = StyleSheet.create({
     maxWidth: 512,
     alignSelf: 'center',
     paddingHorizontal: SPACING.screenPadding,
-    gap: SPACING.sectionGap,
+    gap: 20,
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingTop: 0,
+    paddingVertical: 2,
   },
   headerInfo: {
     flex: 1,
-    gap: SPACING.xs,
+    gap: 4,
   },
   dateRow: {
     flexDirection: 'row',
@@ -1301,13 +1488,13 @@ const styles = StyleSheet.create({
   },
   dateText: {
     fontSize: 11,
-    fontWeight: '800',
-    letterSpacing: 0.8,
+    fontWeight: '600',
+    letterSpacing: 1.1,
   },
   greetingText: {
-    fontSize: 24,
-    fontWeight: '800',
-    letterSpacing: -0.5,
+    fontSize: 23,
+    fontWeight: '700',
+    letterSpacing: -0.4,
   },
   avatarButton: {
     width: 44,
@@ -1331,7 +1518,7 @@ const styles = StyleSheet.create({
   heroHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: SPACING.elementGap,
+    gap: 12,
   },
   heroIconBox: {
     width: 40,
@@ -1343,23 +1530,24 @@ const styles = StyleSheet.create({
   },
   heroPretitle: {
     fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 1,
+    fontWeight: '600',
+    letterSpacing: 1.1,
   },
   heroTitle: {
-    fontSize: 17,
-    fontWeight: '800',
-    letterSpacing: -0.3,
-    marginTop: 2,
+    fontSize: 16.5,
+    fontWeight: '700',
+    letterSpacing: -0.2,
+    marginTop: 1,
   },
   heroSubtitle: {
-    fontSize: 13,
+    fontSize: 12.5,
     lineHeight: 18,
+    fontWeight: '400',
   },
   heroActionRow: {
     flexDirection: 'row',
-    gap: SPACING.elementGap,
-    marginTop: SPACING.xs,
+    gap: 10,
+    marginTop: 4,
   },
   activeSessionCard: {
     padding: SPACING.cardPadding,
@@ -1379,8 +1567,8 @@ const styles = StyleSheet.create({
   },
   activeBadgeText: {
     fontSize: 11,
-    fontWeight: '800',
-    letterSpacing: 0.8,
+    fontWeight: '600',
+    letterSpacing: 1,
   },
   pulseDot: {
     width: 8,
@@ -1389,24 +1577,27 @@ const styles = StyleSheet.create({
   },
   activeSessionTitle: {
     fontSize: 19,
-    fontWeight: '800',
+    fontWeight: '700',
     letterSpacing: -0.3,
   },
   activeSessionSubtitle: {
     fontSize: 13,
+    lineHeight: 18,
+    fontWeight: '400',
   },
   heroButton: {
     marginTop: SPACING.xs,
   },
   snapshotRow: {
     flexDirection: 'row',
-    gap: SPACING.elementGap,
+    gap: 10,
   },
   snapshotTile: {
     flex: 1,
-    padding: SPACING.elementGap,
+    paddingVertical: 14,
+    paddingHorizontal: 11,
     borderRadius: BORDER_RADIUS.lg,
-    gap: SPACING.xs,
+    gap: 4,
   },
   snapshotHeader: {
     flexDirection: 'row',
@@ -1414,25 +1605,26 @@ const styles = StyleSheet.create({
     gap: 5,
   },
   snapshotLabel: {
-    fontSize: 9,
-    fontWeight: '800',
-    letterSpacing: 0.5,
+    fontSize: 9.5,
+    fontWeight: '600',
+    letterSpacing: 0.8,
   },
   snapshotValue: {
-    fontSize: 18,
-    fontWeight: '800',
+    fontSize: 19,
+    fontWeight: '700',
     marginTop: 2,
-    letterSpacing: -0.3,
+    letterSpacing: -0.4,
   },
   snapshotUnit: {
     fontSize: 11,
-    fontWeight: '600',
+    fontWeight: '500',
   },
   snapshotSub: {
-    fontSize: 10,
+    fontSize: 10.5,
+    fontWeight: '400',
   },
   sectionWrap: {
-    gap: SPACING.elementGap,
+    gap: 10,
   },
   prCardsGrid: {
     flexDirection: 'row',
@@ -1440,8 +1632,8 @@ const styles = StyleSheet.create({
   },
   prCard: {
     flex: 1,
-    paddingVertical: 12,
-    paddingHorizontal: 8,
+    paddingVertical: 13,
+    paddingHorizontal: 9,
     borderRadius: BORDER_RADIUS.lg,
     borderWidth: 1,
     gap: 4,
@@ -1453,20 +1645,21 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   musclePill: {
-    paddingHorizontal: 4,
+    paddingHorizontal: 5,
     paddingVertical: 2,
     borderRadius: 6,
     borderWidth: 1,
   },
   muscleText: {
-    fontSize: 7.5,
-    fontWeight: '800',
+    fontSize: 8,
+    fontWeight: '600',
     letterSpacing: 0.5,
   },
   prCardName: {
     fontSize: 12,
-    fontWeight: '700',
-    marginTop: 2,
+    fontWeight: '600',
+    marginTop: 3,
+    letterSpacing: -0.2,
   },
   prCardValueRow: {
     flexDirection: 'row',
@@ -1474,37 +1667,39 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   prCardWeight: {
-    fontSize: 19,
-    fontWeight: '900',
-    letterSpacing: -0.5,
+    fontSize: 18,
+    fontWeight: '700',
+    letterSpacing: -0.4,
   },
   prCardUnit: {
-    fontSize: 10,
-    fontWeight: '700',
+    fontSize: 10.5,
+    fontWeight: '500',
   },
   prCardSubtext: {
-    fontSize: 9,
-    lineHeight: 12,
+    fontSize: 9.5,
+    lineHeight: 13,
+    fontWeight: '400',
   },
   prCardFooter: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 3,
-    marginTop: 2,
+    gap: 3.5,
+    marginTop: 3,
   },
   prCardFooterText: {
-    fontSize: 9,
-    fontWeight: '700',
+    fontSize: 9.5,
+    fontWeight: '600',
   },
   recentList: {
-    gap: SPACING.minorGap,
+    gap: 8,
   },
   recentSessionItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: SPACING.cardPadding,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
     borderRadius: BORDER_RADIUS.lg,
-    gap: SPACING.elementGap,
+    gap: 12,
   },
   recentIconCircle: {
     width: 36,
@@ -1516,21 +1711,23 @@ const styles = StyleSheet.create({
   },
   recentSessionName: {
     fontSize: 14,
-    fontWeight: '700',
+    fontWeight: '600',
+    letterSpacing: -0.2,
   },
   recentSessionDate: {
-    fontSize: 11,
+    fontSize: 11.5,
+    fontWeight: '400',
     marginTop: 2,
   },
   completedChip: {
     paddingHorizontal: 8,
     paddingVertical: 3,
-    borderRadius: BORDER_RADIUS.sm,
+    borderRadius: 6,
     borderWidth: 1,
   },
   completedText: {
     fontSize: 10,
-    fontWeight: '800',
+    fontWeight: '600',
     letterSpacing: 0.5,
   },
   emptyRecentCard: {
@@ -1547,26 +1744,79 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginTop: 4,
   },
-  quoteCard: {
-    padding: SPACING.cardPadding,
+  motivationCard: {
+    padding: 18,
     borderRadius: BORDER_RADIUS.lg,
-    gap: SPACING.minorGap,
+    borderWidth: 1,
+    ...SHADOWS.light,
+  },
+  unifiedCard: {
+    padding: 20,
+    borderRadius: BORDER_RADIUS.xl,
+    borderWidth: 1.5,
+    ...SHADOWS.medium,
+  },
+  quoteSection: {
+    gap: 10,
+    paddingVertical: 2,
   },
   quoteTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
+  },
+  quoteContentCol: {
+    flex: 1,
+  },
+  quoteAuthorBottom: {
+    alignSelf: 'flex-end',
+    marginTop: 12,
+    paddingRight: 12,
+  },
+  quoteAuthorText: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    letterSpacing: 0.2,
+    fontStyle: 'italic',
+  },
+  quoteBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 5,
+    paddingHorizontal: 9,
+    paddingVertical: 3.5,
+    borderRadius: BORDER_RADIUS.full,
+    borderWidth: 1,
   },
   quoteTag: {
     fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 0.9,
+    fontWeight: '700',
+    letterSpacing: 1.1,
+  },
+  quoteBody: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    gap: 12,
+  },
+  quoteAccentBar: {
+    width: 3.5,
+    borderRadius: 2,
   },
   quoteText: {
-    fontSize: 15,
-    lineHeight: 22,
+    flex: 1,
+    fontSize: 17,
+    lineHeight: 25,
     fontStyle: 'italic',
-    fontWeight: '500',
+    fontWeight: '600',
+    letterSpacing: -0.2,
+  },
+  unifiedDivider: {
+    height: 1,
+    width: '100%',
+    marginVertical: 16,
+    opacity: 0.35,
+  },
+  trainingSection: {
+    gap: 12,
   },
   modalBody: {
     gap: 16,
@@ -1626,7 +1876,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    padding: SPACING.cardPadding,
+    padding: 16,
     borderRadius: BORDER_RADIUS.lg,
     borderBottomLeftRadius: 0,
     borderBottomRightRadius: 0,
@@ -1634,7 +1884,7 @@ const styles = StyleSheet.create({
   stepsCardLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: SPACING.elementGap,
+    gap: 12,
     flex: 1,
   },
   stepsIconBox: {
@@ -1646,12 +1896,12 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   stepsInfo: {
-    gap: 2,
+    gap: 3,
   },
   stepsPretitle: {
-    fontSize: 9,
-    fontWeight: '800',
-    letterSpacing: 0.8,
+    fontSize: 9.5,
+    fontWeight: '600',
+    letterSpacing: 1,
   },
   stepsValueRow: {
     flexDirection: 'row',
@@ -1660,25 +1910,25 @@ const styles = StyleSheet.create({
   },
   stepsValue: {
     fontSize: 20,
-    fontWeight: '800',
+    fontWeight: '700',
     letterSpacing: -0.5,
   },
   stepsGoal: {
     fontSize: 12,
-    fontWeight: '500',
+    fontWeight: '400',
   },
   stepsCardRight: {
     alignItems: 'flex-end',
-    gap: 2,
+    gap: 3,
   },
   stepsWeeklyLabel: {
-    fontSize: 9,
-    fontWeight: '800',
-    letterSpacing: 0.8,
+    fontSize: 9.5,
+    fontWeight: '600',
+    letterSpacing: 1,
   },
   stepsWeeklyValue: {
     fontSize: 16,
-    fontWeight: '800',
+    fontWeight: '700',
     letterSpacing: -0.3,
   },
   stepsProgressTrack: {
@@ -1770,5 +2020,22 @@ const styles = StyleSheet.create({
   },
   stepsGoalLegendText: {
     fontSize: 10,
+  },
+  // ── Analysis Button ────────────────────────────────────────────────────
+  analysisBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 5.5,
+    borderRadius: BORDER_RADIUS.full,
+    borderWidth: 1.5,
+    borderColor: '#FFFFFF',
+    ...SHADOWS.light,
+  },
+  analysisBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    letterSpacing: 0.2,
   },
 });
