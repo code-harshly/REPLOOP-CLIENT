@@ -31,8 +31,6 @@ export const Screen: React.FC<{
           width: '100%',
           backgroundColor: tokens.bg,
           paddingTop: safeTop ? insets.top : 0,
-          // Extra clearance for floating nav (nav height ~64 + gap + safe area)
-          paddingBottom: hasFloatingNav ? Math.max(insets.bottom, 12) + 96 : Math.max(insets.bottom, SPACING.lg),
         },
         style,
       ]}

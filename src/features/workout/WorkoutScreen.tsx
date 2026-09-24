@@ -8,6 +8,7 @@ import {
   TextInput,
 } from 'react-native';
 import { useTheme } from '../../theme/tokens';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   WorkoutTemplate,
   WorkoutSession,
@@ -49,6 +50,7 @@ import { ExerciseThumbnail } from './ExerciseThumbnail';
 
 export const WorkoutScreen: React.FC = () => {
   const { tokens } = useTheme();
+  const insets = useSafeAreaInsets();
 
   // Top Section: 'templates' | 'history' | 'library'
   const [activeTab, setActiveTab] = useState<'templates' | 'history' | 'library'>('templates');
@@ -253,7 +255,13 @@ export const WorkoutScreen: React.FC = () => {
         />
       </View>
 
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingBottom: Math.max(insets.bottom, 12) + 96 },
+        ]}
+      >
         {/* SECTION 1: TEMPLATES */}
         {activeTab === 'templates' && (
           <View style={styles.section}>
@@ -815,7 +823,6 @@ const styles = StyleSheet.create({
     marginBottom: SPACING.lg,
   },
   scrollContent: {
-    paddingBottom: 96,
   },
   section: {
     flex: 1,

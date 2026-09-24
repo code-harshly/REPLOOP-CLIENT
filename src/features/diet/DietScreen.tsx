@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { View, Text, ScrollView, StyleSheet } from 'react-native';
 import { useTheme } from '../../theme/tokens';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   DietProfile,
   FoodLog,
@@ -37,6 +38,7 @@ import { DietOnboardingModal } from './DietOnboardingModal';
 
 export const DietScreen: React.FC = () => {
   const { tokens } = useTheme();
+  const insets = useSafeAreaInsets();
   const user = localDb.getUser();
 
   // Selected date YYYY-MM-DD
@@ -52,6 +54,7 @@ export const DietScreen: React.FC = () => {
   // Modals
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [showAddMealModal, setShowAddMealModal] = useState(false);
+  const [selectedMealSlot, setSelectedMealSlot] = useState<MealSlot>('breakfast');
   const [showCustomFoodModal, setShowCustomFoodModal] = useState(false);
   const [showRecipeModal, setShowRecipeModal] = useState(false);
   const [showWaterEditDialog, setShowWaterEditDialog] = useState(false);
@@ -131,7 +134,13 @@ export const DietScreen: React.FC = () => {
 
   return (
     <Screen>
-      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingBottom: Math.max(insets.bottom, 12) + 96 },
+        ]}
+        showsVerticalScrollIndicator={false}
+      >
         {/* Date Navigator Header */}
         <View style={styles.dateHeader}>
           <View style={styles.dateNav}>
@@ -331,7 +340,20 @@ export const DietScreen: React.FC = () => {
                       {slotLogs.length} item{slotLogs.length === 1 ? '' : 's'}
                     </Text>
                   </View>
-                  <Text style={[styles.slotKcal, { color: tokens.textPrimary }]}>{slotKcal} kcal</Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                    <Text style={[styles.slotKcal, { color: tokens.textPrimary }]}>{slotKcal} kcal</Text>
+                    <IconButton
+                      size="sm"
+                      variant="default"
+                      label={`Add food to ${slot.label}`}
+                      icon={<Plus size={14} color={tokens.textPrimary} />}
+                      onPress={() => {
+                        setSelectedMealSlot(slot.id as MealSlot);
+                        setShowAddMealModal(true);
+                      }}
+                      style={{ width: 30, height: 30, borderRadius: 8 }}
+                    />
+                  </View>
                 </View>
 
                 {slotLogs.length > 0 && (
@@ -381,6 +403,7 @@ export const DietScreen: React.FC = () => {
           date={selectedDate}
           customFoods={customFoods}
           recipes={recipes}
+          initialMealSlot={selectedMealSlot}
         />
       )}
 
@@ -439,7 +462,6 @@ export const DietScreen: React.FC = () => {
 
 const styles = StyleSheet.create({
   scrollContent: {
-    paddingBottom: 96,
     gap: SPACING.sectionGap,
   },
   dateHeader: {

@@ -22,6 +22,7 @@ import {
   Search,
 } from 'lucide-react-native';
 import { useTheme } from '../../theme/tokens';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BottomSheet } from '../../components/ui/Modals';
 import { Button } from '../../components/ui/BasicComponents';
 import { localDb } from '../../db/localDb';
@@ -108,6 +109,7 @@ const EXPERT_COACHES: Coach[] = [
 
 export const CoachScreen: React.FC = () => {
   const { tokens } = useTheme();
+  const insets = useSafeAreaInsets();
   const [selectedCoach, setSelectedCoach] = useState<Coach | null>(null);
   const [isConnected, setIsConnected] = useState<Record<string, boolean>>({});
   const [searchQuery, setSearchQuery] = useState('');
@@ -128,8 +130,15 @@ export const CoachScreen: React.FC = () => {
   );
 
   return (
-    <View className="flex-1 p-4 pb-32">
-      <ScrollView showsVerticalScrollIndicator={false}>
+    <View style={{ flex: 1, backgroundColor: tokens.bg }}>
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{
+          paddingHorizontal: 16,
+          paddingTop: 16,
+          paddingBottom: Math.max(insets.bottom, 12) + 96,
+        }}
+      >
         {/* Header */}
         <View className="mb-6">
           <Text className="text-2xl font-black" style={{ color: tokens.textPrimary }}>

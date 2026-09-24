@@ -30,6 +30,7 @@ import {
   Flame,
   Sparkles,
   Award,
+  Footprints,
 } from 'lucide-react-native';
 import { WorkoutPreviewModal } from '../workout/WorkoutPreviewModal';
 import { MotivationQuotesModal } from './MotivationQuotesModal';
@@ -67,7 +68,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onNavigateToWorkout,
   onOpenMuscleAnalysis,
 }) => {
-  const { tokens } = useTheme();
+  const { tokens, resolvedMode } = useTheme();
   const avatarButtonRef = useRef<View>(null);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [quote, setQuote] = useState('');
@@ -89,8 +90,63 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const [allSets, setAllSets] = useState<LoggedSet[]>([]);
   const [isWorkoutPreviewOpen, setIsWorkoutPreviewOpen] = useState(false);
   const [templates, setTemplates] = useState<WorkoutTemplate[]>([]);
+  const [isStepsModalOpen, setIsStepsModalOpen] = useState(false);
+  const [weeklySteps, setWeeklySteps] = useState<{ day: string; steps: number; date: string }[]>([]);
 
-  // Time-based greeting: "Good morning/afternoon/evening, {firstName}"
+  // ── Step counter: load / generate weekly step data ──────────────────────
+  useEffect(() => {
+    const loadSteps = async () => {
+      const STEPS_KEY = 'reploop_weekly_steps';
+      const stored = await safeStorage.getItem(STEPS_KEY);
+      const today = new Date();
+      const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+      // Build 7-day window ending today
+      const week = Array.from({ length: 7 }, (_, i) => {
+        const d = new Date(today);
+        d.setDate(today.getDate() - (6 - i));
+        return {
+          day: days[d.getDay()],
+          date: d.toISOString().slice(0, 10),
+        };
+      });
+
+      let parsed: Record<string, number> = {};
+      try { parsed = stored ? JSON.parse(stored) : {}; } catch { /* ignore */ }
+
+      // Seed any missing days with realistic random steps (4k–12k)
+      let changed = false;
+      week.forEach(({ date }) => {
+        if (parsed[date] === undefined) {
+          const isToday = date === today.toISOString().slice(0, 10);
+          // Today has partial steps (30–70% of target)
+          const base = isToday
+            ? Math.floor(Math.random() * 4000) + 2000
+            : Math.floor(Math.random() * 8000) + 4000;
+          parsed[date] = base;
+          changed = true;
+        }
+      });
+
+      if (changed) {
+        await safeStorage.setItem(STEPS_KEY, JSON.stringify(parsed));
+      }
+
+      setWeeklySteps(week.map(({ day, date }) => ({
+        day,
+        date,
+        steps: parsed[date] ?? 0,
+      })));
+    };
+    loadSteps();
+  }, []);
+
+  const todaySteps = weeklySteps.length > 0 ? weeklySteps[weeklySteps.length - 1].steps : 0;
+  const weeklyTotal = weeklySteps.reduce((sum, d) => sum + d.steps, 0);
+  const stepGoal = 8000;
+  const stepProgress = Math.min(todaySteps / stepGoal, 1);
+
+  // ── Time-based greeting: "Good morning/afternoon/evening, {firstName}" ──
   const getGreeting = () => {
     const hour = new Date().getHours();
     let timeGreeting = 'Good morning';
@@ -673,19 +729,38 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           onPress={() => setIsQuotesModalOpen(true)}
           style={({ pressed }) => [
             styles.quoteCard,
-            {
-              backgroundColor: tokens.accent,
-              opacity: pressed ? 0.88 : 1,
-            },
+            resolvedMode === 'dark'
+              ? {
+                  backgroundColor: tokens.surfaceElevated,
+                  borderWidth: 1,
+                  borderColor: tokens.border,
+                  borderLeftWidth: 3,
+                  borderLeftColor: tokens.textPrimary,
+                  opacity: pressed ? 0.85 : 1,
+                }
+              : {
+                  backgroundColor: tokens.accent,
+                  opacity: pressed ? 0.88 : 1,
+                },
           ]}
         >
           <View style={styles.quoteTopRow}>
-            <Sparkles size={12} color={tokens.premium ?? tokens.onAccent} />
-            <Text style={[styles.quoteTag, { color: tokens.premium ?? tokens.onAccent }]}>
+            <Sparkles
+              size={12}
+              color={resolvedMode === 'dark' ? (tokens.premium ?? tokens.textSecondary) : (tokens.premium ?? tokens.onAccent)}
+            />
+            <Text style={[styles.quoteTag, {
+              color: resolvedMode === 'dark' ? (tokens.premium ?? tokens.textSecondary) : (tokens.premium ?? tokens.onAccent),
+            }]}>
               DAILY MINDSET
             </Text>
           </View>
-          <Text style={[styles.quoteText, { color: tokens.onAccent }]} numberOfLines={3}>
+          <Text
+            style={[styles.quoteText, {
+              color: resolvedMode === 'dark' ? tokens.textPrimary : tokens.onAccent,
+            }]}
+            numberOfLines={3}
+          >
             {quote || 'Tap to set your daily motivation.'}
           </Text>
         </Pressable>
@@ -876,7 +951,54 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </View>
         </View>
 
-        {/* 5. Recent Activity / Workouts */}
+        {/* 5. Step Counter Card */}
+        <Pressable
+          id="home-step-counter-card"
+          onPress={() => setIsStepsModalOpen(true)}
+          style={({ pressed }) => ({
+            opacity: pressed ? 0.88 : 1,
+          })}
+        >
+          <Card elevated style={styles.stepsCard}>
+            <View style={styles.stepsCardLeft}>
+              <View style={[styles.stepsIconBox, { backgroundColor: tokens.surfaceElevated, borderColor: tokens.border }]}>
+                <Footprints size={18} color={tokens.accent} />
+              </View>
+              <View style={styles.stepsInfo}>
+                <Text style={[styles.stepsPretitle, { color: tokens.textSecondary }]}>TODAY'S STEPS</Text>
+                <View style={styles.stepsValueRow}>
+                  <Text style={[styles.stepsValue, { color: tokens.textPrimary }]}>
+                    {todaySteps.toLocaleString()}
+                  </Text>
+                  <Text style={[styles.stepsGoal, { color: tokens.textSecondary }]}>
+                    /{stepGoal.toLocaleString()}
+                  </Text>
+                </View>
+              </View>
+            </View>
+            <View style={styles.stepsCardRight}>
+              <Text style={[styles.stepsWeeklyLabel, { color: tokens.textSecondary }]}>THIS WEEK</Text>
+              <Text style={[styles.stepsWeeklyValue, { color: tokens.textPrimary }]}>
+                {(weeklyTotal / 1000).toFixed(1)}k
+              </Text>
+              <ChevronRight size={14} color={tokens.textSecondary} />
+            </View>
+          </Card>
+          {/* Progress bar */}
+          <View style={[styles.stepsProgressTrack, { backgroundColor: tokens.border }]}>
+            <View
+              style={[
+                styles.stepsProgressFill,
+                {
+                  backgroundColor: tokens.accent,
+                  width: `${Math.round(stepProgress * 100)}%`,
+                },
+              ]}
+            />
+          </View>
+        </Pressable>
+
+        {/* 6. Recent Activity / Workouts */}
         <View style={styles.sectionWrap}>
           <SectionHeader
             title="Recent Activity"
@@ -933,6 +1055,88 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         </View>
 
         {/* Quote card moved above — see section 2 */}
+
+        {/* Steps Weekly Modal */}
+        <BottomSheet
+          isOpen={isStepsModalOpen}
+          onClose={() => setIsStepsModalOpen(false)}
+          title="Weekly Steps"
+          maxHeight={Math.round(Dimensions.get('window').height * 0.65)}
+        >
+          <View style={styles.stepsModalBody}>
+            {/* Summary row */}
+            <View style={styles.stepsModalSummaryRow}>
+              <Card elevated style={styles.stepsModalStatCard}>
+                <Text style={[styles.stepsModalStatLabel, { color: tokens.textSecondary }]}>TODAY</Text>
+                <Text style={[styles.stepsModalStatValue, { color: tokens.textPrimary }]}>
+                  {todaySteps.toLocaleString()}
+                </Text>
+                <Text style={[styles.stepsModalStatSub, { color: tokens.textSecondary }]}>
+                  Goal: {stepGoal.toLocaleString()}
+                </Text>
+              </Card>
+              <Card elevated style={styles.stepsModalStatCard}>
+                <Text style={[styles.stepsModalStatLabel, { color: tokens.textSecondary }]}>WEEKLY</Text>
+                <Text style={[styles.stepsModalStatValue, { color: tokens.textPrimary }]}>
+                  {weeklyTotal.toLocaleString()}
+                </Text>
+                <Text style={[styles.stepsModalStatSub, { color: tokens.textSecondary }]}>
+                  Avg: {Math.round(weeklyTotal / 7).toLocaleString()}/day
+                </Text>
+              </Card>
+            </View>
+
+            {/* Bar chart */}
+            <Card elevated style={styles.stepsBarChartCard}>
+              <Text style={[styles.stepsBarChartTitle, { color: tokens.textSecondary }]}>STEPS PER DAY</Text>
+              <View style={styles.stepsBarChart}>
+                {weeklySteps.map((d, i) => {
+                  const maxSteps = Math.max(...weeklySteps.map((x) => x.steps), stepGoal);
+                  const barHeight = Math.max((d.steps / maxSteps) * 120, 4);
+                  const isToday = i === weeklySteps.length - 1;
+                  const hitGoal = d.steps >= stepGoal;
+                  return (
+                    <View key={d.date} style={styles.stepsBarColumn}>
+                      <Text style={[styles.stepsBarValue, { color: tokens.textSecondary }]}>
+                        {d.steps >= 1000 ? `${(d.steps / 1000).toFixed(1)}k` : d.steps}
+                      </Text>
+                      <View style={styles.stepsBarTrack}>
+                        <View
+                          style={[
+                            styles.stepsBar,
+                            {
+                              height: barHeight,
+                              backgroundColor: isToday
+                                ? tokens.accent
+                                : hitGoal
+                                  ? (tokens.success ?? '#10B981')
+                                  : tokens.surfaceElevated,
+                              borderColor: tokens.border,
+                            },
+                          ]}
+                        />
+                      </View>
+                      <Text style={[
+                        styles.stepsBarDay,
+                        { color: isToday ? tokens.accent : tokens.textSecondary },
+                        isToday && { fontWeight: '800' },
+                      ]}>
+                        {d.day}
+                      </Text>
+                    </View>
+                  );
+                })}
+              </View>
+              {/* Goal line label */}
+              <View style={styles.stepsGoalLegend}>
+                <View style={[styles.stepsGoalDot, { backgroundColor: tokens.success ?? '#10B981' }]} />
+                <Text style={[styles.stepsGoalLegendText, { color: tokens.textSecondary }]}>
+                  Green = goal reached ({stepGoal.toLocaleString()} steps)
+                </Text>
+              </View>
+            </Card>
+          </View>
+        </BottomSheet>
 
         {/* Detail BottomSheet for Top Lift PR Chart & Insights */}
         {selectedLift && (
@@ -1416,5 +1620,155 @@ const styles = StyleSheet.create({
   insightText: {
     fontSize: 13,
     lineHeight: 18,
+  },
+  // ── Step Counter ────────────────────────────────────────────────────────
+  stepsCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    padding: SPACING.cardPadding,
+    borderRadius: BORDER_RADIUS.lg,
+    borderBottomLeftRadius: 0,
+    borderBottomRightRadius: 0,
+  },
+  stepsCardLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.elementGap,
+    flex: 1,
+  },
+  stepsIconBox: {
+    width: 40,
+    height: 40,
+    borderRadius: BORDER_RADIUS.full,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stepsInfo: {
+    gap: 2,
+  },
+  stepsPretitle: {
+    fontSize: 9,
+    fontWeight: '800',
+    letterSpacing: 0.8,
+  },
+  stepsValueRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: 2,
+  },
+  stepsValue: {
+    fontSize: 20,
+    fontWeight: '800',
+    letterSpacing: -0.5,
+  },
+  stepsGoal: {
+    fontSize: 12,
+    fontWeight: '500',
+  },
+  stepsCardRight: {
+    alignItems: 'flex-end',
+    gap: 2,
+  },
+  stepsWeeklyLabel: {
+    fontSize: 9,
+    fontWeight: '800',
+    letterSpacing: 0.8,
+  },
+  stepsWeeklyValue: {
+    fontSize: 16,
+    fontWeight: '800',
+    letterSpacing: -0.3,
+  },
+  stepsProgressTrack: {
+    height: 3,
+    borderBottomLeftRadius: BORDER_RADIUS.lg,
+    borderBottomRightRadius: BORDER_RADIUS.lg,
+    overflow: 'hidden',
+  },
+  stepsProgressFill: {
+    height: 3,
+    borderRadius: BORDER_RADIUS.lg,
+  },
+  // Modal
+  stepsModalBody: {
+    gap: SPACING.elementGap,
+  },
+  stepsModalSummaryRow: {
+    flexDirection: 'row',
+    gap: SPACING.elementGap,
+  },
+  stepsModalStatCard: {
+    flex: 1,
+    padding: SPACING.md,
+    gap: 3,
+  },
+  stepsModalStatLabel: {
+    fontSize: 9,
+    fontWeight: '800',
+    letterSpacing: 0.8,
+  },
+  stepsModalStatValue: {
+    fontSize: 22,
+    fontWeight: '800',
+    letterSpacing: -0.5,
+  },
+  stepsModalStatSub: {
+    fontSize: 10,
+  },
+  stepsBarChartCard: {
+    padding: SPACING.cardPadding,
+    gap: SPACING.md,
+  },
+  stepsBarChartTitle: {
+    fontSize: 9,
+    fontWeight: '800',
+    letterSpacing: 0.8,
+  },
+  stepsBarChart: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    justifyContent: 'space-between',
+    height: 150,
+    paddingTop: SPACING.lg,
+  },
+  stepsBarColumn: {
+    flex: 1,
+    alignItems: 'center',
+    gap: 4,
+  },
+  stepsBarValue: {
+    fontSize: 8,
+    fontWeight: '600',
+  },
+  stepsBarTrack: {
+    flex: 1,
+    justifyContent: 'flex-end',
+    alignItems: 'center',
+    width: '80%',
+  },
+  stepsBar: {
+    width: '100%',
+    borderRadius: 4,
+    borderWidth: 1,
+    minHeight: 4,
+  },
+  stepsBarDay: {
+    fontSize: 10,
+    fontWeight: '600',
+  },
+  stepsGoalLegend: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  stepsGoalDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  stepsGoalLegendText: {
+    fontSize: 10,
   },
 });

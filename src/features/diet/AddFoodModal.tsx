@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { View, Text, ScrollView, TextInput, StyleSheet, Pressable } from 'react-native';
 import { useTheme } from '../../theme/tokens';
+import { SPACING, BORDER_RADIUS } from '../../theme/spacing';
 import {
   MealSlot,
   Recipe,
@@ -12,12 +13,10 @@ import {
   Button,
   Card,
   Input,
-  NumberInput,
   SegmentedControl,
-  IconButton,
 } from '../../components/ui/BasicComponents';
 import { BottomSheet } from '../../components/ui/Modals';
-import { Plus, Trash2, UtensilsCrossed } from 'lucide-react-native';
+import { Plus, Minus, Trash2, UtensilsCrossed, Search, Bookmark } from 'lucide-react-native';
 import { USDA_CACHED_FOODS } from '../../data/usdaFoods';
 
 interface AddFoodModalProps {
@@ -26,6 +25,7 @@ interface AddFoodModalProps {
   date: string;
   customFoods: CustomFood[];
   recipes: Recipe[];
+  initialMealSlot?: MealSlot;
 }
 
 export const AddFoodModal: React.FC<AddFoodModalProps> = ({
@@ -34,9 +34,10 @@ export const AddFoodModal: React.FC<AddFoodModalProps> = ({
   date,
   customFoods,
   recipes,
+  initialMealSlot = 'breakfast',
 }) => {
   const { tokens } = useTheme();
-  const [mealSlot, setMealSlot] = useState<MealSlot>('breakfast');
+  const [mealSlot, setMealSlot] = useState<MealSlot>(initialMealSlot);
   const [mode, setMode] = useState<'previous_meals' | 'search' | 'make_meal'>('previous_meals');
   const [search, setSearch] = useState('');
   const [selectedItem, setSelectedItem] = useState<{
@@ -54,9 +55,10 @@ export const AddFoodModal: React.FC<AddFoodModalProps> = ({
     recipeFat?: number;
   } | null>(null);
 
+  // Portion weight for search item (Issue 1: manual input + presets)
   const [grams, setGrams] = useState<number>(150);
 
-  // Make a meal state
+  // Make a meal states (Issue 2 & 3: smart macro handling)
   const [newMealName, setNewMealName] = useState('');
   const [ingredients, setIngredients] = useState<Array<{
     foodName: string;
@@ -65,10 +67,28 @@ export const AddFoodModal: React.FC<AddFoodModalProps> = ({
     proteinPer100g: number;
     carbsPer100g: number;
     fatPer100g: number;
-  }>>([
-    { foodName: '', grams: 100, kcalPer100g: 200, proteinPer100g: 15, carbsPer100g: 20, fatPer100g: 5 }
-  ]);
+  }>>([]);
 
+  const [ingredientSearchQuery, setIngredientSearchQuery] = useState('');
+  const [selectedIngredientData, setSelectedIngredientData] = useState<{
+    name: string;
+    kcalPer100g: number;
+    proteinPer100g: number;
+    carbsPer100g: number;
+    fatPer100g: number;
+  } | null>(null);
+  const [ingredientGrams, setIngredientGrams] = useState<number>(100);
+  const [showIngredientSearch, setShowIngredientSearch] = useState(false);
+  const [showCustomMacroInputModal, setShowCustomMacroInputModal] = useState(false);
+  const [pendingIngredientName, setPendingIngredientName] = useState('');
+  const [ingredientCustomMacros, setIngredientCustomMacros] = useState({
+    kcalPer100g: 200,
+    proteinPer100g: 15,
+    carbsPer100g: 25,
+    fatPer100g: 5,
+  });
+
+  // Calculate totals for currently built meal
   const newMealTotals = useMemo(() => {
     let totalGrams = 0;
     let totalKcal = 0;
@@ -94,11 +114,11 @@ export const AddFoodModal: React.FC<AddFoodModalProps> = ({
     };
   }, [ingredients]);
 
-  const handleSaveAndAddMeal = () => {
-    if (!newMealName.trim()) return;
+  const buildRecipePayload = (): Recipe | null => {
+    if (!newMealName.trim() || ingredients.length === 0) return null;
     const now = new Date().toISOString();
     const recipeId = generateId();
-    const recipe: Recipe = {
+    return {
       id: recipeId,
       userId: localDb.getUser()?.id || 'default_user',
       name: newMealName.trim(),
@@ -121,9 +141,23 @@ export const AddFoodModal: React.FC<AddFoodModalProps> = ({
       createdAt: now,
       updatedAt: now,
     };
+  };
 
+  // Option 1: Save meal to database only (do not log to food log)
+  const handleSaveMealOnly = () => {
+    const recipe = buildRecipePayload();
+    if (!recipe) return;
+    localDb.upsertRecipe(recipe);
+    onClose();
+  };
+
+  // Option 2: Save meal to database AND log to today's food log
+  const handleSaveAndAddMeal = () => {
+    const recipe = buildRecipePayload();
+    if (!recipe) return;
     localDb.upsertRecipe(recipe);
 
+    const now = new Date().toISOString();
     const log: FoodLog = {
       id: generateId(),
       userId: localDb.getUser()?.id || 'default_user',
@@ -169,6 +203,7 @@ export const AddFoodModal: React.FC<AddFoodModalProps> = ({
     onClose();
   };
 
+  // Search Results for Search Mode
   const searchResults = useMemo(() => {
     const q = search.trim().toLowerCase();
     const results: any[] = [];
@@ -222,6 +257,7 @@ export const AddFoodModal: React.FC<AddFoodModalProps> = ({
     return results;
   }, [search, customFoods, recipes]);
 
+  // Live macros for selected item in Search Mode
   const liveMacros = useMemo(() => {
     if (!selectedItem) return { kcal: 0, protein: 0, carbs: 0, fat: 0 };
     if (selectedItem.isWholeRecipe) {
@@ -232,7 +268,8 @@ export const AddFoodModal: React.FC<AddFoodModalProps> = ({
         fat: selectedItem.recipeFat || 0,
       };
     }
-    const factor = grams / 100;
+    const safeGrams = grams || 0;
+    const factor = safeGrams / 100;
     return {
       kcal: Math.round(selectedItem.kcalPer100g * factor),
       protein: Math.round(selectedItem.proteinPer100g * factor * 10) / 10,
@@ -244,6 +281,7 @@ export const AddFoodModal: React.FC<AddFoodModalProps> = ({
   const handleConfirmLog = () => {
     if (!selectedItem) return;
     const now = new Date().toISOString();
+    const safeGrams = Math.max(10, Math.min(5000, grams || 100));
 
     const log: FoodLog = {
       id: generateId(),
@@ -253,7 +291,7 @@ export const AddFoodModal: React.FC<AddFoodModalProps> = ({
       name: selectedItem.name,
       sourceType: selectedItem.sourceType,
       sourceRef: selectedItem.sourceRef,
-      grams: selectedItem.isWholeRecipe ? null : grams,
+      grams: selectedItem.isWholeRecipe ? null : safeGrams,
       kcal: liveMacros.kcal,
       proteinG: liveMacros.protein,
       carbsG: liveMacros.carbs,
@@ -267,325 +305,931 @@ export const AddFoodModal: React.FC<AddFoodModalProps> = ({
     onClose();
   };
 
+  // Smart ingredient addition for "Make Meal"
+  const ingredientSearchResults = useMemo(() => {
+    const q = ingredientSearchQuery.trim().toLowerCase();
+    if (!q) return [];
+    const list: Array<{
+      id: string;
+      name: string;
+      kcalPer100g: number;
+      proteinPer100g: number;
+      carbsPer100g: number;
+      fatPer100g: number;
+      source: string;
+    }> = [];
+
+    customFoods.forEach((cf) => {
+      if (cf.name.toLowerCase().includes(q)) {
+        list.push({
+          id: `custom_${cf.id}`,
+          name: cf.name,
+          kcalPer100g: cf.kcalPer100g,
+          proteinPer100g: cf.proteinPer100g,
+          carbsPer100g: cf.carbsPer100g,
+          fatPer100g: cf.fatPer100g,
+          source: 'Custom Food',
+        });
+      }
+    });
+
+    USDA_CACHED_FOODS.forEach((uf) => {
+      if (uf.name.toLowerCase().includes(q)) {
+        list.push({
+          id: `usda_${uf.fdcId}`,
+          name: uf.name,
+          kcalPer100g: uf.kcalPer100g,
+          proteinPer100g: uf.proteinPer100g,
+          carbsPer100g: uf.carbsPer100g,
+          fatPer100g: uf.fatPer100g,
+          source: 'USDA Database',
+        });
+      }
+    });
+
+    return list.slice(0, 5);
+  }, [ingredientSearchQuery, customFoods]);
+
+  /**
+   * Smart ingredient addition:
+   * - If food is in database → use database macros
+   * - If food is NOT in database → ask user for manual macros
+   */
+  const addIngredientToMeal = () => {
+    const trimmed = ingredientSearchQuery.trim();
+    if (!trimmed) return;
+
+    // Check if ingredient is in database
+    const ingredientInDb =
+      (selectedIngredientData && selectedIngredientData.name.toLowerCase() === trimmed.toLowerCase())
+        ? selectedIngredientData
+        : USDA_CACHED_FOODS.find((f) => f.name.toLowerCase() === trimmed.toLowerCase()) ||
+          customFoods.find((f) => f.name.toLowerCase() === trimmed.toLowerCase()) ||
+          USDA_CACHED_FOODS.find((f) => f.name.toLowerCase().includes(trimmed.toLowerCase())) ||
+          customFoods.find((f) => f.name.toLowerCase().includes(trimmed.toLowerCase()));
+
+    const safeGrams = Math.max(10, Math.min(5000, ingredientGrams || 100));
+
+    if (ingredientInDb) {
+      // ✅ Food is in database → Use database macros automatically
+      const newIngredient = {
+        foodName: ingredientInDb.name,
+        grams: safeGrams,
+        kcalPer100g: ingredientInDb.kcalPer100g,
+        proteinPer100g: ingredientInDb.proteinPer100g,
+        carbsPer100g: ingredientInDb.carbsPer100g,
+        fatPer100g: ingredientInDb.fatPer100g,
+      };
+      setIngredients((prev) => [...prev, newIngredient]);
+
+      // Reset form
+      setIngredientSearchQuery('');
+      setSelectedIngredientData(null);
+      setIngredientGrams(100);
+      setShowIngredientSearch(false);
+    } else {
+      // ❌ Food NOT in database → Show custom macro input modal
+      setPendingIngredientName(trimmed);
+      setShowCustomMacroInputModal(true);
+    }
+  };
+
+  const handleConfirmCustomMacroIngredient = () => {
+    const foodName = pendingIngredientName || ingredientSearchQuery.trim() || 'Custom Food';
+    const safeGrams = Math.max(10, Math.min(5000, ingredientGrams || 100));
+
+    const newIngredient = {
+      foodName,
+      grams: safeGrams,
+      kcalPer100g: ingredientCustomMacros.kcalPer100g,
+      proteinPer100g: ingredientCustomMacros.proteinPer100g,
+      carbsPer100g: ingredientCustomMacros.carbsPer100g,
+      fatPer100g: ingredientCustomMacros.fatPer100g,
+    };
+    setIngredients((prev) => [...prev, newIngredient]);
+
+    // Reset form
+    setShowCustomMacroInputModal(false);
+    setPendingIngredientName('');
+    setIngredientSearchQuery('');
+    setSelectedIngredientData(null);
+    setIngredientGrams(100);
+    setShowIngredientSearch(false);
+  };
+
   return (
-    <BottomSheet isOpen={isOpen} onClose={onClose} title="Log Food & Meals" size="lg">
-      <View style={styles.container}>
-        <SegmentedControl
-          options={[
-            { value: 'breakfast', label: 'Breakfast' },
-            { value: 'lunch', label: 'Lunch' },
-            { value: 'dinner', label: 'Dinner' },
-            { value: 'snack', label: 'Snacks' },
-          ]}
-          value={mealSlot}
-          onChange={setMealSlot}
-        />
+    <>
+      <BottomSheet isOpen={isOpen} onClose={onClose} title="Log Food & Meals" size="lg">
+        <View style={styles.container}>
+          <SegmentedControl
+            options={[
+              { value: 'breakfast', label: 'Breakfast' },
+              { value: 'lunch', label: 'Lunch' },
+              { value: 'dinner', label: 'Dinner' },
+              { value: 'snack', label: 'Snacks' },
+            ]}
+            value={mealSlot}
+            onChange={(val) => setMealSlot(val as MealSlot)}
+          />
 
-        <View style={styles.modeRow}>
-          <Button
-            size="sm"
-            variant={mode === 'previous_meals' ? 'primary' : 'secondary'}
-            onPress={() => setMode('previous_meals')}
-            style={styles.modeButton}
-          >
-            Previous
-          </Button>
-          <Button
-            size="sm"
-            variant={mode === 'search' ? 'primary' : 'secondary'}
-            onPress={() => setMode('search')}
-            style={styles.modeButton}
-          >
-            Search
-          </Button>
-          <Button
-            size="sm"
-            variant={mode === 'make_meal' ? 'primary' : 'secondary'}
-            onPress={() => setMode('make_meal')}
-            style={styles.modeButton}
-          >
-            + Make Meal
-          </Button>
-        </View>
-
-        {mode === 'previous_meals' ? (
-          <View style={styles.content}>
-            <Text style={[styles.sectionLabel, { color: tokens.textSecondary }]}>
-              Previously Created Meals & Saved Recipes
-            </Text>
-            {recipes.length === 0 ? (
-              <View style={styles.emptyContainer}>
-                <UtensilsCrossed size={32} color={tokens.textDisabled} />
-                <Text style={[styles.emptyText, { color: tokens.textSecondary }]}>
-                  No previous meals saved yet.{'\n'}Click "+ Make Meal" to create and save one!
-                </Text>
-              </View>
-            ) : (
-              <ScrollView style={styles.scrollList}>
-                {recipes.map((r) => (
-                  <Pressable
-                    key={r.id}
-                    onPress={() => handleLogRecipe(r)}
-    style={({ pressed }: { pressed: boolean }) => [
-      styles.itemRow,
-      {
-        backgroundColor: tokens.surfaceElevated,
-        borderColor: tokens.border,
-        opacity: pressed ? 0.9 : 1,
-      },
-    ]}
-                  >
-                    <View style={styles.itemInfo}>
-                      <Text style={[styles.itemName, { color: tokens.textPrimary }]}>{r.name}</Text>
-                      <Text style={[styles.itemMeta, { color: tokens.textSecondary }]}>
-                        {r.items.length} items • P: {r.totalProteinG}g | C: {r.totalCarbsG}g | F: {r.totalFatG}g
-                      </Text>
-                    </View>
-                    <View style={styles.itemActions}>
-                      <Text style={[styles.itemKcal, { color: tokens.textPrimary }]}>{r.totalKcal} kcal</Text>
-                      <Button size="sm" onPress={() => handleLogRecipe(r)}>Log</Button>
-                    </View>
-                  </Pressable>
-                ))}
-              </ScrollView>
-            )}
-          </View>
-        ) : mode === 'make_meal' ? (
-          <View style={styles.content}>
-            <Input
-              label="Meal Name"
-              placeholder="e.g. Post-Workout Oats & Shake"
-              value={newMealName}
-              onChange={setNewMealName}
-            />
-
-            <View style={styles.subHeader}>
-              <Text style={[styles.sectionLabel, { color: tokens.textSecondary }]}>
-                Ingredients ({ingredients.length})
-              </Text>
-              <Button
-                size="sm"
-                variant="secondary"
-                onPress={() =>
-                  setIngredients([
-                    ...ingredients,
-                    { foodName: '', grams: 100, kcalPer100g: 150, proteinPer100g: 10, carbsPer100g: 20, fatPer100g: 3 },
-                  ])
-                }
-                icon={<Plus size={14} color={tokens.textPrimary} />}
-              >
-                Add Ingredient
-              </Button>
-            </View>
-
-            <ScrollView style={styles.scrollList}>
-              {ingredients.map((ing, idx) => (
-                <View
-                  key={idx}
-                  style={[
-                    styles.ingredientCard,
-                    { backgroundColor: tokens.surfaceElevated, borderColor: tokens.border },
-                  ]}
-                >
-                  <View style={styles.ingredientHeader}>
-                    <TextInput
-                      placeholder={`Ingredient #${idx + 1} name`}
-                      placeholderTextColor={tokens.textDisabled}
-                      value={ing.foodName}
-                      onChangeText={(val) => {
-                        const copy = [...ingredients];
-                        copy[idx].foodName = val;
-                        setIngredients(copy);
-                      }}
-                      style={[
-                        styles.ingredientInput,
-                        {
-                          backgroundColor: tokens.surface,
-                          color: tokens.textPrimary,
-                          borderColor: tokens.border,
-                        },
-                      ]}
-                    />
-                    {ingredients.length > 1 && (
-                      <IconButton
-                        size="sm"
-                        variant="destructive"
-                        label="Remove ingredient"
-                        icon={<Trash2 size={16} color="#FFFFFF" />}
-                        onPress={() => setIngredients(ingredients.filter((_, i) => i !== idx))}
-                      />
-                    )}
-                  </View>
-
-                  <View style={styles.ingredientMacros}>
-                    <View style={styles.macroCol}>
-                      <Text style={[styles.macroLabel, { color: tokens.textSecondary }]}>Grams</Text>
-                      <TextInput
-                        keyboardType="numeric"
-                        value={String(ing.grams)}
-                        onChangeText={(val) => {
-                          const copy = [...ingredients];
-                          copy[idx].grams = parseInt(val) || 0;
-                          setIngredients(copy);
-                        }}
-                        style={[styles.macroInput, { color: tokens.textPrimary, backgroundColor: tokens.surface }]}
-                      />
-                    </View>
-                    <View style={styles.macroCol}>
-                      <Text style={[styles.macroLabel, { color: tokens.textSecondary }]}>Kcal/100g</Text>
-                      <TextInput
-                        keyboardType="numeric"
-                        value={String(ing.kcalPer100g)}
-                        onChangeText={(val) => {
-                          const copy = [...ingredients];
-                          copy[idx].kcalPer100g = parseInt(val) || 0;
-                          setIngredients(copy);
-                        }}
-                        style={[styles.macroInput, { color: tokens.textPrimary, backgroundColor: tokens.surface }]}
-                      />
-                    </View>
-                    <View style={styles.macroCol}>
-                      <Text style={[styles.macroLabel, { color: tokens.textSecondary }]}>Protein/100g</Text>
-                      <TextInput
-                        keyboardType="numeric"
-                        value={String(ing.proteinPer100g)}
-                        onChangeText={(val) => {
-                          const copy = [...ingredients];
-                          copy[idx].proteinPer100g = parseInt(val) || 0;
-                          setIngredients(copy);
-                        }}
-                        style={[styles.macroInput, { color: tokens.textPrimary, backgroundColor: tokens.surface }]}
-                      />
-                    </View>
-                  </View>
-                </View>
-              ))}
-            </ScrollView>
-
-            <Card elevated style={styles.totalsPreview}>
-              <Text style={[styles.totalKcal, { color: tokens.textPrimary }]}>
-                {newMealTotals.totalKcal} kcal
-              </Text>
-              <View style={styles.macroRow}>
-                <Text style={[styles.macroText, { color: tokens.textSecondary }]}>P: {newMealTotals.totalProteinG}g</Text>
-                <Text style={[styles.macroText, { color: tokens.textSecondary }]}>C: {newMealTotals.totalCarbsG}g</Text>
-                <Text style={[styles.macroText, { color: tokens.textSecondary }]}>F: {newMealTotals.totalFatG}g</Text>
-              </View>
-            </Card>
-
+          <View style={styles.modeRow}>
             <Button
-              onPress={handleSaveAndAddMeal}
-              disabled={!newMealName.trim() || ingredients.length === 0}
-              fullWidth
-              icon={<Plus size={18} color={tokens.onAccent} />}
+              size="sm"
+              variant={mode === 'previous_meals' ? 'primary' : 'secondary'}
+              onPress={() => setMode('previous_meals')}
+              style={styles.modeButton}
             >
-              Save & Log Meal
+              Previous
+            </Button>
+            <Button
+              size="sm"
+              variant={mode === 'search' ? 'primary' : 'secondary'}
+              onPress={() => setMode('search')}
+              style={styles.modeButton}
+            >
+              Search
+            </Button>
+            <Button
+              size="sm"
+              variant={mode === 'make_meal' ? 'primary' : 'secondary'}
+              onPress={() => setMode('make_meal')}
+              style={styles.modeButton}
+            >
+              + Make Meal
             </Button>
           </View>
-        ) : (
-          <View style={styles.content}>
-            <Input
-              placeholder="Search USDA, custom, saved meals..."
-              value={search}
-              onChange={setSearch}
-              autoFocus
-            />
 
-            {selectedItem ? (
-              <Card elevated style={styles.selectionCard}>
-                <View style={styles.selectionHeader}>
-                  <View style={styles.selectionInfo}>
-                    <Text style={[styles.selectionName, { color: tokens.textPrimary }]}>
-                      {selectedItem.name}
-                    </Text>
-                    <Text style={[styles.selectionMeta, { color: tokens.textSecondary }]}>
-                      Per 100g: {selectedItem.kcalPer100g} kcal (P: {selectedItem.proteinPer100g}g, C: {selectedItem.carbsPer100g}g, F: {selectedItem.fatPer100g}g)
-                    </Text>
-                  </View>
-                  <Button size="sm" variant="ghost" onPress={() => setSelectedItem(null)}>
-                    Change
-                  </Button>
-                </View>
-
-                {!selectedItem.isWholeRecipe && (
-                  <NumberInput
-                    label="Portion Weight (grams)"
-                    value={grams}
-                    onChange={setGrams}
-                    step={25}
-                    min={1}
-                  />
-                )}
-
-                <View style={[styles.liveMacros, { backgroundColor: tokens.surface }]}>
-                  <Text style={[styles.liveKcal, { color: tokens.textPrimary }]}>
-                    {liveMacros.kcal} kcal
+          {mode === 'previous_meals' ? (
+            <View style={styles.content}>
+              <Text style={[styles.sectionLabel, { color: tokens.textSecondary }]}>
+                Previously Created Meals & Saved Recipes
+              </Text>
+              {recipes.length === 0 ? (
+                <View style={styles.emptyContainer}>
+                  <UtensilsCrossed size={32} color={tokens.textDisabled} />
+                  <Text style={[styles.emptyText, { color: tokens.textSecondary }]}>
+                    No previous meals saved yet.{'\n'}Click "+ Make Meal" to create and save one!
                   </Text>
-                  <View style={styles.macroRow}>
-                    <Text style={[styles.macroText, { color: tokens.textSecondary }]}>P: {liveMacros.protein}g</Text>
-                    <Text style={[styles.macroText, { color: tokens.textSecondary }]}>C: {liveMacros.carbs}g</Text>
-                    <Text style={[styles.macroText, { color: tokens.textSecondary }]}>F: {liveMacros.fat}g</Text>
-                  </View>
+                </View>
+              ) : (
+                <ScrollView style={styles.scrollList} showsVerticalScrollIndicator={false}>
+                  {recipes.map((r) => (
+                    <Pressable
+                      key={r.id}
+                      onPress={() => handleLogRecipe(r)}
+                      style={({ pressed }) => [
+                        styles.itemRow,
+                        {
+                          backgroundColor: tokens.surfaceElevated,
+                          borderColor: tokens.border,
+                          opacity: pressed ? 0.9 : 1,
+                        },
+                      ]}
+                    >
+                      <View style={styles.itemInfo}>
+                        <Text style={[styles.itemName, { color: tokens.textPrimary }]}>{r.name}</Text>
+                        <Text style={[styles.itemMeta, { color: tokens.textSecondary }]}>
+                          {r.items.length} items • P: {r.totalProteinG}g | C: {r.totalCarbsG}g | F: {r.totalFatG}g
+                        </Text>
+                      </View>
+                      <View style={styles.itemActions}>
+                        <Text style={[styles.itemKcal, { color: tokens.textPrimary }]}>{r.totalKcal} kcal</Text>
+                        <Button size="sm" onPress={() => handleLogRecipe(r)}>Log</Button>
+                      </View>
+                    </Pressable>
+                  ))}
+                </ScrollView>
+              )}
+            </View>
+          ) : mode === 'make_meal' ? (
+            <ScrollView
+              style={styles.makeMealScroll}
+              contentContainerStyle={styles.makeMealContent}
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+            >
+              <Input
+                label="Meal Name"
+                placeholder="e.g. Post-Workout Oats & Shake"
+                value={newMealName}
+                onChange={setNewMealName}
+              />
+
+              {/* Ingredient Search & Selection */}
+              <View style={styles.ingredientsSection}>
+                <View style={styles.subHeader}>
+                  <Text style={[styles.sectionLabel, { color: tokens.textSecondary }]}>
+                    Add Ingredients ({ingredients.length})
+                  </Text>
                 </View>
 
-                <Button onPress={handleConfirmLog} fullWidth icon={<Plus size={18} color={tokens.onAccent} />}>
-                  Add to {mealSlot.charAt(0).toUpperCase() + mealSlot.slice(1)}
-                </Button>
-              </Card>
-            ) : (
-              <ScrollView style={styles.scrollList}>
-                <Text style={[styles.sectionLabel, { color: tokens.textSecondary, marginBottom: 8 }]}>
-                  Results
-                </Text>
-                {searchResults.map((item) => (
+                {!showIngredientSearch ? (
                   <Pressable
-                    key={item.id}
-                    onPress={() => setSelectedItem(item)}
-                    style={({ pressed }: { pressed: boolean }) => [
-                      styles.itemRow,
+                    onPress={() => setShowIngredientSearch(true)}
+                    style={({ pressed }) => [
+                      styles.addIngredientTrigger,
                       {
                         backgroundColor: tokens.surfaceElevated,
+                        borderColor: tokens.border,
                         opacity: pressed ? 0.8 : 1,
                       },
                     ]}
                   >
-                    <View style={styles.itemInfo}>
-                      <Text style={[styles.itemName, { color: tokens.textPrimary }]} numberOfLines={1}>
-                        {item.name}
-                      </Text>
-                      <Text style={[styles.itemMeta, { color: tokens.textSecondary }]}>
-                        {item.displayCategory} • {item.kcalPer100g} kcal / 100g
-                      </Text>
-                    </View>
-                    <View style={styles.itemActions}>
-                      <Text style={[styles.itemKcal, { color: tokens.textPrimary }]}>{item.kcalPer100g}</Text>
-                      <Text style={[styles.itemUnit, { color: tokens.textSecondary }]}>kcal</Text>
-                    </View>
+                    <Plus size={18} color={tokens.textPrimary} />
+                    <Text style={[styles.addIngredientTriggerText, { color: tokens.textPrimary }]}>
+                      Add Ingredient
+                    </Text>
                   </Pressable>
-                ))}
-              </ScrollView>
-            )}
+                ) : (
+                  <View
+                    style={[
+                      styles.ingredientSearchCard,
+                      {
+                        backgroundColor: tokens.surfaceElevated,
+                        borderColor: tokens.border,
+                      },
+                    ]}
+                  >
+                    {/* Food Search Input */}
+                    <View
+                      style={[
+                        styles.searchBoxContainer,
+                        {
+                          backgroundColor: tokens.surface,
+                          borderColor: tokens.border,
+                        },
+                      ]}
+                    >
+                      <Search size={16} color={tokens.textSecondary} style={{ marginRight: 8 }} />
+                      <TextInput
+                        placeholder="Search food (e.g., 'chicken', 'rice')"
+                        placeholderTextColor={tokens.textDisabled}
+                        value={ingredientSearchQuery}
+                        onChangeText={(val) => {
+                          setIngredientSearchQuery(val);
+                          setSelectedIngredientData(null);
+                        }}
+                        style={[
+                          styles.ingredientSearchInput,
+                          {
+                            color: tokens.textPrimary,
+                          },
+                        ]}
+                      />
+                    </View>
+
+                    {/* Search Results - Database matches or "Not found" notice */}
+                    {ingredientSearchQuery.trim().length > 0 && (
+                      <View style={styles.searchResultsList}>
+                        {ingredientSearchResults.length > 0 ? (
+                          ingredientSearchResults.map((food) => {
+                            const isSelected =
+                              selectedIngredientData?.name.toLowerCase() === food.name.toLowerCase();
+                            return (
+                              <Pressable
+                                key={food.id}
+                                onPress={() => {
+                                  setIngredientSearchQuery(food.name);
+                                  setSelectedIngredientData(food);
+                                }}
+                                style={({ pressed }) => [
+                                  styles.searchResultItem,
+                                  {
+                                    backgroundColor: isSelected ? tokens.surfaceElevated : tokens.surface,
+                                    borderColor: isSelected ? tokens.accent : tokens.border,
+                                    opacity: pressed ? 0.8 : 1,
+                                  },
+                                ]}
+                              >
+                                <Text
+                                  style={[styles.searchResultFoodName, { color: tokens.textPrimary }]}
+                                  numberOfLines={1}
+                                >
+                                  {food.name}
+                                </Text>
+                                <Text
+                                  style={[styles.searchResultFoodMeta, { color: tokens.textSecondary }]}
+                                >
+                                  {food.kcalPer100g} kcal · {food.proteinPer100g}g protein per 100g ({food.source})
+                                </Text>
+                              </Pressable>
+                            );
+                          })
+                        ) : (
+                          <View
+                            style={[
+                              styles.notFoundNotice,
+                              {
+                                backgroundColor: tokens.surface,
+                                borderColor: tokens.border,
+                              },
+                            ]}
+                          >
+                            <Text style={[styles.notFoundNoticeText, { color: tokens.textSecondary }]}>
+                              ℹ️ Food not found. You'll enter macros manually.
+                            </Text>
+                          </View>
+                        )}
+                      </View>
+                    )}
+
+                    {/* Weight Input for Ingredient */}
+                    {ingredientSearchQuery.trim().length > 0 && (
+                      <View style={styles.weightSection}>
+                        <View style={styles.weightLabelRow}>
+                          <Text style={[styles.weightLabelText, { color: tokens.textSecondary }]}>
+                            Portion Weight (g)
+                          </Text>
+                          <Text style={[styles.weightValueDisplay, { color: tokens.textPrimary }]}>
+                            {ingredientGrams}g
+                          </Text>
+                        </View>
+
+                        <View style={styles.weightInputRow}>
+                          {/* Minus Button */}
+                          <Pressable
+                            onPress={() => setIngredientGrams((prev) => Math.max(10, prev - 25))}
+                            style={({ pressed }) => [
+                              styles.stepButton,
+                              {
+                                backgroundColor: tokens.surface,
+                                borderColor: tokens.border,
+                                opacity: pressed ? 0.7 : 1,
+                              },
+                            ]}
+                          >
+                            <Minus size={18} color={tokens.textPrimary} />
+                          </Pressable>
+
+                          {/* Manual Weight Input */}
+                          <TextInput
+                            keyboardType="numeric"
+                            value={ingredientGrams === 0 ? '' : String(ingredientGrams)}
+                            onChangeText={(text) => {
+                              if (!text) {
+                                setIngredientGrams(0);
+                                return;
+                              }
+                              const val = parseInt(text, 10);
+                              if (!isNaN(val)) {
+                                setIngredientGrams(Math.max(0, Math.min(5000, val)));
+                              }
+                            }}
+                            onBlur={() => {
+                              if (ingredientGrams < 10) setIngredientGrams(10);
+                            }}
+                            placeholder="Weight"
+                            placeholderTextColor={tokens.textDisabled}
+                            style={[
+                              styles.manualWeightInput,
+                              {
+                                backgroundColor: tokens.surface,
+                                borderColor: tokens.border,
+                                color: tokens.textPrimary,
+                              },
+                            ]}
+                          />
+
+                          {/* Plus Button */}
+                          <Pressable
+                            onPress={() => setIngredientGrams((prev) => Math.min(5000, prev + 25))}
+                            style={({ pressed }) => [
+                              styles.stepButton,
+                              {
+                                backgroundColor: tokens.surface,
+                                borderColor: tokens.border,
+                                opacity: pressed ? 0.7 : 1,
+                              },
+                            ]}
+                          >
+                            <Plus size={18} color={tokens.textPrimary} />
+                          </Pressable>
+                        </View>
+
+                        {/* Quick Presets */}
+                        <View style={styles.presetsRow}>
+                          {[50, 100, 150, 200].map((preset) => {
+                            const isSelected = ingredientGrams === preset;
+                            return (
+                              <Pressable
+                                key={preset}
+                                onPress={() => setIngredientGrams(preset)}
+                                style={({ pressed }) => [
+                                  styles.presetButton,
+                                  {
+                                    backgroundColor: isSelected ? tokens.accent : tokens.surface,
+                                    borderColor: isSelected ? tokens.accent : tokens.border,
+                                    opacity: pressed ? 0.8 : 1,
+                                  },
+                                ]}
+                              >
+                                <Text
+                                  style={[
+                                    styles.presetButtonText,
+                                    { color: isSelected ? tokens.onAccent : tokens.textSecondary },
+                                  ]}
+                                >
+                                  {preset}g
+                                </Text>
+                              </Pressable>
+                            );
+                          })}
+                        </View>
+
+                        {/* Action Buttons */}
+                        <View style={styles.actionButtonsRow}>
+                          <Pressable
+                            onPress={() => {
+                              setIngredientSearchQuery('');
+                              setSelectedIngredientData(null);
+                              setShowIngredientSearch(false);
+                            }}
+                            style={({ pressed }) => [
+                              styles.actionBtn,
+                              {
+                                backgroundColor: tokens.surface,
+                                borderColor: tokens.border,
+                                opacity: pressed ? 0.8 : 1,
+                              },
+                            ]}
+                          >
+                            <Text style={[styles.actionBtnText, { color: tokens.textPrimary }]}>
+                              Cancel
+                            </Text>
+                          </Pressable>
+
+                          <Pressable
+                            onPress={addIngredientToMeal}
+                            style={({ pressed }) => [
+                              styles.actionBtn,
+                              {
+                                backgroundColor: tokens.accent,
+                                borderColor: tokens.accent,
+                                opacity: pressed ? 0.9 : 1,
+                              },
+                            ]}
+                          >
+                            <Text style={[styles.actionBtnText, { color: tokens.onAccent }]}>
+                              Add
+                            </Text>
+                          </Pressable>
+                        </View>
+                      </View>
+                    )}
+                  </View>
+                )}
+
+                {/* Display Added Ingredients */}
+                <View style={styles.ingredientsList}>
+                  {ingredients.length === 0 && !showIngredientSearch && (
+                    <Text style={[styles.emptyIngredientsHint, { color: tokens.textSecondary }]}>
+                      No ingredients added yet. Tap "Add Ingredient" to start building your meal.
+                    </Text>
+                  )}
+                  {ingredients.map((ing, idx) => (
+                    <View
+                      key={idx}
+                      style={[
+                        styles.addedIngredientItem,
+                        {
+                          backgroundColor: tokens.surfaceElevated,
+                          borderColor: tokens.border,
+                        },
+                      ]}
+                    >
+                      <View style={{ flex: 1, marginRight: 8 }}>
+                        <Text
+                          style={[styles.addedIngredientName, { color: tokens.textPrimary }]}
+                          numberOfLines={1}
+                        >
+                          {ing.foodName}
+                        </Text>
+                        <Text
+                          style={[styles.addedIngredientMeta, { color: tokens.textSecondary }]}
+                        >
+                          {ing.grams}g · {Math.round((ing.kcalPer100g * ing.grams) / 100)} kcal · P: {Math.round(((ing.proteinPer100g * ing.grams) / 100) * 10) / 10}g
+                        </Text>
+                      </View>
+                      <Pressable
+                        onPress={() => setIngredients(ingredients.filter((_, i) => i !== idx))}
+                        style={styles.deleteIngredientBtn}
+                      >
+                        <Trash2 size={16} color="#EF4444" />
+                      </Pressable>
+                    </View>
+                  ))}
+                </View>
+              </View>
+
+              <Card elevated style={styles.totalsPreview}>
+                <Text style={[styles.totalKcal, { color: tokens.textPrimary }]}>
+                  {newMealTotals.totalKcal} kcal
+                </Text>
+                <View style={styles.macroRow}>
+                  <Text style={[styles.macroText, { color: tokens.textSecondary }]}>
+                    P: {newMealTotals.totalProteinG}g
+                  </Text>
+                  <Text style={[styles.macroText, { color: tokens.textSecondary }]}>
+                    C: {newMealTotals.totalCarbsG}g
+                  </Text>
+                  <Text style={[styles.macroText, { color: tokens.textSecondary }]}>
+                    F: {newMealTotals.totalFatG}g
+                  </Text>
+                </View>
+              </Card>
+
+              <View style={styles.mealActionButtons}>
+                <Button
+                  onPress={handleSaveAndAddMeal}
+                  disabled={!newMealName.trim() || ingredients.length === 0}
+                  fullWidth
+                  icon={<Plus size={18} color={tokens.onAccent} />}
+                >
+                  Save & Log Meal
+                </Button>
+
+                <Button
+                  variant="secondary"
+                  onPress={handleSaveMealOnly}
+                  disabled={!newMealName.trim() || ingredients.length === 0}
+                  fullWidth
+                  icon={<Bookmark size={16} color={tokens.textPrimary} />}
+                >
+                  Save Meal Only (Don't Log)
+                </Button>
+              </View>
+            </ScrollView>
+          ) : (
+            <View style={styles.content}>
+              <Input
+                placeholder="Search USDA, custom, saved meals..."
+                value={search}
+                onChange={setSearch}
+                autoFocus
+              />
+
+              {selectedItem ? (
+                <Card elevated style={styles.selectionCard}>
+                  <View style={styles.selectionHeader}>
+                    <View style={styles.selectionInfo}>
+                      <Text style={[styles.selectionName, { color: tokens.textPrimary }]}>
+                        {selectedItem.name}
+                      </Text>
+                      <Text style={[styles.selectionMeta, { color: tokens.textSecondary }]}>
+                        Per 100g: {selectedItem.kcalPer100g} kcal (P: {selectedItem.proteinPer100g}g, C: {selectedItem.carbsPer100g}g, F: {selectedItem.fatPer100g}g)
+                      </Text>
+                    </View>
+                    <Button size="sm" variant="ghost" onPress={() => setSelectedItem(null)}>
+                      Change
+                    </Button>
+                  </View>
+
+                  {/* Issue 1: Manual Weight Input + Quick Presets + Buttons */}
+                  {!selectedItem.isWholeRecipe && (
+                    <View style={styles.weightSection}>
+                      {/* Weight Label */}
+                      <View style={styles.weightLabelRow}>
+                        <Text style={[styles.weightLabelText, { color: tokens.textSecondary }]}>
+                          Weight
+                        </Text>
+                        <Text style={[styles.weightValueDisplay, { color: tokens.textPrimary }]}>
+                          {grams}g
+                        </Text>
+                      </View>
+
+                      {/* Weight Input Field + Quick Step Buttons */}
+                      <View style={styles.weightInputRow}>
+                        {/* Minus Button */}
+                        <Pressable
+                          onPress={() => setGrams((prev) => Math.max(10, prev - 25))}
+                          style={({ pressed }) => [
+                            styles.stepButton,
+                            {
+                              backgroundColor: tokens.surfaceElevated,
+                              borderColor: tokens.border,
+                              opacity: pressed ? 0.7 : 1,
+                            },
+                          ]}
+                        >
+                          <Minus size={18} color={tokens.textPrimary} />
+                        </Pressable>
+
+                        {/* Manual Weight Input */}
+                        <TextInput
+                          keyboardType="numeric"
+                          value={grams === 0 ? '' : String(grams)}
+                          onChangeText={(text) => {
+                            if (!text) {
+                              setGrams(0);
+                              return;
+                            }
+                            const val = parseInt(text, 10);
+                            if (!isNaN(val)) {
+                              setGrams(Math.max(0, Math.min(5000, val)));
+                            }
+                          }}
+                          onBlur={() => {
+                            if (grams < 10) setGrams(10);
+                          }}
+                          placeholder="Enter weight"
+                          placeholderTextColor={tokens.textDisabled}
+                          style={[
+                            styles.manualWeightInput,
+                            {
+                              backgroundColor: tokens.surface,
+                              borderColor: tokens.border,
+                              color: tokens.textPrimary,
+                            },
+                          ]}
+                        />
+
+                        {/* Plus Button */}
+                        <Pressable
+                          onPress={() => setGrams((prev) => Math.min(5000, prev + 25))}
+                          style={({ pressed }) => [
+                            styles.stepButton,
+                            {
+                              backgroundColor: tokens.surfaceElevated,
+                              borderColor: tokens.border,
+                              opacity: pressed ? 0.7 : 1,
+                            },
+                          ]}
+                        >
+                          <Plus size={18} color={tokens.textPrimary} />
+                        </Pressable>
+                      </View>
+
+                      {/* Quick preset buttons */}
+                      <View style={styles.presetsRow}>
+                        {[50, 100, 150, 200].map((preset) => {
+                          const isSelected = grams === preset;
+                          return (
+                            <Pressable
+                              key={preset}
+                              onPress={() => setGrams(preset)}
+                              style={({ pressed }) => [
+                                styles.presetButton,
+                                {
+                                  backgroundColor: isSelected ? tokens.accent : tokens.surfaceElevated,
+                                  borderColor: isSelected ? tokens.accent : tokens.border,
+                                  opacity: pressed ? 0.8 : 1,
+                                },
+                              ]}
+                            >
+                              <Text
+                                style={[
+                                  styles.presetButtonText,
+                                  { color: isSelected ? tokens.onAccent : tokens.textSecondary },
+                                ]}
+                              >
+                                {preset}g
+                              </Text>
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                    </View>
+                  )}
+
+                  <View style={[styles.liveMacros, { backgroundColor: tokens.surface }]}>
+                    <Text style={[styles.liveKcal, { color: tokens.textPrimary }]}>
+                      {liveMacros.kcal} kcal
+                    </Text>
+                    <View style={styles.macroRow}>
+                      <Text style={[styles.macroText, { color: tokens.textSecondary }]}>P: {liveMacros.protein}g</Text>
+                      <Text style={[styles.macroText, { color: tokens.textSecondary }]}>C: {liveMacros.carbs}g</Text>
+                      <Text style={[styles.macroText, { color: tokens.textSecondary }]}>F: {liveMacros.fat}g</Text>
+                    </View>
+                  </View>
+
+                  <Button onPress={handleConfirmLog} fullWidth icon={<Plus size={18} color={tokens.onAccent} />}>
+                    Add to {mealSlot.charAt(0).toUpperCase() + mealSlot.slice(1)}
+                  </Button>
+                </Card>
+              ) : (
+                <ScrollView style={styles.scrollList} showsVerticalScrollIndicator={false}>
+                  <Text style={[styles.sectionLabel, { color: tokens.textSecondary, marginBottom: 8 }]}>
+                    Results
+                  </Text>
+                  {searchResults.map((item) => (
+                    <Pressable
+                      key={item.id}
+                      onPress={() => setSelectedItem(item)}
+                      style={({ pressed }) => [
+                        styles.itemRow,
+                        {
+                          backgroundColor: tokens.surfaceElevated,
+                          opacity: pressed ? 0.8 : 1,
+                        },
+                      ]}
+                    >
+                      <View style={styles.itemInfo}>
+                        <Text style={[styles.itemName, { color: tokens.textPrimary }]} numberOfLines={1}>
+                          {item.name}
+                        </Text>
+                        <Text style={[styles.itemMeta, { color: tokens.textSecondary }]}>
+                          {item.displayCategory} • {item.kcalPer100g} kcal / 100g
+                        </Text>
+                      </View>
+                      <View style={styles.itemActions}>
+                        <Text style={[styles.itemKcal, { color: tokens.textPrimary }]}>{item.kcalPer100g}</Text>
+                        <Text style={[styles.itemUnit, { color: tokens.textSecondary }]}>kcal</Text>
+                      </View>
+                    </Pressable>
+                  ))}
+                </ScrollView>
+              )}
+            </View>
+          )}
+        </View>
+      </BottomSheet>
+
+      {/* Custom Macro Input Modal - for food NOT in database */}
+      <BottomSheet
+        isOpen={showCustomMacroInputModal}
+        onClose={() => setShowCustomMacroInputModal(false)}
+        title="Enter Macros"
+        size="md"
+      >
+        <ScrollView
+          style={styles.customMacroModalScroll}
+          contentContainerStyle={styles.customMacroModalContent}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+        >
+          <Text style={[styles.customMacroNotice, { color: tokens.textSecondary }]}>
+            "{pendingIngredientName || ingredientSearchQuery}" is not in our database. Please enter macros per 100g:
+          </Text>
+
+          {/* Calories Input */}
+          <View style={styles.customMacroField}>
+            <Text style={[styles.customMacroFieldLabel, { color: tokens.textSecondary }]}>
+              Calories (kcal per 100g)
+            </Text>
+            <TextInput
+              keyboardType="numeric"
+              value={String(ingredientCustomMacros.kcalPer100g)}
+              onChangeText={(text) =>
+                setIngredientCustomMacros((prev) => ({
+                  ...prev,
+                  kcalPer100g: parseInt(text, 10) || 0,
+                }))
+              }
+              placeholder="0"
+              placeholderTextColor={tokens.textDisabled}
+              style={[
+                styles.customMacroInput,
+                {
+                  backgroundColor: tokens.surfaceElevated,
+                  borderColor: tokens.border,
+                  color: tokens.textPrimary,
+                },
+              ]}
+            />
           </View>
-        )}
-      </View>
-    </BottomSheet>
+
+          {/* Protein Input */}
+          <View style={styles.customMacroField}>
+            <Text style={[styles.customMacroFieldLabel, { color: tokens.textSecondary }]}>
+              Protein (g per 100g)
+            </Text>
+            <TextInput
+              keyboardType="numeric"
+              value={String(ingredientCustomMacros.proteinPer100g)}
+              onChangeText={(text) =>
+                setIngredientCustomMacros((prev) => ({
+                  ...prev,
+                  proteinPer100g: parseInt(text, 10) || 0,
+                }))
+              }
+              placeholder="0"
+              placeholderTextColor={tokens.textDisabled}
+              style={[
+                styles.customMacroInput,
+                {
+                  backgroundColor: tokens.surfaceElevated,
+                  borderColor: tokens.border,
+                  color: tokens.textPrimary,
+                },
+              ]}
+            />
+          </View>
+
+          {/* Carbs Input */}
+          <View style={styles.customMacroField}>
+            <Text style={[styles.customMacroFieldLabel, { color: tokens.textSecondary }]}>
+              Carbs (g per 100g)
+            </Text>
+            <TextInput
+              keyboardType="numeric"
+              value={String(ingredientCustomMacros.carbsPer100g)}
+              onChangeText={(text) =>
+                setIngredientCustomMacros((prev) => ({
+                  ...prev,
+                  carbsPer100g: parseInt(text, 10) || 0,
+                }))
+              }
+              placeholder="0"
+              placeholderTextColor={tokens.textDisabled}
+              style={[
+                styles.customMacroInput,
+                {
+                  backgroundColor: tokens.surfaceElevated,
+                  borderColor: tokens.border,
+                  color: tokens.textPrimary,
+                },
+              ]}
+            />
+          </View>
+
+          {/* Fat Input */}
+          <View style={styles.customMacroField}>
+            <Text style={[styles.customMacroFieldLabel, { color: tokens.textSecondary }]}>
+              Fat (g per 100g)
+            </Text>
+            <TextInput
+              keyboardType="numeric"
+              value={String(ingredientCustomMacros.fatPer100g)}
+              onChangeText={(text) =>
+                setIngredientCustomMacros((prev) => ({
+                  ...prev,
+                  fatPer100g: parseInt(text, 10) || 0,
+                }))
+              }
+              placeholder="0"
+              placeholderTextColor={tokens.textDisabled}
+              style={[
+                styles.customMacroInput,
+                {
+                  backgroundColor: tokens.surfaceElevated,
+                  borderColor: tokens.border,
+                  color: tokens.textPrimary,
+                },
+              ]}
+            />
+          </View>
+
+          {/* Action Buttons */}
+          <View style={styles.customMacroBtnRow}>
+            <Pressable
+              onPress={() => setShowCustomMacroInputModal(false)}
+              style={({ pressed }) => [
+                styles.customMacroBtn,
+                {
+                  backgroundColor: tokens.surfaceElevated,
+                  borderColor: tokens.border,
+                  opacity: pressed ? 0.7 : 1,
+                },
+              ]}
+            >
+              <Text style={[styles.customMacroBtnText, { color: tokens.textPrimary }]}>
+                Cancel
+              </Text>
+            </Pressable>
+
+            <Pressable
+              onPress={handleConfirmCustomMacroIngredient}
+              style={({ pressed }) => [
+                styles.customMacroBtn,
+                {
+                  backgroundColor: tokens.accent,
+                  borderColor: tokens.accent,
+                  opacity: pressed ? 0.85 : 1,
+                },
+              ]}
+            >
+              <Text style={[styles.customMacroBtnText, { color: tokens.onAccent }]}>
+                Add Ingredient
+              </Text>
+            </Pressable>
+          </View>
+        </ScrollView>
+      </BottomSheet>
+    </>
   );
 };
 
 const styles = StyleSheet.create({
   container: {
-    paddingBottom: 20,
-    gap: 16,
+    paddingBottom: SPACING.xl,
+    gap: SPACING.lg,
   },
   modeRow: {
     flexDirection: 'row',
-    gap: 8,
+    gap: SPACING.sm,
   },
   modeButton: {
     flex: 1,
   },
   content: {
-    gap: 12,
+    gap: SPACING.md,
+  },
+  makeMealScroll: {
+    maxHeight: 460,
+  },
+  makeMealContent: {
+    gap: SPACING.md,
+    paddingBottom: SPACING.xxl,
   },
   sectionLabel: {
     fontSize: 10,
@@ -596,8 +1240,8 @@ const styles = StyleSheet.create({
   emptyContainer: {
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 40,
-    gap: 12,
+    paddingVertical: SPACING.xxxl,
+    gap: SPACING.md,
   },
   emptyText: {
     fontSize: 12,
@@ -605,20 +1249,20 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
   scrollList: {
-    maxHeight: 300,
+    maxHeight: 320,
   },
   itemRow: {
-    padding: 14,
-    borderRadius: 16,
+    padding: SPACING.md,
+    borderRadius: BORDER_RADIUS.lg,
     borderWidth: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 8,
+    marginBottom: SPACING.sm,
   },
   itemInfo: {
     flex: 1,
-    marginRight: 12,
+    marginRight: SPACING.md,
   },
   itemName: {
     fontSize: 13,
@@ -643,71 +1287,199 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginTop: 4,
+    marginTop: 2,
   },
-  ingredientCard: {
-    padding: 12,
-    borderRadius: 16,
+  ingredientsSection: {
+    gap: SPACING.sm,
+  },
+  addIngredientTrigger: {
+    paddingVertical: SPACING.md,
+    paddingHorizontal: SPACING.lg,
+    borderRadius: BORDER_RADIUS.md,
     borderWidth: 1,
-    gap: 12,
-    marginBottom: 8,
-  },
-  ingredientHeader: {
     flexDirection: 'row',
-    gap: 8,
     alignItems: 'center',
+    justifyContent: 'center',
+    gap: SPACING.sm,
   },
-  ingredientInput: {
-    flex: 1,
-    height: 40,
-    borderRadius: 12,
+  addIngredientTriggerText: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  ingredientSearchCard: {
+    padding: SPACING.md,
+    borderRadius: BORDER_RADIUS.lg,
     borderWidth: 1,
-    paddingHorizontal: 12,
-    fontSize: 12,
+    gap: SPACING.md,
   },
-  ingredientMacros: {
+  searchBoxContainer: {
     flexDirection: 'row',
-    gap: 8,
-  },
-  macroCol: {
-    flex: 1,
-    gap: 4,
-  },
-  macroLabel: {
-    fontSize: 9,
-    fontWeight: '600',
-  },
-  macroInput: {
-    height: 36,
-    borderRadius: 8,
+    alignItems: 'center',
+    height: 44,
+    borderRadius: BORDER_RADIUS.md,
     borderWidth: 1,
-    borderColor: 'transparent',
-    textAlign: 'center',
+    paddingHorizontal: SPACING.md,
+  },
+  ingredientSearchInput: {
+    flex: 1,
+    fontSize: 13,
+    height: 44,
+  },
+  searchResultsList: {
+    gap: SPACING.xs,
+    maxHeight: 180,
+  },
+  searchResultItem: {
+    padding: SPACING.sm + 2,
+    borderRadius: BORDER_RADIUS.sm,
+    borderWidth: 1,
+    gap: 2,
+  },
+  searchResultFoodName: {
     fontSize: 12,
     fontWeight: '700',
-    padding: 0,
+  },
+  searchResultFoodMeta: {
+    fontSize: 10,
+  },
+  notFoundNotice: {
+    padding: SPACING.md,
+    borderRadius: BORDER_RADIUS.sm,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  notFoundNoticeText: {
+    fontSize: 12,
+    textAlign: 'center',
+  },
+  weightSection: {
+    gap: SPACING.sm,
+    marginTop: 4,
+  },
+  weightLabelRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  weightLabelText: {
+    fontSize: 11,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+    letterSpacing: 0.8,
+  },
+  weightValueDisplay: {
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  weightInputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm,
+  },
+  stepButton: {
+    width: 44,
+    height: 44,
+    borderRadius: BORDER_RADIUS.md,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  manualWeightInput: {
+    flex: 1,
+    height: 44,
+    borderRadius: BORDER_RADIUS.md,
+    borderWidth: 1,
+    textAlign: 'center',
+    fontSize: 15,
+    fontWeight: '700',
+    paddingHorizontal: SPACING.sm,
+  },
+  presetsRow: {
+    flexDirection: 'row',
+    gap: SPACING.sm,
+  },
+  presetButton: {
+    flex: 1,
+    paddingVertical: SPACING.sm,
+    borderRadius: BORDER_RADIUS.md,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  presetButtonText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  actionButtonsRow: {
+    flexDirection: 'row',
+    gap: SPACING.sm,
+    marginTop: 4,
+  },
+  actionBtn: {
+    flex: 1,
+    height: 42,
+    borderRadius: BORDER_RADIUS.md,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  actionBtnText: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  ingredientsList: {
+    gap: SPACING.sm,
+    marginTop: 4,
+  },
+  emptyIngredientsHint: {
+    fontSize: 12,
+    textAlign: 'center',
+    paddingVertical: SPACING.md,
+    fontStyle: 'italic',
+  },
+  addedIngredientItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    padding: SPACING.md,
+    borderRadius: BORDER_RADIUS.md,
+    borderWidth: 1,
+  },
+  addedIngredientName: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  addedIngredientMeta: {
+    fontSize: 10,
+    marginTop: 2,
+  },
+  deleteIngredientBtn: {
+    padding: SPACING.sm,
+    borderRadius: BORDER_RADIUS.sm,
+    backgroundColor: 'rgba(239, 68, 68, 0.12)',
   },
   totalsPreview: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    padding: 12,
+    padding: SPACING.md,
   },
   totalKcal: {
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '800',
   },
   macroRow: {
     flexDirection: 'row',
-    gap: 12,
+    gap: SPACING.md,
   },
   macroText: {
     fontSize: 11,
     fontWeight: '600',
   },
   selectionCard: {
-    padding: 16,
-    gap: 16,
+    padding: SPACING.lg,
+    gap: SPACING.lg,
   },
   selectionHeader: {
     flexDirection: 'row',
@@ -716,7 +1488,7 @@ const styles = StyleSheet.create({
   },
   selectionInfo: {
     flex: 1,
-    marginRight: 12,
+    marginRight: SPACING.md,
   },
   selectionName: {
     fontSize: 15,
@@ -728,8 +1500,8 @@ const styles = StyleSheet.create({
     lineHeight: 16,
   },
   liveMacros: {
-    padding: 12,
-    borderRadius: 12,
+    padding: SPACING.md,
+    borderRadius: BORDER_RADIUS.md,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -737,5 +1509,54 @@ const styles = StyleSheet.create({
   liveKcal: {
     fontSize: 16,
     fontWeight: '800',
+  },
+  customMacroModalScroll: {
+    maxHeight: 380,
+  },
+  customMacroModalContent: {
+    gap: SPACING.md,
+    paddingBottom: SPACING.xl,
+  },
+  customMacroNotice: {
+    fontSize: 13,
+    lineHeight: 18,
+  },
+  customMacroField: {
+    gap: 4,
+  },
+  customMacroFieldLabel: {
+    fontSize: 11,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
+  customMacroInput: {
+    height: 44,
+    borderRadius: BORDER_RADIUS.md,
+    borderWidth: 1,
+    paddingHorizontal: SPACING.md,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  customMacroBtnRow: {
+    flexDirection: 'row',
+    gap: SPACING.sm,
+    marginTop: SPACING.sm,
+  },
+  customMacroBtn: {
+    flex: 1,
+    height: 44,
+    borderRadius: BORDER_RADIUS.md,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  customMacroBtnText: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  mealActionButtons: {
+    gap: SPACING.sm,
+    marginTop: SPACING.xs,
   },
 });

@@ -2,6 +2,7 @@ import React from 'react';
 import { View, Text, Pressable, StyleSheet } from 'react-native';
 import { Home, Dumbbell, UtensilsCrossed, Compass } from 'lucide-react-native';
 import { useTheme } from '../../theme/tokens';
+import { Animated, Easing, LayoutAnimation, UIManager, Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { InfinityLogo } from '../ui/InfinityLogo';
 
@@ -22,6 +23,10 @@ export const FloatingNav: React.FC<FloatingNavProps> = ({
 }) => {
   const { tokens } = useTheme();
   const insets = useSafeAreaInsets();
+  // Enable LayoutAnimation on Android
+  if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
+    UIManager.setLayoutAnimationEnabledExperimental(true);
+  }
 
   if (!visible) return null;
 
@@ -36,6 +41,26 @@ export const FloatingNav: React.FC<FloatingNavProps> = ({
     { id: 'coach', label: 'Coach', icon: Compass },
   ];
 
+  // State for pill bar width to calculate indicator position
+  const [pillWidth, setPillWidth] = React.useState(0);
+  // Animated value for indicator horizontal movement
+  const indicatorX = React.useRef(new Animated.Value(0)).current;
+
+  // Update indicator position when currentTab or pill width changes
+  React.useEffect(() => {
+    const tabIndex = tabs.findIndex((t) => t.id === currentTab);
+    if (pillWidth > 0) {
+      const tabWidth = pillWidth / tabs.length;
+      const targetX = tabIndex * tabWidth + (tabWidth - 38) / 2; // 38 is indicator size
+      Animated.timing(indicatorX, {
+        toValue: targetX,
+        duration: 250,
+        easing: Easing.out(Easing.ease),
+        useNativeDriver: true,
+      }).start();
+    }
+  }, [currentTab, pillWidth]);
+
   return (
     <View
       pointerEvents="box-none"
@@ -49,13 +74,22 @@ export const FloatingNav: React.FC<FloatingNavProps> = ({
         <View
           style={[
             styles.pillBar,
-            {
-              backgroundColor: tokens.surface,
-              borderColor: tokens.border,
-              shadowOpacity: 0.08,
-            },
+            { backgroundColor: tokens.surface, borderColor: tokens.border, shadowOpacity: 0.08 },
           ]}
+          onLayout={(e) => setPillWidth(e.nativeEvent.layout.width)}
         >
+          {/* Animated active circle indicator */}
+          <Animated.View
+            style={[
+              styles.activeIndicator,
+              {
+                backgroundColor: '#fff',
+                borderColor: tokens.border,
+                transform: [{ translateX: indicatorX }],
+              },
+            ]}
+          />
+
           {tabs.map((tab) => {
             const isActive = currentTab === tab.id;
             const Icon = tab.icon;
@@ -69,30 +103,19 @@ export const FloatingNav: React.FC<FloatingNavProps> = ({
                   { opacity: pressed ? 0.7 : 1 },
                 ]}
               >
-                <View
-                  style={[
-                    styles.tabIconCircle,
-                    {
-                      backgroundColor: isActive ? tokens.accent : 'transparent',
-                    },
-                  ]}
-                >
-                  <Icon
-                    size={18}
-                    color={isActive ? tokens.onAccent : tokens.textSecondary}
-                  />
+                <View style={styles.tabContent}>
+                  <View style={styles.tabIconCircle}>
+                    <Icon
+                      size={18}
+                      color={isActive ? tokens.onAccent : tokens.textSecondary}
+                    />
+                  </View>
+                  <Text
+                    style={[styles.tabLabel, { color: isActive ? tokens.onAccent : tokens.textSecondary, fontWeight: isActive ? '700' : '500' }]}
+                  >
+                    {tab.label}
+                  </Text>
                 </View>
-                <Text
-                  style={[
-                    styles.tabLabel,
-                    {
-                      color: isActive ? tokens.accent : tokens.textSecondary,
-                      fontWeight: isActive ? '700' : '500',
-                    },
-                  ]}
-                >
-                  {tab.label}
-                </Text>
               </Pressable>
             );
           })}
@@ -158,9 +181,19 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.25,
+    shadowOpacity: 0.08,
     shadowRadius: 12,
     elevation: 8,
+    overflow: 'hidden', // ensure animated circle stays within bounds
+  },
+  activeIndicator: {
+    position: 'absolute',
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    top: 8, // raise to align with icon center
+    left: 0,
+    // background and border will be set dynamically
   },
   tabItem: {
     flex: 1,
@@ -168,6 +201,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 4,
+    // remove individual background; indicator handles active styling
+  },
+  tabContent: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 2,
   },
   tabIconCircle: {
     width: 38,
@@ -175,7 +214,10 @@ const styles = StyleSheet.create({
     borderRadius: 19,
     alignItems: 'center',
     justifyContent: 'center',
+    // background is handled by activeIndicator; keep transparent here
   },
+
+
   tabLabel: {
     fontSize: 10,
     letterSpacing: -0.2,
