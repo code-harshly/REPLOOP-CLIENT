@@ -254,9 +254,8 @@ const CoachCard: React.FC<{
             <UserPlus size={12} color={tokens.onAccent} />
           )}
           <Text
-            className={`text-[10px] font-bold ml-1 ${
-              isConnected ? 'text-emerald-500' : 'text-white'
-            }`}
+            className="text-[10px] font-bold ml-1"
+            style={{ color: isConnected ? '#10B981' : tokens.onAccent }}
           >
             {isConnected ? 'Connected' : 'Connect'}
           </Text>
@@ -352,7 +351,7 @@ const CoachDetailModal: React.FC<{
               style={{ backgroundColor: isConnected ? 'rgba(16, 185, 129, 0.15)' : tokens.accent }}
             >
               <UserPlus size={16} color={isConnected ? '#10B981' : tokens.onAccent} />
-              <Text className={`ml-2 font-bold text-xs ${isConnected ? 'text-emerald-500' : 'text-white'}`}>
+              <Text className="ml-2 font-bold text-xs" style={{ color: isConnected ? '#10B981' : tokens.onAccent }}>
                 {isConnected ? 'Connected' : 'Connect'}
               </Text>
             </Pressable>
