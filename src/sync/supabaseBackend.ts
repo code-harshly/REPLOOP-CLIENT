@@ -21,8 +21,7 @@ export interface BackendPullResult {
 }
 
 /** Clamp client timestamps more than 5 min in the future (clock-skew guard). */
-function clampTimestamp(iso: string | undefined, fallback: string): string {
-  const now = Date.now();
+function clampTimestamp(iso: string | undefined, fallback: string): string {  const now = Date.now();
   const t = iso ? new Date(iso).getTime() : NaN;
   if (!iso || isNaN(t)) return fallback;
   if (t > now + 5 * 60 * 1000) return new Date(now).toISOString();
@@ -33,6 +32,24 @@ function clampTimestamp(iso: string | undefined, fallback: string): string {
  * Push outbox mutations into public.sync_records (one row per entity version).
  * Idempotent per user via public.processed_mutations.
  */
+interface SyncRecordRow {
+  user_id: string;
+  entity: string;
+  entity_id: string;
+  data: any;
+  updated_at: string;
+  deleted_at: string | null;
+}
+
+/** Collapse rows sharing one (user_id, entity, entity_id) key, keeping the last. */
+function dedupeByConflictKey(records: SyncRecordRow[]): SyncRecordRow[] {
+  const byKey = new Map<string, SyncRecordRow>();
+  for (const r of records) {
+    byKey.set(`${r.user_id}:${r.entity}:${r.entity_id}`, r);
+  }
+  return [...byKey.values()];
+}
+
 export async function pushMutations(mutations: SyncMutation[]): Promise<BackendPushResult[]> {
   const ctx = await ensureSupabaseSession();
   if (!ctx) throw new Error('NO_SESSION');
@@ -77,7 +94,12 @@ export async function pushMutations(mutations: SyncMutation[]): Promise<BackendP
 
   const { data: upserted, error: upsertError } = await db
     .from('sync_records')
-    .upsert(records, { onConflict: 'user_id,entity,entity_id' })
+    // Dedupe by conflict target: one outbox batch routinely holds several
+    // mutations for the same entity (e.g. session created, then finished).
+    // Postgres throws "ON CONFLICT DO UPDATE command cannot affect row a
+    // second time" if the same row appears twice. Batch is oldest-first,
+    // so the last occurrence carries the newest state.
+    .upsert(dedupeByConflictKey(records), { onConflict: 'user_id,entity,entity_id' })
     .select('entity,entity_id,server_seq');
   if (upsertError) throw new Error(upsertError.message);
 

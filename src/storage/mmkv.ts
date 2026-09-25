@@ -110,8 +110,10 @@ try {
   mmkvInstance = createMMKV({
     id: 'reploop-app-state',
   });
-} catch (error) {
-  console.warn('[MMKV] Native module unavailable, falling back to memory shim:', error);
+} catch {
+  // Expected in Expo Go (no native NitroModules bundled) — prefs like theme
+  // and gym-session state live in memory for the session. Silent on purpose:
+  // this is a designed fallback, not an error. EAS builds use native MMKV.
   mmkvInstance = new MemoryStorageShim();
 }
 

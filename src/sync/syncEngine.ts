@@ -153,6 +153,23 @@ class SyncEngine {
     }, base + jitter);
   }
 
+  /**
+   * supabase-js requests have no built-in timeout — a stalled connection
+   * would otherwise wedge isSyncing forever ("already in progress" on every
+   * later attempt, pending count frozen, no error shown).
+   */
+  private async withTimeout<T>(work: Promise<T>, ms: number, label: string): Promise<T> {
+    let timer: any;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`TIMEOUT:${label}`)), ms);
+    });
+    try {
+      return await Promise.race([work, timeout]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
   private async checkOffline(): Promise<boolean> {
     if (this.isAirplaneMode) return true;
     try {
@@ -206,7 +223,7 @@ class SyncEngine {
           // Persistent cloud ledger (Supabase Postgres) — survives across
           // logins, devices and days.
           try {
-            const backendResults = await pushMutations(batch);
+            const backendResults = await this.withTimeout(pushMutations(batch), 30000, 'push');
             ackedIds = backendResults
               .filter((r) => r.status === 'applied' || r.status === 'already_processed')
               .map((r) => r.mutationId);
@@ -214,11 +231,13 @@ class SyncEngine {
             this.retryCount = 0;
           } catch (e: any) {
             if (e?.message === 'NO_SESSION') {
-              this.isSyncing--;
-              this.notify();
+              this.lastError = 'Session expired. Please sign in again.';
+              console.log('[sync] cloud push skipped: no live session');
               return { success: false, syncedCount: 0, message: 'Session expired. Please sign in again.' };
             }
-            this.lastError = e?.message || 'Cloud push failed.';
+            this.lastError = String(e?.message || '').startsWith('TIMEOUT')
+              ? 'Sync timed out (poor connection). Will retry automatically.'
+              : e?.message || 'Cloud push failed.';
             console.log('[sync] cloud push failed:', this.lastError);
             localDb.noteSyncFailure();
             this.retryCount++;
@@ -232,8 +251,6 @@ class SyncEngine {
           });
 
           if (res.status === 401) {
-            this.isSyncing--;
-            this.notify();
             return { success: false, syncedCount: 0, message: 'Session expired. Please sign in again.' };
           }
 
@@ -257,7 +274,7 @@ class SyncEngine {
       for (let page = 0; page < 5; page++) {
         if (useCloud) {
           try {
-            const pull = await pullChanges(nextCursor, 500);
+            const pull = await this.withTimeout(pullChanges(nextCursor, 500), 30000, 'pull');
             if (pull.rows.length > 0) {
               localDb.applyPullRows(pull.rows);
             }
@@ -266,11 +283,13 @@ class SyncEngine {
             if (!pull.hasMore) break;
           } catch (e: any) {
             if (e?.message === 'NO_SESSION') {
-              this.isSyncing--;
-              this.notify();
+              this.lastError = 'Session expired. Please sign in again.';
+              console.log('[sync] cloud pull skipped: no live session');
               return { success: false, syncedCount: ackedIds.length, message: 'Session expired. Please sign in again.' };
             }
-            this.lastError = e?.message || 'Cloud pull failed.';
+            this.lastError = String(e?.message || '').startsWith('TIMEOUT')
+              ? 'Sync timed out (poor connection). Will retry automatically.'
+              : e?.message || 'Cloud pull failed.';
             console.log('[sync] cloud pull failed:', this.lastError);
             break;
           }
@@ -280,8 +299,6 @@ class SyncEngine {
           headers: authHeaders(),
         });
         if (pullRes.status === 401) {
-          this.isSyncing--;
-          this.notify();
           return { success: false, syncedCount: ackedIds.length, message: 'Session expired. Please sign in again.' };
         }
         if (!pullRes.ok) break;
@@ -295,9 +312,7 @@ class SyncEngine {
         if (!pullData.hasMore) break;
       }
 
-      this.isSyncing--;
       this.lastError = null;
-      this.notify();
       return { success: true, syncedCount: ackedIds.length };
     } catch (e: any) {
       try { localDb.noteSyncFailure(); } catch { /* ignore */ }
@@ -305,9 +320,13 @@ class SyncEngine {
       this.lastError = e?.message || 'Sync network request failed.';
       console.log('[sync] sync failed:', this.lastError);
       this.scheduleRetry(reason);
-      this.isSyncing--;
-      this.notify();
       return { success: false, syncedCount: 0, message: e?.message || 'Sync failed. Changes are saved locally and will retry automatically.' };
+    } finally {
+      // Guaranteed reset — a hung or throwing request can never wedge
+      // isSyncing (which froze pending counts with no visible error).
+      this.isSyncing--;
+      if (this.isSyncing < 0) this.isSyncing = 0;
+      this.notify();
     }
   }
 }
