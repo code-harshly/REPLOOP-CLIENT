@@ -219,7 +219,7 @@ export const WorkoutAnalysisModal: React.FC<WorkoutAnalysisModalProps> = ({
                 {prList.map((pr, idx) => (
                   <Card key={idx} elevated className="p-4 flex-row items-center justify-between">
                     <View className="flex-row items-center gap-3">
-                      <View className="w-10 h-10 rounded-2xl items-center justify-center" style={{ backgroundColor: pr.isPr ? 'rgba(56, 189, 248, 0.1)' : tokens.surfaceElevated }}>
+                      <View className="w-10 h-10 rounded-2xl items-center justify-center border" style={{ backgroundColor: tokens.surfaceElevated, borderColor: pr.isPr ? tokens.accent : tokens.border }}>
                         <Trophy size={20} color={pr.isPr ? tokens.accent : tokens.textDisabled} />
                       </View>
                       <View>

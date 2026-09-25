@@ -314,10 +314,10 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
             }}
             style={[
               styles.restTimerToggle,
-              { backgroundColor: isRestTimerActive ? tokens.accent + '20' : tokens.surfaceElevated }
+              { backgroundColor: isRestTimerActive ? tokens.accent : tokens.surfaceElevated }
             ]}
           >
-            <Clock size={20} color={isRestTimerActive ? tokens.accent : tokens.textPrimary} />
+            <Clock size={20} color={isRestTimerActive ? tokens.onAccent : tokens.textPrimary} />
           </Pressable>
 
           <Pressable
@@ -349,7 +349,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
         {activeExerciseIds.length === 0 ? (
           <View style={[styles.emptyCard, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
-            <View style={[styles.emptyIconBox, { backgroundColor: tokens.accent + '15' }]}>
+            <View style={[styles.emptyIconBox, { backgroundColor: tokens.surfaceElevated, borderColor: tokens.border, borderWidth: 1 }]}>
               <Dumbbell size={28} color={tokens.accent} />
             </View>
             <Text style={[styles.emptyTitle, { color: tokens.textPrimary }]}>Start Your Workout</Text>
@@ -459,8 +459,8 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                         style={[
                           styles.setRow,
                           {
-                            backgroundColor: isCompleted ? tokens.success + '15' : tokens.surfaceElevated,
-                            borderColor: isCompleted ? tokens.success + '40' : 'transparent',
+                            backgroundColor: isCompleted ? tokens.surfaceElevated : tokens.surface,
+                            borderColor: isCompleted ? tokens.success : tokens.border,
                           }
                         ]}
                       >
@@ -530,10 +530,10 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
         <View style={styles.footerActions}>
           <Pressable
             onPress={() => setIsExercisePickerOpen(true)}
-            style={[styles.bottomAddEx, { backgroundColor: tokens.accent + '15', borderColor: tokens.accent + '40' }]}
+            style={[styles.bottomAddEx, { backgroundColor: tokens.surfaceElevated, borderColor: tokens.border }]}
           >
             <Plus size={20} color={tokens.accent} />
-            <Text style={[styles.bottomAddExText, { color: tokens.accent }]}>Add Exercise</Text>
+            <Text style={[styles.bottomAddExText, { color: tokens.textPrimary }]}>Add Exercise</Text>
           </Pressable>
 
           <Pressable onPress={() => setShowDiscardModal(true)} style={styles.cancelButton}>
@@ -547,13 +547,13 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
         <View style={styles.restOverlay}>
           <View style={[styles.restCard, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
             <View style={styles.restTop}>
-              <Pressable onPress={() => adjustRestTimer(-15)} style={[styles.restAdjust, { backgroundColor: tokens.accent + '15' }]}>
+              <Pressable onPress={() => adjustRestTimer(-15)} style={[styles.restAdjust, { backgroundColor: tokens.surfaceElevated, borderColor: tokens.border, borderWidth: 1 }]}>
                 <Text style={[styles.restAdjustText, { color: tokens.accent }]}>-15</Text>
               </Pressable>
 
               <Text style={[styles.restTime, { color: tokens.textPrimary }]}>{formatRestMMSS(restRemainingSeconds)}</Text>
 
-              <Pressable onPress={() => adjustRestTimer(15)} style={[styles.restAdjust, { backgroundColor: tokens.accent + '15' }]}>
+              <Pressable onPress={() => adjustRestTimer(15)} style={[styles.restAdjust, { backgroundColor: tokens.surfaceElevated, borderColor: tokens.border, borderWidth: 1 }]}>
                 <Text style={[styles.restAdjustText, { color: tokens.accent }]}>+15</Text>
               </Pressable>
 
@@ -641,7 +641,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
       <Modal visible={showFinishSummary} transparent animationType="slide">
         <View style={styles.modalBackdrop}>
           <View style={[styles.summaryCard, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
-            <View style={[styles.trophyIcon, { backgroundColor: tokens.accent + '20' }]}>
+            <View style={[styles.trophyIcon, { backgroundColor: tokens.surfaceElevated, borderColor: tokens.border, borderWidth: 1 }]}>
               <Trophy size={32} color={tokens.accent} />
             </View>
             <Text style={[styles.summaryTitle, { color: tokens.textPrimary }]}>Workout Complete!</Text>
@@ -818,11 +818,6 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     borderWidth: 1,
     paddingVertical: 4,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.1,
-    shadowRadius: 10,
-    elevation: 5,
   },
   menuItem: {
     paddingHorizontal: 16,
@@ -964,11 +959,6 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     padding: 12,
     borderWidth: 1,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.2,
-    shadowRadius: 20,
-    elevation: 10,
   },
   restTop: {
     flexDirection: 'row',
@@ -1127,11 +1117,6 @@ const styles = StyleSheet.create({
     paddingVertical: 16,
     borderRadius: 16,
     alignItems: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.2,
-    shadowRadius: 8,
-    elevation: 5,
   },
   saveBtnText: {
     color: '#FFFFFF',

@@ -981,7 +981,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           elevated
           style={[
             styles.motivationCard,
-            { borderColor: resolvedMode === 'dark' ? 'rgba(255, 255, 255, 0.12)' : tokens.border },
+            { borderColor: tokens.border },
           ]}
         >
           <Pressable
@@ -997,8 +997,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 style={[
                   styles.quoteBadge,
                   {
-                    backgroundColor: resolvedMode === 'dark' ? 'rgba(255, 215, 0, 0.12)' : 'rgba(201, 168, 76, 0.12)',
-                    borderColor: resolvedMode === 'dark' ? 'rgba(255, 215, 0, 0.28)' : 'rgba(201, 168, 76, 0.28)',
+                    backgroundColor: tokens.paleLavender,
+                    borderColor: tokens.border,
                   },
                 ]}
               >
@@ -1090,7 +1090,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           ) : (
             <View style={styles.trainingSection}>
               <View style={styles.heroHeader}>
-                <View style={[styles.heroIconBox, { backgroundColor: tokens.surfaceElevated, borderColor: tokens.border }]}>
+                <View style={[styles.heroIconBox, { backgroundColor: tokens.mintGreen, borderColor: tokens.border }]}>
                   <Dumbbell size={18} color={tokens.accent} />
                 </View>
                 <View style={{ flex: 1 }}>
@@ -1203,8 +1203,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 style={({ pressed }) => [
                   styles.analysisBtn,
                   {
-                    borderColor: '#FFFFFF',
-                    backgroundColor: resolvedMode === 'dark' ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.04)',
+                    borderColor: tokens.border,
+                    backgroundColor: tokens.surfaceElevated,
                     opacity: pressed ? 0.75 : 1,
                   },
                 ]}
@@ -1212,7 +1212,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 <Text
                   style={[
                     styles.analysisBtnText,
-                    { color: resolvedMode === 'dark' ? '#FFFFFF' : '#0A0A0A' },
+                    { color: tokens.textPrimary },
                   ]}
                 >
                   Analysis
@@ -1290,7 +1290,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         >
           <Card elevated style={styles.stepsCard}>
             <View style={styles.stepsCardLeft}>
-              <View style={[styles.stepsIconBox, { backgroundColor: tokens.surfaceElevated, borderColor: tokens.border }]}>
+              <View style={[styles.stepsIconBox, { backgroundColor: tokens.softPeach, borderColor: tokens.border }]}>
                 <Footprints size={18} color="#0EA5E9" />
               </View>
               <View style={styles.stepsInfo}>
@@ -1845,11 +1845,13 @@ const styles = StyleSheet.create({
   },
   dateText: {
     fontSize: 11,
+        fontFamily: "Inter",
     fontWeight: '600',
     letterSpacing: 1.1,
   },
   greetingText: {
     fontSize: 23,
+        fontFamily: "Inter",
     fontWeight: '700',
     letterSpacing: -0.4,
   },
@@ -1861,10 +1863,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     borderWidth: 1,
     borderColor: '#EEEEEE',
-    ...SHADOWS.light,
   },
   avatarText: {
     fontSize: 16,
+        fontFamily: "Inter",
     fontWeight: '700',
   },
   heroCard: {
@@ -1887,17 +1889,20 @@ const styles = StyleSheet.create({
   },
   heroPretitle: {
     fontSize: 10,
+        fontFamily: "Inter",
     fontWeight: '600',
     letterSpacing: 1.1,
   },
   heroTitle: {
     fontSize: 16.5,
+        fontFamily: "Inter",
     fontWeight: '700',
     letterSpacing: -0.2,
     marginTop: 1,
   },
   heroSubtitle: {
     fontSize: 12.5,
+        fontFamily: "Inter",
     lineHeight: 18,
     fontWeight: '400',
   },
@@ -1910,7 +1915,7 @@ const styles = StyleSheet.create({
     padding: SPACING.cardPadding,
     gap: SPACING.elementGap,
     borderRadius: BORDER_RADIUS.lg,
-    borderWidth: 1.5,
+    borderWidth: 1,
   },
   activeSessionHeader: {
     flexDirection: 'row',
@@ -1924,6 +1929,7 @@ const styles = StyleSheet.create({
   },
   activeBadgeText: {
     fontSize: 11,
+        fontFamily: "Inter",
     fontWeight: '600',
     letterSpacing: 1,
   },
@@ -1934,11 +1940,13 @@ const styles = StyleSheet.create({
   },
   activeSessionTitle: {
     fontSize: 19,
+        fontFamily: "Inter",
     fontWeight: '700',
     letterSpacing: -0.3,
   },
   activeSessionSubtitle: {
     fontSize: 13,
+        fontFamily: "Inter",
     lineHeight: 18,
     fontWeight: '400',
   },
@@ -1963,21 +1971,25 @@ const styles = StyleSheet.create({
   },
   snapshotLabel: {
     fontSize: 9.5,
+        fontFamily: "Inter",
     fontWeight: '600',
     letterSpacing: 0.8,
   },
   snapshotValue: {
     fontSize: 19,
+        fontFamily: "Inter",
     fontWeight: '700',
     marginTop: 2,
     letterSpacing: -0.4,
   },
   snapshotUnit: {
     fontSize: 11,
+        fontFamily: "Inter",
     fontWeight: '500',
   },
   snapshotSub: {
     fontSize: 10.5,
+        fontFamily: "Inter",
     fontWeight: '400',
   },
   sectionWrap: {
@@ -1994,7 +2006,6 @@ const styles = StyleSheet.create({
     borderRadius: BORDER_RADIUS.lg,
     borderWidth: 1,
     gap: 4,
-    ...SHADOWS.light,
   },
   prCardTop: {
     flexDirection: 'row',
@@ -2009,11 +2020,13 @@ const styles = StyleSheet.create({
   },
   muscleText: {
     fontSize: 8,
+        fontFamily: "Inter",
     fontWeight: '600',
     letterSpacing: 0.5,
   },
   prCardName: {
     fontSize: 12,
+        fontFamily: "Inter",
     fontWeight: '600',
     marginTop: 3,
     letterSpacing: -0.2,
@@ -2025,15 +2038,18 @@ const styles = StyleSheet.create({
   },
   prCardWeight: {
     fontSize: 18,
+        fontFamily: "Inter",
     fontWeight: '700',
     letterSpacing: -0.4,
   },
   prCardUnit: {
     fontSize: 10.5,
+        fontFamily: "Inter",
     fontWeight: '500',
   },
   prCardSubtext: {
     fontSize: 9.5,
+        fontFamily: "Inter",
     lineHeight: 13,
     fontWeight: '400',
   },
@@ -2045,6 +2061,7 @@ const styles = StyleSheet.create({
   },
   prCardFooterText: {
     fontSize: 9.5,
+        fontFamily: "Inter",
     fontWeight: '600',
   },
   recentList: {
@@ -2068,11 +2085,13 @@ const styles = StyleSheet.create({
   },
   recentSessionName: {
     fontSize: 14,
+        fontFamily: "Inter",
     fontWeight: '600',
     letterSpacing: -0.2,
   },
   recentSessionDate: {
     fontSize: 11.5,
+        fontFamily: "Inter",
     fontWeight: '400',
     marginTop: 2,
   },
@@ -2084,6 +2103,7 @@ const styles = StyleSheet.create({
   },
   completedText: {
     fontSize: 10,
+        fontFamily: "Inter",
     fontWeight: '600',
     letterSpacing: 0.5,
   },
@@ -2094,10 +2114,12 @@ const styles = StyleSheet.create({
   },
   emptyRecentTitle: {
     fontSize: 14,
+        fontFamily: "Inter",
     fontWeight: '700',
   },
   emptyRecentText: {
     fontSize: 12,
+        fontFamily: "Inter",
     textAlign: 'center',
     marginTop: 4,
   },
@@ -2105,13 +2127,11 @@ const styles = StyleSheet.create({
     padding: 18,
     borderRadius: BORDER_RADIUS.lg,
     borderWidth: 1,
-    ...SHADOWS.light,
   },
   unifiedCard: {
     padding: 20,
     borderRadius: BORDER_RADIUS.xl,
-    borderWidth: 1.5,
-    ...SHADOWS.medium,
+    borderWidth: 1,
   },
   quoteSection: {
     gap: 10,
@@ -2131,6 +2151,7 @@ const styles = StyleSheet.create({
   },
   quoteAuthorText: {
     fontSize: 11.5,
+        fontFamily: "Inter",
     fontWeight: '600',
     letterSpacing: 0.2,
     fontStyle: 'italic',
@@ -2146,6 +2167,7 @@ const styles = StyleSheet.create({
   },
   quoteTag: {
     fontSize: 10,
+        fontFamily: "Inter",
     fontWeight: '700',
     letterSpacing: 1.1,
   },
@@ -2161,6 +2183,7 @@ const styles = StyleSheet.create({
   quoteText: {
     flex: 1,
     fontSize: 17,
+        fontFamily: "Inter",
     lineHeight: 25,
     fontStyle: 'italic',
     fontWeight: '600',
@@ -2190,15 +2213,18 @@ const styles = StyleSheet.create({
   },
   modalStatLabel: {
     fontSize: 9,
+        fontFamily: "Inter",
     fontWeight: '600',
     textTransform: 'uppercase',
   },
   modalStatValue: {
     fontSize: 18,
+        fontFamily: "Inter",
     fontWeight: '700',
   },
   modalStatDate: {
     fontSize: 10,
+    fontFamily: "Inter",
   },
   chartCard: {
     padding: 12,
@@ -2211,6 +2237,7 @@ const styles = StyleSheet.create({
   },
   chartTitle: {
     fontSize: 12,
+        fontFamily: "Inter",
     fontWeight: '700',
   },
   insightContainer: {
@@ -2221,11 +2248,13 @@ const styles = StyleSheet.create({
   },
   insightLabel: {
     fontSize: 11,
+        fontFamily: "Inter",
     fontWeight: '600',
     textTransform: 'uppercase',
   },
   insightText: {
     fontSize: 13,
+        fontFamily: "Inter",
     lineHeight: 18,
   },
   // ── Step Counter ────────────────────────────────────────────────────────
@@ -2257,6 +2286,7 @@ const styles = StyleSheet.create({
   },
   stepsPretitle: {
     fontSize: 9.5,
+        fontFamily: "Inter",
     fontWeight: '600',
     letterSpacing: 1,
   },
@@ -2267,11 +2297,13 @@ const styles = StyleSheet.create({
   },
   stepsValue: {
     fontSize: 20,
+        fontFamily: "Inter",
     fontWeight: '700',
     letterSpacing: -0.5,
   },
   stepsGoal: {
     fontSize: 12,
+        fontFamily: "Inter",
     fontWeight: '400',
   },
   stepsCardRight: {
@@ -2280,11 +2312,13 @@ const styles = StyleSheet.create({
   },
   stepsWeeklyLabel: {
     fontSize: 9.5,
+        fontFamily: "Inter",
     fontWeight: '600',
     letterSpacing: 1,
   },
   stepsWeeklyValue: {
     fontSize: 16,
+        fontFamily: "Inter",
     fontWeight: '700',
     letterSpacing: -0.3,
   },
@@ -2313,16 +2347,19 @@ const styles = StyleSheet.create({
   },
   stepsModalStatLabel: {
     fontSize: 9,
+        fontFamily: "Inter",
     fontWeight: '800',
     letterSpacing: 0.8,
   },
   stepsModalStatValue: {
     fontSize: 22,
+        fontFamily: "Inter",
     fontWeight: '800',
     letterSpacing: -0.5,
   },
   stepsModalStatSub: {
     fontSize: 10,
+    fontFamily: "Inter",
   },
   stepsBarChartCard: {
     padding: SPACING.cardPadding,
@@ -2330,6 +2367,7 @@ const styles = StyleSheet.create({
   },
   stepsBarChartTitle: {
     fontSize: 9,
+        fontFamily: "Inter",
     fontWeight: '800',
     letterSpacing: 0.8,
   },
@@ -2347,6 +2385,7 @@ const styles = StyleSheet.create({
   },
   stepsBarValue: {
     fontSize: 8,
+        fontFamily: "Inter",
     fontWeight: '600',
   },
   stepsBarTrack: {
@@ -2363,6 +2402,7 @@ const styles = StyleSheet.create({
   },
   stepsBarDay: {
     fontSize: 10,
+        fontFamily: "Inter",
     fontWeight: '600',
   },
   stepsGoalLegend: {
@@ -2377,6 +2417,7 @@ const styles = StyleSheet.create({
   },
   stepsGoalLegendText: {
     fontSize: 10,
+    fontFamily: "Inter",
   },
   // ── Analysis Button ────────────────────────────────────────────────────
   analysisBtn: {
@@ -2386,12 +2427,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 5.5,
     borderRadius: BORDER_RADIUS.full,
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderColor: '#FFFFFF',
-    ...SHADOWS.light,
   },
   analysisBtnText: {
     fontSize: 12,
+        fontFamily: "Inter",
     fontWeight: '700',
     letterSpacing: 0.2,
   },
@@ -2407,20 +2448,24 @@ const styles = StyleSheet.create({
   },
   historyModalStatLabel: {
     fontSize: 9,
+        fontFamily: "Inter",
     fontWeight: '800',
     letterSpacing: 0.8,
   },
   historyModalStatValue: {
     fontSize: 22,
+        fontFamily: "Inter",
     fontWeight: '800',
     letterSpacing: -0.5,
   },
   historyModalStatSub: {
     fontSize: 10,
+        fontFamily: "Inter",
     fontWeight: '400',
   },
   historySectionLabel: {
     fontSize: 10,
+        fontFamily: "Inter",
     fontWeight: '700',
     letterSpacing: 1,
     marginTop: 4,
@@ -2448,11 +2493,13 @@ const styles = StyleSheet.create({
   },
   historySessionTitle: {
     fontSize: 14,
+        fontFamily: "Inter",
     fontWeight: '700',
     letterSpacing: -0.2,
   },
   historySessionDate: {
     fontSize: 11,
+        fontFamily: "Inter",
     fontWeight: '400',
     marginTop: 2,
   },
@@ -2468,6 +2515,7 @@ const styles = StyleSheet.create({
   },
   historySessionMetaText: {
     fontSize: 11.5,
+        fontFamily: "Inter",
     fontWeight: '500',
   },
   // ── PR History ──────────────────────────────────────────────────────────
@@ -2489,11 +2537,13 @@ const styles = StyleSheet.create({
   },
   prHistoryExName: {
     fontSize: 13.5,
+        fontFamily: "Inter",
     fontWeight: '700',
     letterSpacing: -0.2,
   },
   prHistorySubtext: {
     fontSize: 10,
+        fontFamily: "Inter",
     fontWeight: '400',
     lineHeight: 14,
   },
@@ -2503,11 +2553,13 @@ const styles = StyleSheet.create({
   },
   prHistoryWeight: {
     fontSize: 20,
+        fontFamily: "Inter",
     fontWeight: '800',
     letterSpacing: -0.5,
   },
   prHistoryUnit: {
     fontSize: 11,
+        fontFamily: "Inter",
     fontWeight: '500',
   },
   prHistoryDateBadge: {
@@ -2517,6 +2569,7 @@ const styles = StyleSheet.create({
   },
   prHistoryDateText: {
     fontSize: 9.5,
+        fontFamily: "Inter",
     fontWeight: '600',
   },
   // ── Total Sets Graph ──────────────────────────────────────────────────
@@ -2534,6 +2587,7 @@ const styles = StyleSheet.create({
   },
   setsDateLabel: {
     fontSize: 13,
+        fontFamily: "Inter",
     fontWeight: '600',
     letterSpacing: -0.1,
   },
@@ -2545,6 +2599,7 @@ const styles = StyleSheet.create({
   },
   setsCountText: {
     fontSize: 12,
+        fontFamily: "Inter",
     fontWeight: '700',
   },
 });

@@ -1400,7 +1400,7 @@ export const MuscleAnalysisScreen: React.FC<MuscleAnalysisScreenProps> = ({ onBa
                   ]}
                 >
                   <Text style={[styles.filterChipText, { color: isSelected ? tokens.onAccent : tokens.textSecondary }]}>{cat}</Text>
-                  <View style={[styles.filterChipCount, { backgroundColor: isSelected ? (resolvedMode === 'dark' ? 'rgba(0,0,0,0.2)' : 'rgba(255,255,255,0.3)') : tokens.surface }]}>
+                  <View style={[styles.filterChipCount, { backgroundColor: isSelected ? (resolvedMode === 'dark' ? tokens.surface : tokens.surfaceElevated) : tokens.surface }]}>
                     <Text style={{ fontSize: 10, fontWeight: 'bold', color: isSelected ? tokens.onAccent : tokens.textSecondary }}>{count}</Text>
                   </View>
                 </Pressable>

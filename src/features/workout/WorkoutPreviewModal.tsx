@@ -344,7 +344,7 @@ export const WorkoutPreviewModal: React.FC<WorkoutPreviewModalProps> = ({
                           {ex?.name || 'Exercise'}
                         </Text>
                         {overloadHint && (
-                          <View style={[styles.overloadBadge, { backgroundColor: tokens.success + '20', borderColor: tokens.success + '40' }]}>
+                          <View style={[styles.overloadBadge, { backgroundColor: tokens.surface, borderColor: tokens.success, borderWidth: 1 }]}>
                             <ArrowUp size={10} color={tokens.success} />
                             <Text style={[styles.overloadText, { color: tokens.success }]}>{overloadHint}</Text>
                           </View>
@@ -454,11 +454,6 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     borderWidth: 1,
     paddingVertical: 4,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.2,
-    shadowRadius: 20,
-    elevation: 10,
   },
   dropdownItem: {
     flexDirection: 'row',
@@ -668,11 +663,6 @@ const styles = StyleSheet.create({
     paddingVertical: 16,
     borderRadius: 30,
     gap: 10,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.2,
-    shadowRadius: 10,
-    elevation: 5,
   },
   startBtnText: {
     fontSize: 16,

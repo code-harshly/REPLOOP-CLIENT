@@ -3,6 +3,7 @@ import { View, Text, Pressable, StyleSheet, Animated, LayoutChangeEvent } from '
 import { Home, Dumbbell, UtensilsCrossed, Compass } from 'lucide-react-native';
 import { useTheme } from '../../theme/tokens';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { BlurView } from 'expo-blur';
 import { InfinityLogo } from '../ui/InfinityLogo';
 
 export type TabId = 'home' | 'workout' | 'diet' | 'coach';
@@ -24,7 +25,7 @@ export const FloatingNav: React.FC<FloatingNavProps> = ({
   onOpenAiSheet,
   visible = true,
 }) => {
-  const { tokens } = useTheme();
+  const { tokens, resolvedMode } = useTheme();
   const insets = useSafeAreaInsets();
 
   if (!visible) return null;
@@ -93,10 +94,12 @@ export const FloatingNav: React.FC<FloatingNavProps> = ({
     >
       <View style={styles.navRow}>
         {/* Main Pill Bar (4 Tabs) */}
-        <View
+        <BlurView
+          intensity={85}
+          tint={resolvedMode === 'dark' ? 'dark' : 'light'}
           style={[
             styles.pillBar,
-            { backgroundColor: tokens.surface, borderColor: tokens.border, shadowOpacity: 0.08 },
+            { backgroundColor: resolvedMode === 'dark' ? 'rgba(0,0,0,0.5)' : 'rgba(255,255,255,0.7)', borderColor: tokens.border },
           ]}
           onLayout={(e) => setPillWidth(e.nativeEvent.layout.width)}
         >
@@ -147,7 +150,7 @@ export const FloatingNav: React.FC<FloatingNavProps> = ({
               </Pressable>
             );
           })}
-        </View>
+        </BlurView>
 
         {/* AI Chatbot Circular Button (64x64) */}
         <Pressable
@@ -156,13 +159,18 @@ export const FloatingNav: React.FC<FloatingNavProps> = ({
           style={({ pressed }) => [
             styles.aiButton,
             {
-              backgroundColor: tokens.surface,
+              backgroundColor: 'transparent',
               borderColor: tokens.border,
-              shadowOpacity: 0.08,
               opacity: pressed ? 0.8 : 1,
+              overflow: 'hidden',
             },
           ]}
         >
+          <BlurView
+            intensity={85}
+            tint={resolvedMode === 'dark' ? 'dark' : 'light'}
+            style={[StyleSheet.absoluteFill, { backgroundColor: resolvedMode === 'dark' ? 'rgba(0,0,0,0.5)' : 'rgba(255,255,255,0.7)' }]}
+          />
           <View
             style={[
               styles.aiButtonInner,
@@ -206,11 +214,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'stretch',
     paddingHorizontal: PILL_PADDING_H,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.08,
-    shadowRadius: 12,
-    elevation: 8,
     overflow: 'hidden',
   },
   activeIndicator: {
@@ -221,11 +224,6 @@ const styles = StyleSheet.create({
     top: INDICATOR_TOP,
     left: 0,
     zIndex: 0,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.12,
-    shadowRadius: 3,
-    elevation: 2,
   },
   tabItem: {
     flex: 1,
@@ -257,11 +255,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.25,
-    shadowRadius: 12,
-    elevation: 8,
   },
   aiButtonInner: {
     width: 44,

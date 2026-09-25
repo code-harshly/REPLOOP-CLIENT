@@ -1457,7 +1457,7 @@ const styles = StyleSheet.create({
   deleteIngredientBtn: {
     padding: SPACING.sm,
     borderRadius: BORDER_RADIUS.sm,
-    backgroundColor: 'rgba(239, 68, 68, 0.12)',
+    backgroundColor: 'transparent',
   },
   totalsPreview: {
     flexDirection: 'row',

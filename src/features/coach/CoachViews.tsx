@@ -246,7 +246,7 @@ const CoachCard: React.FC<{
         <Pressable
           onPress={onToggleConnect}
           className="py-2 rounded-xl flex-row items-center justify-center"
-          style={{ backgroundColor: isConnected ? 'rgba(16, 185, 129, 0.15)' : tokens.accent }}
+          style={{ backgroundColor: isConnected ? tokens.surfaceElevated : tokens.accent, borderColor: isConnected ? '#10B981' : 'transparent', borderWidth: isConnected ? 1 : 0 }}
         >
           {isConnected ? (
             <CheckCircle2 size={12} color="#10B981" />
@@ -348,7 +348,7 @@ const CoachDetailModal: React.FC<{
             <Pressable
               onPress={onToggleConnect}
               className="flex-1 py-3 rounded-xl flex-row items-center justify-center"
-              style={{ backgroundColor: isConnected ? 'rgba(16, 185, 129, 0.15)' : tokens.accent }}
+              style={{ backgroundColor: isConnected ? tokens.surfaceElevated : tokens.accent, borderColor: isConnected ? '#10B981' : 'transparent', borderWidth: isConnected ? 1 : 0 }}
             >
               <UserPlus size={16} color={isConnected ? '#10B981' : tokens.onAccent} />
               <Text className="ml-2 font-bold text-xs" style={{ color: isConnected ? '#10B981' : tokens.onAccent }}>

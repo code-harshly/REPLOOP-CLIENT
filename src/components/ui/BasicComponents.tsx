@@ -92,7 +92,7 @@ export const Card: React.FC<{
     borderWidth: border ? 1 : 0,
     borderRadius: BORDER_RADIUS.lg,           // 16px — consistent everywhere
     padding: compact ? SPACING.md : SPACING.cardPadding,  // 12 compact / 16 standard
-    ...SHADOWS.light,
+    // shadow removed
   };
 
   if (onPress) {

@@ -6,35 +6,41 @@ import { safeStorage } from '../storage/storageAdapter';
 export const LIGHT_THEME: ThemeTokens = {
   bg: '#FFFFFF',              // Primary background (white)
   surface: '#FFFFFF',         // Card surface (white)
-  surfaceElevated: '#F5F5F5', // Slightly off-white elevated surfaces
-  border: '#EEEEEE',          // Subtle light borders
+  surfaceElevated: '#FFFFFF', // Off-white elevated surfaces
+  border: '#E5E5E5',          // Softer borders for light mode
   textPrimary: '#0A0A0A',     // Near-black primary text
-  textSecondary: '#888888',   // Medium gray secondary text
+  textSecondary: '#666666',   // Medium gray secondary text
   textDisabled: '#C8C8C8',    // Light gray disabled text
   accent: '#0A0A0A',          // Black accent
   onAccent: '#FFFFFF',        // White text on accent
-  glass: 'rgba(255,255,255,0.92)',
+  glass: '#FFFFFF',           // Solid opaque surface
   ringTrack: '#E5E7EB',
   destructive: '#EF4444',
   success: '#10B981',
   premium: '#C9A84C',         // Muted gold for light backgrounds
+  mintGreen: '#D5EBE7',
+  softPeach: '#F9DCC4',
+  paleLavender: '#E5DEF0',
 };
 
 export const DARK_THEME: ThemeTokens = {
-  bg: '#0C0C0E',              // Deep near-black background
-  surface: '#161618',         // Slightly lighter card surface
-  surfaceElevated: '#1E1E22', // Elevated elements (modals, inputs)
-  border: '#2A2A2E',          // Subtle dark borders
-  textPrimary: '#F2F2F2',     // Off-white primary text
-  textSecondary: '#8A8A90',   // Muted gray secondary text
+  bg: '#000000',              // Deep near-black background
+  surface: '#000000',         // Distinct solid card surface
+  surfaceElevated: '#000000', // Distinct solid elevated elements
+  border: '#333333',          // Crisp solid dark borders
+  textPrimary: '#FFFFFF',     // Off-white primary text
+  textSecondary: '#A0A0A0',   // Muted gray secondary text
   textDisabled: '#44444A',    // Dark disabled text
-  accent: '#F2F2F2',          // White accent (inverted from black)
-  onAccent: '#0C0C0E',        // Dark text on white accent
-  glass: 'rgba(22,22,24,0.92)',
-  ringTrack: '#2A2A2E',
+  accent: '#FFFFFF',          // White accent (inverted from black)
+  onAccent: '#000000',        // Dark text on white accent
+  glass: '#000000',           // Solid opaque surface (no glassmorphism/transparency)
+  ringTrack: '#2E2E34',
   destructive: '#F87171',
   success: '#34D399',
   premium: '#FFD700',         // Gold pops on dark backgrounds
+  mintGreen: '#D5EBE7',
+  softPeach: '#F9DCC4',
+  paleLavender: '#E5DEF0',
 };
 
 export const REPLOOP_LIGHT_COLORS = {
@@ -50,9 +56,9 @@ export const REPLOOP_LIGHT_COLORS = {
 
 export const REPLOOP_DARK_COLORS = {
   bg: '#0C0C0E',
-  surface: '#161618',
-  elevated: '#1E1E22',
-  border: '#2A2A2E',
+  surface: '#18181C',
+  elevated: '#222228',
+  border: '#2E2E34',
   gold: '#FFD700',
   red: '#F87171',
   green: '#34D399',

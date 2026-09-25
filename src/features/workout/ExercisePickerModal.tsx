@@ -133,7 +133,7 @@ export const ExercisePickerModal: React.FC<ExercisePickerModalProps> = ({
                     style={[
                       styles.equipChip,
                       {
-                        backgroundColor: active ? tokens.accent + '20' : 'transparent',
+                        backgroundColor: active ? tokens.surfaceElevated : 'transparent',
                         borderColor: active ? tokens.accent : tokens.border,
                       }
                     ]}
@@ -169,7 +169,7 @@ export const ExercisePickerModal: React.FC<ExercisePickerModalProps> = ({
                     style={[
                       styles.exerciseItem,
                       {
-                        backgroundColor: isJustAdded ? tokens.success + '15' : 'transparent',
+                        backgroundColor: isJustAdded ? tokens.surfaceElevated : 'transparent',
                         borderBottomColor: tokens.border,
                       }
                     ]}
@@ -186,7 +186,7 @@ export const ExercisePickerModal: React.FC<ExercisePickerModalProps> = ({
 
                     <View style={styles.exerciseAction}>
                       {isJustAdded ? (
-                        <View style={[styles.justAddedBadge, { backgroundColor: tokens.success + '20' }]}>
+                        <View style={[styles.justAddedBadge, { backgroundColor: tokens.surfaceElevated, borderColor: tokens.success, borderWidth: 1 }]}>
                           <Check size={14} color={tokens.success} />
                           <Text style={[styles.justAddedText, { color: tokens.success }]}>Added</Text>
                         </View>

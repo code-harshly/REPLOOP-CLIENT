@@ -22,6 +22,9 @@ export interface ThemeTokens {
   destructive: string;
   success: string;
   premium?: string;
+  mintGreen: string;
+  softPeach: string;
+  paleLavender: string;
 }
 
 export interface User {
