@@ -108,6 +108,69 @@ export const QUOTES: readonly Quote[] = [
 ];
 
 /**
+ * Fast lookup: quote text (trimmed) -> full Quote object.
+ * Single source of truth for text -> author resolution.
+ */
+const QUOTE_BY_TEXT = new Map<string, Quote>(QUOTES.map(q => [q.text.trim(), q]));
+
+/**
+ * Get the full Quote object for a given text, if it exists in the dataset.
+ */
+export function getQuoteByText(text: string): Quote | undefined {
+  if (!text) return undefined;
+  return QUOTE_BY_TEXT.get(text.trim());
+}
+
+/**
+ * Get the author for a given quote text from the dataset.
+ * Falls back to parsing embedded "—" / " - " separators, then 'Unknown'.
+ */
+export function getQuoteAuthor(rawText: string): string {
+  if (!rawText) return '';
+  const trimmed = rawText.trim();
+  const found = QUOTE_BY_TEXT.get(trimmed);
+  if (found) return found.author;
+
+  if (trimmed.includes('—')) {
+    const parts = trimmed.split('—');
+    return parts.slice(1).join('—').trim() || 'Unknown';
+  }
+  if (trimmed.includes(' - ')) {
+    const parts = trimmed.split(' - ');
+    return parts.slice(1).join(' - ').trim() || 'Unknown';
+  }
+  return 'Unknown';
+}
+
+/**
+ * Split a raw stored string into { text, author } using the dataset as
+ * the single source of truth. Handles:
+ *  - exact dataset matches (author from QUOTES)
+ *  - embedded "text — author" / "text - author" custom quotes
+ *  - plain custom quotes (author 'Unknown')
+ */
+export function parseQuoteText(rawQuote: string): { text: string; author: string } {
+  if (!rawQuote) return { text: 'Tap to set your daily motivation.', author: '' };
+  const trimmed = rawQuote.trim();
+
+  const found = QUOTE_BY_TEXT.get(trimmed);
+  if (found) {
+    return { text: found.text, author: found.author };
+  }
+
+  if (trimmed.includes('—')) {
+    const parts = trimmed.split('—');
+    return { text: parts[0].trim(), author: parts.slice(1).join('—').trim() || 'Unknown' };
+  }
+  if (trimmed.includes(' - ')) {
+    const parts = trimmed.split(' - ');
+    return { text: parts[0].trim(), author: parts.slice(1).join(' - ').trim() || 'Unknown' };
+  }
+
+  return { text: trimmed, author: 'Unknown' };
+}
+
+/**
  * Array of quote text strings for backwards-compatibility with existing screens
  */
 export const MOTIVATIONAL_QUOTES: string[] = QUOTES.map(q => q.text);

@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { View, Text, Modal, ScrollView, Pressable, TextInput, StyleSheet } from 'react-native';
 import { useTheme } from '../../theme/tokens';
 import { Button } from '../../components/ui/BasicComponents';
-import { MOTIVATIONAL_QUOTES } from '../../data/quotes';
+import { parseQuoteText } from '../../data/quotes';
 import {
   X,
   RotateCw,
@@ -54,6 +54,7 @@ export const MotivationQuotesModal: React.FC<MotivationQuotesModalProps> = ({
 }) => {
   const { tokens, resolvedMode } = useTheme();
   const [newQuoteInput, setNewQuoteInput] = useState('');
+  const preview = parseQuoteText(currentQuote);
 
   if (!isOpen) return null;
 
@@ -105,7 +106,10 @@ export const MotivationQuotesModal: React.FC<MotivationQuotesModalProps> = ({
                   </Pressable>
                 )}
               </View>
-              <Text className="text-sm font-medium italic" style={{ color: tokens.textPrimary }}>"{currentQuote}"</Text>
+              <Text className="text-sm font-medium italic" style={{ color: tokens.textPrimary }}>"{preview.text}"</Text>
+              {preview.author ? (
+                <Text className="text-[11px] mt-1 text-right" style={{ color: tokens.textSecondary }}>— {preview.author}</Text>
+              ) : null}
             </View>
 
             {/* Mode Toggle */}

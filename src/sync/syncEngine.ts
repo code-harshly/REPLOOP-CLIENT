@@ -1,11 +1,28 @@
+import { AppState, type AppStateStatus } from 'react-native';
+import NetInfo from '@react-native-community/netinfo';
 import { localDb } from '../db/localDb';
-import { SyncPushResponse, SyncPullResponse } from '../types';
+import { apiUrl, authHeaders, isSyncConfigured } from '../lib/apiConfig';
+import { isSupabaseConfigured } from '../lib/supabase';
+import { pushMutations, pullChanges } from './supabaseBackend';
+import type { SyncPushResponse, SyncPullResponse } from '../types';
+
+export interface SyncStatus {
+  isSyncing: boolean;
+  isOffline: boolean;
+  pendingCount: number;
+  lastSyncAt: string | null;
+  lastError: string | null;
+}
 
 class SyncEngine {
   private isSyncing = 0;
   private isAirplaneMode = false;
   private debounceTimer: any = null;
-  private listeners: Set<(status: { isSyncing: boolean; isOffline: boolean; pendingCount: number; lastSyncAt: string | null }) => void> = new Set();
+  private retryTimer: any = null;
+  private retryCount = 0;
+  private lastError: string | null = null;
+  private netUnsub: (() => void) | null = null;
+  private listeners: Set<(status: SyncStatus) => void> = new Set();
   private hasInitialized = false;
 
   constructor() {
@@ -25,6 +42,29 @@ class SyncEngine {
       // ignore on native
     }
 
+    // Native connectivity changes (iOS/Android)
+    try {
+      this.netUnsub = NetInfo.addEventListener((state) => {
+        if (state.isConnected) {
+          this.triggerSync('netinfo_reconnected');
+        } else {
+          this.notify();
+        }
+      });
+    } catch {
+      // NetInfo native module may be missing in Expo Go — web fallback above covers it
+    }
+
+    // Foreground sync (mobile)
+    try {
+      const sub = AppState.addEventListener('change', (s: AppStateStatus) => {
+        if (s === 'active') this.triggerSync('app_foreground');
+      });
+      void sub;
+    } catch {
+      // ignore
+    }
+
     try {
       if (localDb && typeof localDb.subscribe === 'function') {
         localDb.subscribe(() => {
@@ -37,11 +77,11 @@ class SyncEngine {
     }
   }
 
-  public subscribe(fn: (status: { isSyncing: boolean; isOffline: boolean; pendingCount: number; lastSyncAt: string | null }) => void): () => void {
+  public subscribe(fn: (status: SyncStatus) => void): () => void {
     this.listeners.add(fn);
     try {
       fn(this.getStatus());
-    } catch (e) {
+    } catch {
       // defensive
     }
     return () => this.listeners.delete(fn);
@@ -75,6 +115,7 @@ class SyncEngine {
       isOffline,
       pendingCount,
       lastSyncAt,
+      lastError: this.lastError,
     };
   }
 
@@ -102,11 +143,40 @@ class SyncEngine {
     }, 2000);
   }
 
+  private scheduleRetry(reason: string) {
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    // Exponential backoff with jitter: 5s, 15s, 30s, 60s, cap 5min
+    const base = [5000, 15000, 30000, 60000, 120000, 300000][Math.min(this.retryCount, 5)];
+    const jitter = Math.floor(Math.random() * 2000);
+    this.retryTimer = setTimeout(() => {
+      this.triggerSync(`retry:${reason}`);
+    }, base + jitter);
+  }
+
+  private async checkOffline(): Promise<boolean> {
+    if (this.isAirplaneMode) return true;
+    try {
+      const state = await NetInfo.fetch();
+      if (state.isConnected === false) return true;
+    } catch {
+      // native module missing — fall back to navigator
+    }
+    if (typeof navigator !== 'undefined' && typeof navigator.onLine === 'boolean' && !navigator.onLine) return true;
+    return false;
+  }
+
   public async triggerSync(reason: string = 'manual'): Promise<{ success: boolean; syncedCount: number; message?: string }> {
-    const isOffline = this.isAirplaneMode || (typeof navigator !== 'undefined' && typeof navigator.onLine === 'boolean' && !navigator.onLine);
-    if (isOffline) {
+    // Cloud sync needs either Supabase (works on native + web, no extra URL)
+    // or the Express API base (web same-origin, or native with EXPO_PUBLIC_API_URL).
+    const useCloud = isSupabaseConfigured();
+    if (!useCloud && !isSyncConfigured()) {
       this.notify();
-      return { success: false, syncedCount: 0, message: 'Device is offline or in Airplane Mode.' };
+      return { success: false, syncedCount: 0, message: 'Sync server not configured on this device. Set EXPO_PUBLIC_API_URL to your API (e.g. http://<laptop-LAN-IP>:3000) and restart. Data stays saved locally.' };
+    }
+
+    if (await this.checkOffline()) {
+      this.notify();
+      return { success: false, syncedCount: 0, message: 'Device is offline. Changes are saved locally and will sync when you reconnect.' };
     }
 
     if (!localDb || typeof localDb.getOutbox !== 'function') {
@@ -120,51 +190,124 @@ class SyncEngine {
       return { success: false, syncedCount: 0, message: 'Sync already in progress.' };
     }
 
+    // Nothing to do — still pull to catch remote changes
     this.isSyncing++;
     this.notify();
 
     try {
       let ackedIds: string[] = [];
 
-      // 1. PUSH OUTBOX
+      // 1. PUSH OUTBOX (oldest first, max 200)
       if (outbox.length > 0) {
-        const batch = outbox.slice(0, 200);
-        const res = await fetch('/v1/sync/push', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Client-Version': '1.0.0',
-          },
-          body: JSON.stringify({ mutations: batch }),
-        });
+        const batch = [...outbox]
+          .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime())
+          .slice(0, 200);
+        if (useCloud) {
+          // Persistent cloud ledger (Supabase Postgres) — survives across
+          // logins, devices and days.
+          try {
+            const backendResults = await pushMutations(batch);
+            ackedIds = backendResults
+              .filter((r) => r.status === 'applied' || r.status === 'already_processed')
+              .map((r) => r.mutationId);
+            localDb.removeAckedMutations(ackedIds);
+            this.retryCount = 0;
+          } catch (e: any) {
+            if (e?.message === 'NO_SESSION') {
+              this.isSyncing--;
+              this.notify();
+              return { success: false, syncedCount: 0, message: 'Session expired. Please sign in again.' };
+            }
+            this.lastError = e?.message || 'Cloud push failed.';
+            console.log('[sync] cloud push failed:', this.lastError);
+            localDb.noteSyncFailure();
+            this.retryCount++;
+            this.scheduleRetry(reason);
+          }
+        } else {
+          const res = await fetch(apiUrl('/v1/sync/push'), {
+            method: 'POST',
+            headers: authHeaders(),
+            body: JSON.stringify({ mutations: batch }),
+          });
 
-        if (res.ok) {
-          const pushData: SyncPushResponse = await res.json();
-          ackedIds = pushData.results.map((r) => r.mutationId);
-          localDb.removeAckedMutations(ackedIds);
+          if (res.status === 401) {
+            this.isSyncing--;
+            this.notify();
+            return { success: false, syncedCount: 0, message: 'Session expired. Please sign in again.' };
+          }
+
+          if (res.ok) {
+            const pushData: SyncPushResponse = await res.json();
+            ackedIds = pushData.results
+              .filter((r) => r.status === 'applied' || r.status === 'already_processed')
+              .map((r) => r.mutationId);
+            localDb.removeAckedMutations(ackedIds);
+            this.retryCount = 0;
+          } else {
+            localDb.noteSyncFailure();
+            this.retryCount++;
+            this.scheduleRetry(reason);
+          }
         }
       }
 
-      // 2. PULL SERVER MUTATIONS
-      const pullRes = await fetch(`/v1/sync/pull?cursor=${cursor}&limit=500`, {
-        headers: {
-          'X-Client-Version': '1.0.0',
-        },
-      });
-
-      if (pullRes.ok) {
+      // 2. PULL SERVER CHANGES (paginated)
+      let nextCursor = cursor;
+      for (let page = 0; page < 5; page++) {
+        if (useCloud) {
+          try {
+            const pull = await pullChanges(nextCursor, 500);
+            if (pull.rows.length > 0) {
+              localDb.applyPullRows(pull.rows);
+            }
+            nextCursor = pull.nextCursor;
+            localDb.setSyncResult(new Date().toISOString(), nextCursor);
+            if (!pull.hasMore) break;
+          } catch (e: any) {
+            if (e?.message === 'NO_SESSION') {
+              this.isSyncing--;
+              this.notify();
+              return { success: false, syncedCount: ackedIds.length, message: 'Session expired. Please sign in again.' };
+            }
+            this.lastError = e?.message || 'Cloud pull failed.';
+            console.log('[sync] cloud pull failed:', this.lastError);
+            break;
+          }
+          continue;
+        }
+        const pullRes = await fetch(apiUrl(`/v1/sync/pull?cursor=${nextCursor}&limit=500`), {
+          headers: authHeaders(),
+        });
+        if (pullRes.status === 401) {
+          this.isSyncing--;
+          this.notify();
+          return { success: false, syncedCount: ackedIds.length, message: 'Session expired. Please sign in again.' };
+        }
+        if (!pullRes.ok) break;
         const pullData: SyncPullResponse = await pullRes.json();
+        if (pullData.rows && pullData.rows.length > 0) {
+          localDb.applyPullRows(pullData.rows);
+        }
+        nextCursor = pullData.nextCursor;
         const now = new Date().toISOString();
-        localDb.setSyncResult(now, pullData.nextCursor);
+        localDb.setSyncResult(now, nextCursor);
+        if (!pullData.hasMore) break;
       }
 
       this.isSyncing--;
+      this.lastError = null;
       this.notify();
       return { success: true, syncedCount: ackedIds.length };
     } catch (e: any) {
+      try { localDb.noteSyncFailure(); } catch { /* ignore */ }
+      this.retryCount++;
+      this.lastError = e?.message || 'Sync network request failed.';
+      console.log('[sync] sync failed:', this.lastError);
+      this.scheduleRetry(reason);
       this.isSyncing--;
       this.notify();
-      return { success: false, syncedCount: 0, message: e?.message || 'Sync network request failed.' };
+      return { success: false, syncedCount: 0, message: e?.message || 'Sync failed. Changes are saved locally and will retry automatically.' };
     }
   }
 }

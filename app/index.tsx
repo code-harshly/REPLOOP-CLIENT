@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { View, StyleSheet } from 'react-native';
+import { View, StyleSheet, Text } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '../src/theme/tokens';
 import { FloatingNav, TabId } from '../src/components/nav/FloatingNav';
@@ -11,7 +11,9 @@ import { SettingsScreen } from '../src/features/settings/SettingsScreen';
 import { MuscleAnalysisScreen } from '../src/features/workout/MuscleAnalysisScreen';
 import { ProfileModal } from '../src/features/profile/ProfileModal';
 import { AuthModal } from '../src/features/auth/AuthModal';
+import { getStoredSession, signOut } from '../src/features/auth/authService';
 import { localDb } from '../src/db/localDb';
+import { syncEngine } from '../src/sync/syncEngine';
 import { User, WorkoutSession } from '../src/types';
 
 export default function MainApp() {
@@ -23,6 +25,7 @@ export default function MainApp() {
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const [isAuthOpen, setIsAuthOpen] = useState(false);
   const [isAiChatOpen, setIsAiChatOpen] = useState(false);
+  const [isBooting, setIsBooting] = useState(true);
   const [activeSession, setActiveSession] = useState<WorkoutSession | null>(localDb.getActiveSession());
 
   useEffect(() => {
@@ -33,27 +36,71 @@ export default function MainApp() {
     return () => { unsub(); };
   }, []);
 
+  // Boot: restore persisted session (works offline) or force login.
+  // No demo seed user — first launch requires online login.
   useEffect(() => {
-    if (!localDb.getUser()) {
-      const now = new Date().toISOString();
-      const defaultAthlete: User = {
-        id: 'user_athlete_01',
-        email: 'athlete@reploop.app',
-        name: 'Alex Mercer',
-        dob: '1998-06-12',
-        sex: 'male',
-        heightCm: 182,
-        weightKg: 84,
-        unitPrefs: { weight: 'kg', height: 'cm', water: 'ml' },
-        createdAt: now,
-        updatedAt: now,
-      };
-      localDb.setUser(defaultAthlete);
-      setUser(defaultAthlete);
-    }
+    (async () => {
+      try {
+        await localDb.init();
+        await localDb.loadActiveUserStore();
+        const session = await getStoredSession();
+        const localUser = localDb.getUser();
+        if (session && localUser && localUser.id === session.supabaseUserId) {
+          setUser(localUser);
+          setIsAuthOpen(false);
+          // Opportunistic sync (no-op when offline)
+          syncEngine.triggerSync('app_boot');
+        } else if (session && !localUser) {
+          // Session exists but namespaced store empty (reinstall) — force login to rebuild
+          setIsAuthOpen(true);
+        } else {
+          setIsAuthOpen(true);
+        }
+      } catch {
+        setIsAuthOpen(true);
+      } finally {
+        setIsBooting(false);
+      }
+    })();
   }, []);
 
+  const handleLogout = async () => {
+    // Push any pending workouts/diet to the cloud BEFORE wiping the device,
+    // otherwise unsynced changes are lost. Best-effort: logout proceeds regardless.
+    try {
+      await syncEngine.triggerSync('pre_logout');
+    } catch { /* ignore */ }
+    await signOut();
+    localDb.wipe();
+    setIsAuthOpen(true);
+  };
+
   const isOverlayOpen = isSettingsOpen || isMuscleAnalysisOpen;
+
+  if (isBooting) {
+    return (
+      <SafeAreaView style={[styles.root, { backgroundColor: tokens.bg }]} edges={['top', 'left', 'right']}>
+        <View style={styles.bootWrap}>
+          <Text style={[styles.bootText, { color: tokens.textSecondary }]}>Loading REPLOOP…</Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  // Gate the app behind auth (offline OK if session was persisted)
+  if (!user) {
+    return (
+      <SafeAreaView style={[styles.root, { backgroundColor: tokens.bg }]} edges={['top', 'left', 'right']}>
+        <View style={styles.bootWrap}>
+          <Text style={[styles.bootTitle, { color: tokens.textPrimary }]}>Welcome to REPLOOP</Text>
+          <Text style={[styles.bootText, { color: tokens.textSecondary }]}>
+            Sign in (internet required once) to start. Afterwards the app works fully offline.
+          </Text>
+        </View>
+        <AuthModal isOpen={isAuthOpen || !user} onClose={() => {}} onSuccess={(u) => { setUser(u); setIsAuthOpen(false); }} />
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView style={[styles.root, { backgroundColor: tokens.bg }]} edges={['top', 'left', 'right']}>
@@ -67,7 +114,7 @@ export default function MainApp() {
               user={user}
               onOpenProfile={() => setIsProfileOpen(true)}
               onOpenSettings={() => setIsSettingsOpen(true)}
-              onLogout={() => { localDb.wipe(); setIsAuthOpen(true); }}
+              onLogout={handleLogout}
               onNavigateToWorkout={() => setCurrentTab('workout')}
               onOpenMuscleAnalysis={() => setIsMuscleAnalysisOpen(true)}
             />
@@ -82,7 +129,7 @@ export default function MainApp() {
           <View style={[styles.overlay, { backgroundColor: tokens.bg }]}>
             <SettingsScreen
               onBack={() => setIsSettingsOpen(false)}
-              onLogout={() => { localDb.wipe(); setIsSettingsOpen(false); setIsAuthOpen(true); }}
+              onLogout={() => { handleLogout(); setIsSettingsOpen(false); }}
               onOpenProfile={() => { setIsSettingsOpen(false); setIsProfileOpen(true); }}
             />
           </View>
@@ -112,7 +159,7 @@ export default function MainApp() {
       {/* Sheet-style modals rendered outside so they cover the full SafeAreaView */}
       <AiChatModal isOpen={isAiChatOpen} onClose={() => setIsAiChatOpen(false)} />
       <ProfileModal isOpen={isProfileOpen} onClose={() => setIsProfileOpen(false)} user={user} />
-      <AuthModal isOpen={isAuthOpen} onClose={() => setIsAuthOpen(false)} onSuccess={(u) => setUser(u)} />
+      <AuthModal isOpen={isAuthOpen} onClose={() => setIsAuthOpen(false)} onSuccess={(u) => { setUser(u); setIsAuthOpen(false); }} />
     </SafeAreaView>
   );
 }
@@ -133,5 +180,21 @@ const styles = StyleSheet.create({
   overlay: {
     ...StyleSheet.absoluteFill,
     zIndex: 10,
+  },
+  bootWrap: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 32,
+    gap: 8,
+  },
+  bootTitle: {
+    fontSize: 22,
+    fontWeight: '800',
+  },
+  bootText: {
+    fontSize: 13,
+    textAlign: 'center',
+    lineHeight: 19,
   },
 });

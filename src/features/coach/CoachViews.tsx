@@ -382,13 +382,18 @@ export const AiChatModal: React.FC<{
     setIsLoading(true);
 
     try {
-      const response = await fetch('/api/chat', {
+      const { apiUrl, authHeaders, isSyncConfigured } = await import('../../lib/apiConfig');
+      if (!isSyncConfigured()) {
+        setMessages(prev => [...prev, { role: 'assistant', content: 'AI Coach needs an internet connection and a configured API URL (EXPO_PUBLIC_API_URL). Your message is not lost — try again once configured.' }]);
+        return;
+      }
+      const response = await fetch(apiUrl('/v1/chat'), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders(),
         body: JSON.stringify({ messages: [...messages, { role: 'user', content: userMsg }] }),
       });
       const data = await response.json();
-      setMessages(prev => [...prev, { role: 'assistant', content: data.content || 'Error fetching response' }]);
+      setMessages(prev => [...prev, { role: 'assistant', content: data.content || data.error?.message || 'Error fetching response' }]);
     } catch (err) {
       setMessages(prev => [...prev, { role: 'assistant', content: 'Connection error. Please try again.' }]);
     } finally {

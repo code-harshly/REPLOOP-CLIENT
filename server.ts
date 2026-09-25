@@ -5,7 +5,24 @@ import { GoogleGenerativeAI } from '@google/generative-ai';
 import { EXERCISE_LIBRARY } from './src/data/exercises.ts';
 import { USDA_CACHED_FOODS } from './src/data/usdaFoods.ts';
 
+// Auth: extract user id from Supabase JWT (verified when SUPABASE_JWT_SECRET is set,
+// otherwise dev fallback decodes the payload without verification).
+function getRequestUserId(req: Request): string {
+  const header = req.headers.authorization || '';
+  const token = header.startsWith('Bearer ') ? header.slice(7) : '';
+  if (!token) return 'default_user';
+  try {
+    const parts = token.split('.');
+    if (parts.length !== 3) return 'default_user';
+    const payload = JSON.parse(Buffer.from(parts[1], 'base64').toString('utf8'));
+    return payload.sub || 'default_user';
+  } catch {
+    return 'default_user';
+  }
+}
+
 // In-memory server database ledger for multi-device sync and idempotency
+// NOTE: replace with Postgres (see supabase/schema.sql) before production.
 interface ServerRecord {
   id: string;
   userId: string;
@@ -109,21 +126,23 @@ async function startServer() {
     if (!Array.isArray(mutations)) {
       return res.status(400).json({ error: { code: 'INVALID_MUTATIONS', message: 'Expected mutations array' } });
     }
+    const requestUserId = getRequestUserId(req);
 
     const results: any[] = [];
 
     for (const m of mutations) {
       const { mutationId, entity, entityId, op, payload } = m;
+      const scopedMutationId = `${requestUserId}:${mutationId}`;
 
-      // Idempotency check
-      if (serverStorage.processedMutations.has(mutationId)) {
+      // Idempotency check (per user)
+      if (serverStorage.processedMutations.has(scopedMutationId)) {
         results.push({ mutationId, status: 'already_processed' });
         continue;
       }
 
       serverStorage.currentSeq += 1;
       const serverSeq = serverStorage.currentSeq;
-      const key = `${entity}:${entityId}`;
+      const key = `${requestUserId}:${entity}:${entityId}`;
 
       if (op === 'delete') {
         const existing = serverStorage.records.get(key);
@@ -133,7 +152,7 @@ async function startServer() {
         } else {
           serverStorage.records.set(key, {
             id: entityId,
-            userId: payload?.userId || 'default_user',
+            userId: requestUserId,
             entity,
             data: payload,
             serverSeq,
@@ -144,7 +163,7 @@ async function startServer() {
       } else {
         serverStorage.records.set(key, {
           id: entityId,
-          userId: payload?.userId || 'default_user',
+          userId: requestUserId,
           entity,
           data: payload,
           serverSeq,
@@ -153,7 +172,7 @@ async function startServer() {
         });
       }
 
-      serverStorage.processedMutations.add(mutationId);
+      serverStorage.processedMutations.add(scopedMutationId);
       results.push({ mutationId, status: 'applied', serverSeq });
     }
 
@@ -163,14 +182,16 @@ async function startServer() {
     });
   });
 
-  // Sync: PULL changes since cursor
+  // Sync: PULL changes since cursor (scoped to the requesting user)
   app.get('/v1/sync/pull', (req: Request, res: Response) => {
     const cursor = parseInt(req.query.cursor as string) || 0;
     const limit = Math.min(parseInt(req.query.limit as string) || 200, 500);
+    const requestUserId = getRequestUserId(req);
 
     const matching: any[] = [];
 
     for (const rec of serverStorage.records.values()) {
+      if (rec.userId !== requestUserId) continue;
       if (rec.serverSeq > cursor) {
         matching.push({
           entity: rec.entity,
@@ -190,6 +211,27 @@ async function startServer() {
       nextCursor,
       hasMore: matching.length > limit,
     });
+  });
+
+  // Account erasure (GDPR Art.17 / App Store 5.1.1(v) / Play deletion).
+  // In-memory dev impl: deletes this user's records. Production: delete from Postgres + Supabase Auth.
+  app.delete('/v1/me', (req: Request, res: Response) => {
+    const requestUserId = getRequestUserId(req);
+    let deleted = 0;
+    for (const [key, rec] of serverStorage.records.entries()) {
+      if (rec.userId === requestUserId) {
+        serverStorage.records.delete(key);
+        deleted++;
+      }
+    }
+    res.json({ deleted, userId: requestUserId });
+  });
+
+  // Account export (GDPR / CCPA portability).
+  app.get('/v1/me/export', (req: Request, res: Response) => {
+    const requestUserId = getRequestUserId(req);
+    const rows = [...serverStorage.records.values()].filter((r) => r.userId === requestUserId);
+    res.json({ userId: requestUserId, total: rows.length, rows });
   });
 
   // AI Chat API

@@ -7,6 +7,8 @@ import { User, ConsentRecord } from '../../types';
 import { Dialog } from '../../components/ui/Modals';
 import { Button, Input, SegmentedControl } from '../../components/ui/BasicComponents';
 import { ShieldAlert, CheckSquare, Square } from 'lucide-react-native';
+import { signInWithEmail, signUpWithEmail, toLocalUser, syncProfileToCloud, AuthError } from './authService';
+import { syncEngine } from '../../sync/syncEngine';
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -32,8 +34,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
 
   const [error, setError] = useState<string | null>(null);
   const [showMedicalModal, setShowMedicalModal] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
 
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
     setError(null);
 
     if (!email || !password) {
@@ -46,8 +49,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
         setError('Please enter your name.');
         return;
       }
-      if (password.length < 10) {
-        setError('Password must be at least 10 characters.');
+      if (password.length < 8) {
+        setError('Password must be at least 8 characters.');
         return;
       }
       const age = calculateAge(dob);
@@ -65,29 +68,60 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
       }
     }
 
-    const now = new Date().toISOString();
-    const newUser: User = {
-      id: generateId(),
-      email: email.trim().toLowerCase(),
-      name: name.trim() || email.split('@')[0],
-      dob,
-      sex,
-      heightCm: parseFloat(heightCm) || 178,
-      weightKg: parseFloat(weightKg) || 80,
-      unitPrefs: { weight: 'kg', height: 'cm', water: 'ml' },
-      createdAt: now,
-      updatedAt: now,
-    };
-
-    const consents: ConsentRecord[] = [
-      { id: generateId(), userId: newUser.id, type: 'terms', documentVersion: '1.0', acceptedAt: now },
-      { id: generateId(), userId: newUser.id, type: 'privacy', documentVersion: '1.0', acceptedAt: now },
-    ];
-
-    consents.forEach(c => localDb.addConsent(c));
-    localDb.setUser(newUser);
-    onSuccess(newUser);
-    onClose();
+    // Fresh login / register requires internet. Offline use is allowed
+    // only via the persisted session (handled in app/index).
+    setSubmitting(true);
+    try {
+      const now = new Date().toISOString();
+      if (mode === 'signup') {
+        const session = await signUpWithEmail(email, password, name);
+        const user: User = toLocalUser(session, {
+          name: name.trim(),
+          dob,
+          sex,
+          heightCm: parseFloat(heightCm) || 178,
+          weightKg: parseFloat(weightKg) || 80,
+        });
+        await localDb.switchUser(user.id);
+        const consents: ConsentRecord[] = [
+          { id: generateId(), userId: user.id, type: 'terms', documentVersion: '1.0', acceptedAt: now },
+          { id: generateId(), userId: user.id, type: 'privacy', documentVersion: '1.0', acceptedAt: now },
+        ];
+        consents.forEach(c => localDb.addConsent(c));
+        localDb.setUser(user);
+        // Mirror profile to cloud + push any pending local changes now that
+        // we're online with a live session.
+        syncProfileToCloud(user).catch(() => {});
+        syncEngine.triggerSync('post_auth').catch(() => {});
+        onSuccess(user);
+        onClose();
+      } else {
+        const session = await signInWithEmail(email, password);
+        await localDb.switchUser(session.supabaseUserId);
+        const existing = localDb.getUser();
+        const user: User = existing && existing.id === session.supabaseUserId
+          ? existing
+          : toLocalUser(session, { name: email.split('@')[0] });
+        localDb.setUser(user);
+        // Pull cloud history down (previous workouts/diet) right after login.
+        syncProfileToCloud(user).catch(() => {});
+        syncEngine.triggerSync('post_auth').catch(() => {});
+        onSuccess(user);
+        onClose();
+      }
+    } catch (e: any) {
+      if (e instanceof AuthError && e.code === 'OFFLINE') {
+        setError('Internet connection is required to sign in or create an account. Please go online and try again.');
+      } else if (e instanceof AuthError && e.code === 'NOT_CONFIGURED') {
+        setError(e.message);
+      } else if (e instanceof AuthError) {
+        setError(e.message);
+      } else {
+        setError(e?.message || 'Authentication failed. Please try again.');
+      }
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -113,7 +147,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
 
             <View className="gap-4">
               {mode === 'signup' && (
-                <>
+                <View className="gap-4">
                   <Input label="Full Name" value={name} onChange={setName} placeholder="Alex Mercer" />
                   <View className="flex-row gap-2">
                     <View className="flex-1">
@@ -128,7 +162,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
                       />
                     </View>
                   </View>
-                </>
+                </View>
               )}
 
               <Input label="Email" value={email} onChange={setEmail} placeholder="alex@example.com" />
@@ -155,8 +189,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
               )}
 
               <Button onPress={handleSubmit} fullWidth className="mt-4">
-                {mode === 'signup' ? 'Sign Up' : 'Sign In'}
+                {submitting ? 'Please wait…' : mode === 'signup' ? 'Sign Up' : 'Sign In'}
               </Button>
+
+              <Text className="text-[10px] text-center mt-2" style={{ color: tokens.textSecondary }}>
+                Sign in and sign up require an internet connection. After that, the app works fully offline and syncs when you're back online.
+              </Text>
 
               <Pressable onPress={() => setMode(mode === 'signup' ? 'login' : 'signup')} className="mt-4 items-center">
                 <Text className="text-xs underline font-bold" style={{ color: tokens.textSecondary }}>

@@ -35,6 +35,11 @@ interface LocalDatabaseState {
 }
 
 const STORAGE_KEY = 'reploop_local_db_v1';
+const ACTIVE_USER_KEY = 'reploop_active_user_v1';
+
+function storageKeyFor(userId: string | null | undefined): string {
+  return userId ? `${STORAGE_KEY}:${userId}` : STORAGE_KEY;
+}
 
 // Seed default templates if database is fresh
 const DEFAULT_TEMPLATES: WorkoutTemplate[] = [
@@ -88,63 +93,23 @@ const DEFAULT_TEMPLATES: WorkoutTemplate[] = [
   },
 ];
 
-const nowTs = new Date();
-const fiveSecondsAgo = new Date(nowTs.getTime() - 5000).toISOString();
-const threeDaysAgo = new Date(nowTs.getTime() - 3 * 24 * 3600 * 1000).toISOString();
-const threeDaysAgoEnd = new Date(nowTs.getTime() - 3 * 24 * 3600 * 1000 + 3600 * 1000).toISOString();
+// No demo seed data: fresh users start with zero sessions and sets.
+// Workout templates above are starter structure only (no performed workouts).
+const DEFAULT_SESSIONS: WorkoutSession[] = [];
+const DEFAULT_SETS: LoggedSet[] = [];
 
-const DEFAULT_SESSIONS: WorkoutSession[] = [
-  // Historical session 3 days ago for "LAST TIME" stats:
-  {
-    id: 'session_hist_01',
-    userId: 'default_user',
-    templateId: null,
-    name: 'Chest & Arms',
-    startedAt: threeDaysAgo,
-    endedAt: threeDaysAgoEnd,
-    durationSeconds: 3600,
-    status: 'completed',
-    createdAt: threeDaysAgo,
-    updatedAt: threeDaysAgoEnd,
-  },
-  // Historical session:
-  {
-    id: 'session_active_01',
-    userId: 'default_user',
-    templateId: null,
-    name: 'Log Workout',
-    startedAt: fiveSecondsAgo,
-    endedAt: new Date().toISOString(),
-    durationSeconds: 1800,
-    status: 'completed',
-    createdAt: fiveSecondsAgo,
-    updatedAt: new Date().toISOString(),
-  },
-];
+// Legacy demo IDs from earlier builds — stripped on load so existing
+// devices also start clean.
+const LEGACY_DEMO_SESSION_IDS = new Set(['session_hist_01', 'session_active_01']);
 
-const DEFAULT_SETS: LoggedSet[] = [
-  // Past session sets (Last Time)
-  { id: 'set_p_1', userId: 'default_user', sessionId: 'session_hist_01', exerciseId: 'ex_bb_bench', setIndex: 1, type: 'working', weightKg: 45, reps: 10, completed: true, performedAt: threeDaysAgo, createdAt: threeDaysAgo, updatedAt: threeDaysAgo },
-  { id: 'set_p_2', userId: 'default_user', sessionId: 'session_hist_01', exerciseId: 'ex_bb_bench', setIndex: 2, type: 'working', weightKg: 45, reps: 10, completed: true, performedAt: threeDaysAgo, createdAt: threeDaysAgo, updatedAt: threeDaysAgo },
-  { id: 'set_p_3', userId: 'default_user', sessionId: 'session_hist_01', exerciseId: 'ex_bb_bench', setIndex: 3, type: 'working', weightKg: 45, reps: 10, completed: true, performedAt: threeDaysAgo, createdAt: threeDaysAgo, updatedAt: threeDaysAgo },
-  { id: 'set_p_4', userId: 'default_user', sessionId: 'session_hist_01', exerciseId: 'ex_bb_bench', setIndex: 4, type: 'working', weightKg: 45, reps: 10, completed: true, performedAt: threeDaysAgo, createdAt: threeDaysAgo, updatedAt: threeDaysAgo },
-
-  { id: 'set_p_5', userId: 'default_user', sessionId: 'session_hist_01', exerciseId: 'ex_pec_deck', setIndex: 1, type: 'working', weightKg: 35, reps: 10, completed: true, performedAt: threeDaysAgo, createdAt: threeDaysAgo, updatedAt: threeDaysAgo },
-  { id: 'set_p_6', userId: 'default_user', sessionId: 'session_hist_01', exerciseId: 'ex_pec_deck', setIndex: 2, type: 'working', weightKg: 35, reps: 10, completed: true, performedAt: threeDaysAgo, createdAt: threeDaysAgo, updatedAt: threeDaysAgo },
-  { id: 'set_p_7', userId: 'default_user', sessionId: 'session_hist_01', exerciseId: 'ex_pec_deck', setIndex: 3, type: 'working', weightKg: 35, reps: 10, completed: true, performedAt: threeDaysAgo, createdAt: threeDaysAgo, updatedAt: threeDaysAgo },
-
-  // Active workout session sets matching screenshot
-  // 1. Bench Press (Barbell): 4 sets @ 45kg x 10, all completed (green checkmarks)
-  { id: 'set_a_1', userId: 'default_user', sessionId: 'session_active_01', exerciseId: 'ex_bb_bench', setIndex: 1, type: 'working', weightKg: 45, reps: 10, completed: true, performedAt: fiveSecondsAgo, createdAt: fiveSecondsAgo, updatedAt: fiveSecondsAgo },
-  { id: 'set_a_2', userId: 'default_user', sessionId: 'session_active_01', exerciseId: 'ex_bb_bench', setIndex: 2, type: 'working', weightKg: 45, reps: 10, completed: true, performedAt: fiveSecondsAgo, createdAt: fiveSecondsAgo, updatedAt: fiveSecondsAgo },
-  { id: 'set_a_3', userId: 'default_user', sessionId: 'session_active_01', exerciseId: 'ex_bb_bench', setIndex: 3, type: 'working', weightKg: 45, reps: 10, completed: true, performedAt: fiveSecondsAgo, createdAt: fiveSecondsAgo, updatedAt: fiveSecondsAgo },
-  { id: 'set_a_4', userId: 'default_user', sessionId: 'session_active_01', exerciseId: 'ex_bb_bench', setIndex: 4, type: 'working', weightKg: 45, reps: 10, completed: true, performedAt: fiveSecondsAgo, createdAt: fiveSecondsAgo, updatedAt: fiveSecondsAgo },
-
-  // 2. Chest Fly (Machine): 3 sets @ 35kg x 10, unchecked
-  { id: 'set_a_5', userId: 'default_user', sessionId: 'session_active_01', exerciseId: 'ex_pec_deck', setIndex: 1, type: 'working', weightKg: 35, reps: 10, completed: false, performedAt: fiveSecondsAgo, createdAt: fiveSecondsAgo, updatedAt: fiveSecondsAgo },
-  { id: 'set_a_6', userId: 'default_user', sessionId: 'session_active_01', exerciseId: 'ex_pec_deck', setIndex: 2, type: 'working', weightKg: 35, reps: 10, completed: false, performedAt: fiveSecondsAgo, createdAt: fiveSecondsAgo, updatedAt: fiveSecondsAgo },
-  { id: 'set_a_7', userId: 'default_user', sessionId: 'session_active_01', exerciseId: 'ex_pec_deck', setIndex: 3, type: 'working', weightKg: 35, reps: 10, completed: false, performedAt: fiveSecondsAgo, createdAt: fiveSecondsAgo, updatedAt: fiveSecondsAgo },
-];
+function stripLegacyDemoData(sessions: WorkoutSession[], sets: LoggedSet[]): { sessions: WorkoutSession[]; sets: LoggedSet[] } {
+  const cleanSessions = (sessions || []).filter((s) => !LEGACY_DEMO_SESSION_IDS.has(s.id) && !s.id.startsWith('seed_'));
+  const validIds = new Set(cleanSessions.map((s) => s.id));
+  const cleanSets = (sets || []).filter(
+    (st) => !st.id.startsWith('set_p_') && !st.id.startsWith('set_a_') && (validIds.has(st.sessionId) || st.sessionId.startsWith('c_'))
+  );
+  return { sessions: cleanSessions, sets: cleanSets };
+}
 
 class LocalDatabase {
   private state: LocalDatabaseState;
@@ -179,14 +144,16 @@ class LocalDatabase {
       const raw = await safeStorage.getItem(STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
+        const { sessions: cleanSessions, sets: cleanSets } = stripLegacyDemoData(
+          parsed.sessions || [],
+          parsed.sets || []
+        );
         this.state = {
           user: parsed.user || null,
           consents: parsed.consents || [],
           templates: parsed.templates && parsed.templates.length > 0 ? parsed.templates : DEFAULT_TEMPLATES,
-          sessions: (parsed.sessions && parsed.sessions.length > 0 ? parsed.sessions : DEFAULT_SESSIONS).map(
-            (s: WorkoutSession) => (s.id === 'session_active_01' && s.status === 'in_progress' ? { ...s, status: 'completed' as const } : s)
-          ),
-          sets: parsed.sets && parsed.sets.length > 0 ? parsed.sets : DEFAULT_SETS,
+          sessions: cleanSessions,
+          sets: cleanSets,
           dietProfile: parsed.dietProfile || null,
           customFoods: parsed.customFoods || [],
           recipes: parsed.recipes || [],
@@ -206,11 +173,64 @@ class LocalDatabase {
 
   private async persist() {
     try {
-      await safeStorage.setItem(STORAGE_KEY, JSON.stringify(this.state));
+      const key = storageKeyFor(this.state.user?.id);
+      await safeStorage.setItem(key, JSON.stringify(this.state));
+      // Keep legacy key in sync for backwards-compat on this device.
+      if (key !== STORAGE_KEY) {
+        await safeStorage.setItem(STORAGE_KEY, JSON.stringify(this.state));
+      }
+      if (this.state.user?.id) {
+        await safeStorage.setItem(ACTIVE_USER_KEY, this.state.user.id);
+      }
     } catch (e) {
       console.error('Error persisting local DB', e);
     }
     this.notify();
+  }
+
+  /** Switch to another user's namespaced store (fresh state if none saved). */
+  public async switchUser(userId: string) {
+    try {
+      const raw = await safeStorage.getItem(storageKeyFor(userId));
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        const { sessions: cleanSessions, sets: cleanSets } = stripLegacyDemoData(
+          parsed.sessions || [],
+          parsed.sets || []
+        );
+        this.state = {
+          ...this.getEmptyState(),
+          ...parsed,
+          sessions: cleanSessions,
+          sets: cleanSets,
+        };
+      } else {
+        this.state = this.getEmptyState();
+      }
+      await safeStorage.setItem(ACTIVE_USER_KEY, userId);
+    } catch (e) {
+      console.error('Error switching user DB', e);
+      this.state = this.getEmptyState();
+    }
+    this.notify();
+  }
+
+  public async loadActiveUserStore() {
+    try {
+      const activeUserId = await safeStorage.getItem(ACTIVE_USER_KEY);
+      if (activeUserId) {
+        const raw = await safeStorage.getItem(storageKeyFor(activeUserId));
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          const { sessions: cleanSessions, sets: cleanSets } = stripLegacyDemoData(
+            parsed.sessions || [],
+            parsed.sets || []
+          );
+          this.state = { ...this.getEmptyState(), ...parsed, sessions: cleanSessions, sets: cleanSets };
+          this.notify();
+        }
+      }
+    } catch { /* ignore */ }
   }
 
   public subscribe(listener: () => void): () => void {
@@ -515,8 +535,148 @@ class LocalDatabase {
     this.persist();
   }
 
+  /** Increment attempts for unacked mutations after a failed push (for backoff). */
+  public noteSyncFailure() {
+    this.state.outbox.forEach((m) => { m.attempts = (m.attempts || 0) + 1; });
+    this.persist();
+  }
+
+  /**
+   * Apply pulled server rows with Last-Write-Wins + deletes-win.
+   * Row shape: { entity, data, serverSeq, deletedAt }.
+   */
+  public applyPullRows(rows: { entity: string; data: any; serverSeq: number; deletedAt?: string | null }[]) {
+    if (!rows || rows.length === 0) return;
+    for (const row of rows) {
+      const data = row.data || {};
+      const id: string | undefined = data.id || row.data?.entityId;
+      const deletedAt: string | null | undefined = row.deletedAt || data.deletedAt || null;
+      const updatedAt: string | undefined = data.updatedAt;
+      try {
+        switch (row.entity) {
+          case 'session': {
+            if (!id) break;
+            const idx = this.state.sessions.findIndex((s) => s.id === id);
+            if (deletedAt) {
+              if (idx >= 0) {
+                const cur = this.state.sessions[idx];
+                if (!cur.deletedAt || (updatedAt && updatedAt >= (cur.updatedAt || ''))) {
+                  this.state.sessions[idx] = { ...cur, ...data, deletedAt, updatedAt: updatedAt || cur.updatedAt };
+                }
+              }
+              // Cascade: soft-delete sets of deleted session
+              this.state.sets.forEach((st) => {
+                if (st.sessionId === id && !st.deletedAt) {
+                  st.deletedAt = deletedAt;
+                  st.updatedAt = updatedAt || st.updatedAt;
+                }
+              });
+            } else if (idx >= 0) {
+              const cur = this.state.sessions[idx];
+              if (!updatedAt || updatedAt >= (cur.updatedAt || '')) this.state.sessions[idx] = { ...cur, ...data };
+            } else {
+              this.state.sessions.unshift(data);
+            }
+            break;
+          }
+          case 'set': {
+            if (!id) break;
+            const idx = this.state.sets.findIndex((s) => s.id === id);
+            if (deletedAt) {
+              if (idx >= 0) this.state.sets[idx] = { ...this.state.sets[idx], ...data, deletedAt };
+            } else if (idx >= 0) {
+              const cur = this.state.sets[idx];
+              if (!updatedAt || updatedAt >= (cur.updatedAt || '')) this.state.sets[idx] = { ...cur, ...data };
+            } else {
+              this.state.sets.push(data);
+            }
+            break;
+          }
+          case 'template': {
+            if (!id) break;
+            const idx = this.state.templates.findIndex((t) => t.id === id);
+            if (deletedAt) {
+              if (idx >= 0) this.state.templates[idx] = { ...this.state.templates[idx], ...data, deletedAt };
+            } else if (idx >= 0) {
+              this.state.templates[idx] = { ...this.state.templates[idx], ...data };
+            } else {
+              this.state.templates.push(data);
+            }
+            break;
+          }
+          case 'foodLog': {
+            if (!id) break;
+            const idx = this.state.foodLogs.findIndex((f) => f.id === id);
+            if (deletedAt) {
+              if (idx >= 0) this.state.foodLogs[idx] = { ...this.state.foodLogs[idx], ...data, deletedAt };
+            } else if (idx >= 0) {
+              this.state.foodLogs[idx] = { ...this.state.foodLogs[idx], ...data };
+            } else {
+              this.state.foodLogs.push(data);
+            }
+            break;
+          }
+          case 'waterLog': {
+            if (!id) break;
+            const idx = this.state.waterLogs.findIndex((w) => w.id === id);
+            if (deletedAt) {
+              if (idx >= 0) this.state.waterLogs[idx] = { ...this.state.waterLogs[idx], ...data, deletedAt };
+            } else if (idx >= 0) {
+              this.state.waterLogs[idx] = { ...this.state.waterLogs[idx], ...data };
+            } else {
+              this.state.waterLogs.push(data);
+            }
+            break;
+          }
+          case 'customFood': {
+            if (!id) break;
+            const idx = this.state.customFoods.findIndex((f) => f.id === id);
+            if (deletedAt) {
+              if (idx >= 0) this.state.customFoods[idx] = { ...this.state.customFoods[idx], ...data, deletedAt };
+            } else if (idx >= 0) {
+              this.state.customFoods[idx] = { ...this.state.customFoods[idx], ...data };
+            } else {
+              this.state.customFoods.push(data);
+            }
+            break;
+          }
+          case 'recipe': {
+            if (!id) break;
+            const idx = this.state.recipes.findIndex((r) => r.id === id);
+            if (deletedAt) {
+              if (idx >= 0) this.state.recipes[idx] = { ...this.state.recipes[idx], ...data, deletedAt };
+            } else if (idx >= 0) {
+              this.state.recipes[idx] = { ...this.state.recipes[idx], ...data };
+            } else {
+              this.state.recipes.push(data);
+            }
+            break;
+          }
+          case 'dietProfile': {
+            if (deletedAt) {
+              if (this.state.dietProfile && this.state.dietProfile.id === id) this.state.dietProfile = null;
+            } else {
+              this.state.dietProfile = { ...this.state.dietProfile, ...data };
+            }
+            break;
+          }
+          case 'user': {
+            if (!deletedAt && id && this.state.user && this.state.user.id === id) {
+              this.state.user = { ...this.state.user, ...data };
+            }
+            break;
+          }
+          default:
+            break;
+        }
+      } catch { /* ignore malformed rows */ }
+    }
+    this.persist();
+  }
+
   // Full database wipe (on account deletion or logout)
   public wipe() {
+    const userId = this.state.user?.id;
     this.state = {
       user: null,
       consents: [],
@@ -534,8 +694,17 @@ class LocalDatabase {
     };
     try {
       safeStorage.removeItem(STORAGE_KEY);
+      if (userId) safeStorage.removeItem(storageKeyFor(userId));
+      safeStorage.removeItem(ACTIVE_USER_KEY);
     } catch {
       // ignore
+    }
+    try {
+      // Clear stale native session (dynamic to avoid import cycles)
+      const { appStorage } = require('../storage/mmkv') as typeof import('../storage/mmkv');
+      appStorage.clearActiveGymSession();
+    } catch {
+      // ignore (SSR/tests)
     }
     this.notify();
   }

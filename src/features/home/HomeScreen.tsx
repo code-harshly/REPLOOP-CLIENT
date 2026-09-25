@@ -11,7 +11,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../theme/tokens';
 import { User, LoggedSet, WorkoutSession, Exercise, WorkoutTemplate } from '../../types';
 import { localDb, generateId } from '../../db/localDb';
-import { getRandomQuote, MOTIVATIONAL_QUOTES } from '../../data/quotes';
+import { getRandomQuoteObject, MOTIVATIONAL_QUOTES, parseQuoteText } from '../../data/quotes';
 import { EXERCISE_LIBRARY } from '../../data/exercises';
 import { calculateE1RM } from '../../lib/calc';
 import { AnchoredMenu, BottomSheet } from '../../components/ui/Modals';
@@ -60,127 +60,9 @@ interface TopLiftData {
   insight: string;
 }
 
-const QUOTE_AUTHOR_MAP: Record<string, string> = {
-  "Discipline equals freedom.": "Jocko Willink",
-  "We are what we repeatedly do. Excellence, then, is not an act, but a habit.": "Will Durant",
-  "The iron never lies to you.": "Henry Rollins",
-  "Action cures fear.": "David J. Schwartz",
-  "Consistency is the foundation of progress.": "Unknown",
-  "Small disciplines repeated with consistency every day lead to great achievements gained slowly over time.": "John C. Maxwell",
-  "Effort is between you and you.": "Ray Lewis",
-  "Do not pray for an easy life, pray for the strength to endure a difficult one.": "Bruce Lee",
-  "What hurts today makes you stronger tomorrow.": "Jay Cutler",
-  "Focus on the work, not the outcome.": "Stoic Wisdom",
-  "The resistance that you fight physically in the gym and the resistance that you fight in life can only build a strong character.": "Arnold Schwarzenegger",
-  "Strength does not come from winning. Your struggles develop your strengths.": "Arnold Schwarzenegger",
-  "No citizen has a right to be an amateur in the matter of physical training.": "Socrates",
-  "Waste no more time arguing what a good man should be. Be one.": "Marcus Aurelius",
-  "The impediment to action advances action. What stands in the way becomes the way.": "Marcus Aurelius",
-  "You have power over your mind - not outside events. Realize this, and you will find strength.": "Marcus Aurelius",
-  "Self-control is strength. Right thought is mastery. Calmness is power.": "James Allen",
-  "Show up even when you don't feel like it.": "Athlete Mindset",
-  "The standard you walk past is the standard you accept.": "David Morrison",
-  "Simplicity of life, even the barest, is not a misery, but the very condition of mastery.": "Seneca",
-  "First say to yourself what you would be; and then do what you have to do.": "Epictetus",
-  "Quality is not an act, it is a habit.": "Aristotle",
-  "It is a shame for a man to grow old without seeing the beauty and strength of which his body is capable.": "Socrates",
-  "Suffer the pain of discipline or suffer the pain of regret.": "Jim Rohn",
-  "Hard work beats talent when talent fails to work hard.": "Tim Notke",
-  "Results happen over time, not overnight. Work hard, stay consistent, and be patient.": "Unknown",
-  "Look in the mirror. That's your competition.": "John Cena",
-  "The only bad workout is the one that didn't happen.": "Unknown",
-  "Physical strength builds mental resilience.": "Unknown",
-  "The pain you feel today will be the strength you feel tomorrow.": "Unknown",
-  "Do the work in the dark to shine in the light.": "Kobe Bryant",
-  "Success isn't always about greatness. It's about consistency. Consistent hard work leads to success.": "Dwayne Johnson",
-  "Don't count the days, make the days count.": "Muhammad Ali",
-  "There are no shortcuts - everything is reps, reps, reps.": "Arnold Schwarzenegger",
-  "Earn your rest through effort.": "Unknown",
-  "Patience, persistence and perspiration make an unbeatable combination for success.": "Napoleon Hill",
-  "Build the machine from the inside out.": "Unknown",
-  "Demand more of yourself than anyone else could ever expect.": "Tony Robbins",
-  "Mastery requires patience and relentless pursuit.": "Unknown",
-  "The weight remains constant; it is your capacity that expands.": "Unknown",
-  "Stay hungry. Stay humble.": "Unknown",
-  "The struggle you're in today is developing the strength you need for tomorrow.": "Unknown",
-  "Form first. Intensity follows.": "Unknown",
-  "Never sacrifice posture for load.": "Unknown",
-  "Leave your ego at the door.": "Unknown",
-  "Tough times never last, but tough people do.": "Robert H. Schuller",
-  "Routine in training produces freedom in performance.": "Unknown",
-  "Great works are performed not by strength, but by perseverance.": "Samuel Johnson",
-  "Be stronger than your excuses.": "Unknown",
-  "Energy flows where attention goes.": "Tony Robbins",
-  "Focus on the process and trust the adaptation.": "Unknown",
-  "The body achieves what the mind believes.": "Napoleon Hill",
-  "True strength is quiet confidence.": "Unknown",
-  "Lift with purpose, eat with intention, rest with discipline.": "Unknown",
-  "Progress is earned one set at a time.": "Unknown",
-  "Treat every rep as an opportunity for precision.": "Unknown",
-  "Do what needs to be done, regardless of how you feel.": "Unknown",
-  "The bar is indifferent to feelings. Pull.": "Unknown",
-  "Quiet the noise. Execute the set.": "Unknown",
-  "Every single plate earned through labor.": "Unknown",
-  "No drama, just volume.": "Unknown",
-  "Build the foundation deep enough to support the tower.": "Unknown",
-  "Patience under tension.": "Unknown",
-  "A champion is defined not by their wins, but by how they recover from their falls.": "Serena Williams",
-  "Dedication is not an emotion; it is an obligation to oneself.": "Unknown",
-  "Do not let comfort rob you of your potential.": "Unknown",
-  "Iron sharpens iron.": "Proverbs",
-  "Precision in form, honesty in loading.": "Unknown",
-  "No applause needed. The logbook knows.": "Unknown",
-  "You cannot cheat the bar.": "Unknown",
-  "Turn sweat into standard.": "Unknown",
-  "Momentum starts with the first rep.": "Unknown",
-  "He who has a why to live can bear almost any how.": "Friedrich Nietzsche",
-  "Conquer yourself before you try to conquer the world.": "René Descartes",
-  "Calm mind, steady hands, forceful contraction.": "Unknown",
-  "Progressive overload is the law of nature.": "Unknown",
-  "Adaptation follows demand.": "Unknown",
-  "Work until your idols become your peers.": "Unknown",
-  "Control the eccentric. Explode the concentric.": "Unknown",
-  "A disciplined routine eliminates decision fatigue.": "Unknown",
-  "Fuel the body you want, not the body you have.": "Unknown",
-  "Small daily improvements over time lead to stunning results.": "Robin Sharma",
-  "Earn your self-respect in the rack.": "Unknown",
-  "Quiet execution speaks loudest.": "Unknown",
-  "The heaviest weight is the one never attempted.": "Unknown",
-  "Train smart, train hard, train consistently.": "Unknown",
-  "Respect the warmup. Own the working set.": "Unknown",
-  "Never mistake motion for progress.": "Denzel Washington",
-  "Relentless forward momentum.": "Unknown",
-  "What gets measured gets managed.": "Peter Drucker",
-  "Accountability begins with the log.": "Unknown",
-  "Your potential is determined by your daily habits.": "James Clear",
-  "Keep your standards higher than anyone else expects.": "Unknown",
-  "The log never lies.": "Unknown",
-  "Show up. Execute. Repeat.": "Unknown",
-  "Physical discipline is the root of mental composure.": "Unknown",
-  "Clear mind. Pure intention.": "Unknown",
-  "There is no finish line, only a continuous pursuit.": "Unknown",
-  "Own the journey. Respect the craft.": "Unknown",
-};
-
-const getQuoteAndAuthor = (rawQuote: string): { text: string; author: string } => {
-  if (!rawQuote) return { text: 'Tap to set your daily motivation.', author: '' };
-  
-  if (rawQuote.includes('—')) {
-    const parts = rawQuote.split('—');
-    return { text: parts[0].trim(), author: parts.slice(1).join('—').trim() };
-  }
-  if (rawQuote.includes(' - ')) {
-    const parts = rawQuote.split(' - ');
-    return { text: parts[0].trim(), author: parts.slice(1).join(' - ').trim() };
-  }
-
-  const mapped = QUOTE_AUTHOR_MAP[rawQuote.trim()];
-  if (mapped) {
-    return { text: rawQuote.trim(), author: mapped };
-  }
-
-  return { text: rawQuote.trim(), author: 'Unknown' };
-};
+// Quote text -> author resolution now lives in src/data/quotes.ts (single source of truth).
+// HomeScreen uses parseQuoteText() from the dataset — no duplicate author map.
+const getQuoteAndAuthor = parseQuoteText;
 
 export const HomeScreen: React.FC<HomeScreenProps> = ({
   user,
@@ -361,7 +243,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       if (mode === 'custom' && (activeCustom || loadedCustoms.length > 0)) {
         setQuote(activeCustom || loadedCustoms[0]);
       } else {
-        setQuote(getRandomQuote());
+        setQuote(getRandomQuoteObject().text);
       }
     };
 
@@ -587,9 +469,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
   const personalRecords = useMemo(() => {
     const bigThree = [
-      { id: 'ex_bb_bench', label: 'BENCH', displayName: 'Bench Press', defaultKg: 60, defaultReps: 8 },
-      { id: 'ex_bb_squat', label: 'SQUAT', displayName: 'Squat', defaultKg: 80, defaultReps: 6 },
-      { id: 'ex_bb_deadlift', label: 'DEADLIFT', displayName: 'Deadlift', defaultKg: 100, defaultReps: 5 },
+      { id: 'ex_bb_bench', label: 'BENCH', displayName: 'Bench Press' },
+      { id: 'ex_bb_squat', label: 'SQUAT', displayName: 'Squat' },
+      { id: 'ex_bb_deadlift', label: 'DEADLIFT', displayName: 'Deadlift' },
     ];
     const workingSets = allSets.filter((s) => s.type !== 'warmup');
 
@@ -620,9 +502,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         exerciseName: item.displayName,
         shortLabel: item.label,
         muscle: exercise?.primaryMuscle || 'Strength',
-        maxWeightKg: pr?.maxWeightKg || item.defaultKg,
-        maxReps: pr?.maxReps || item.defaultReps,
-        date: pr?.date || 'Recent',
+        maxWeightKg: pr?.maxWeightKg || 0,
+        maxReps: pr?.maxReps || 0,
+        date: pr?.date || '—',
       };
     });
   }, [allSets, sessions]);
@@ -675,38 +557,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       }))
       .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
 
-    // If no logged sets exist yet, supply a realistic progression curve
+    // No logged sets yet — no fabricated curve. Caller shows an empty state.
     if (history.length === 0) {
-      const defaultKg = exerciseId === 'ex_bb_deadlift' ? 90 : exerciseId === 'ex_bb_squat' ? 70 : 45;
-      const todayStr = new Date().toISOString().slice(0, 10);
-      const oneWeekAgoStr = new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10);
-      const twoWeeksAgoStr = new Date(Date.now() - 14 * 86400000).toISOString().slice(0, 10);
-
-      return {
-        exercise,
-        workingSessionCount: 3,
-        bestWeightKg: defaultKg,
-        bestE1rm: Math.round(defaultKg * 1.15),
-        prDate: todayStr,
-        history: [
-          { sessionId: 'seed_1', date: twoWeeksAgoStr, bestWeightKg: defaultKg - 10, bestE1rm: Math.round((defaultKg - 10) * 1.15) },
-          { sessionId: 'seed_2', date: oneWeekAgoStr, bestWeightKg: defaultKg - 5, bestE1rm: Math.round((defaultKg - 5) * 1.15) },
-          { sessionId: 'seed_3', date: todayStr, bestWeightKg: defaultKg, bestE1rm: Math.round(defaultKg * 1.15) },
-        ],
-        insight: `Up 10 kg over 2 weeks across logged workouts. Steady linear progression on ${exercise.name}.`,
-      };
-    }
-
-    // If only 1 session is recorded, add an earlier baseline point so a trend line can be drawn
-    if (history.length === 1) {
-      const single = history[0];
-      const prevDate = new Date(new Date(single.date).getTime() - 7 * 86400000).toISOString().slice(0, 10);
-      history.unshift({
-        sessionId: 'prev_baseline',
-        date: prevDate,
-        bestWeightKg: Math.max(20, single.bestWeightKg - 5),
-        bestE1rm: Math.max(20, single.bestE1rm - 5),
-      });
+      return null;
     }
 
     let insight = 'First working sessions logged.';
@@ -737,8 +590,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   };
 
   const bestLift = useMemo(() => {
-    if (personalRecords.length === 0) return { name: 'Deadlift', weight: 90 };
-    const sorted = [...personalRecords].sort((a, b) => b.maxWeightKg - a.maxWeightKg);
+    const logged = personalRecords.filter((r) => r.maxWeightKg > 0);
+    if (logged.length === 0) return { name: 'No PRs yet', weight: 0 };
+    const sorted = [...logged].sort((a, b) => b.maxWeightKg - a.maxWeightKg);
     return {
       name: sorted[0].exerciseName.replace(' (Barbell)', '').replace('Barbell ', '').replace('Dumbbell ', 'DB '),
       weight: sorted[0].maxWeightKg,
@@ -781,12 +635,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       }
     });
 
-    const bigThreeDefaults = [
-      { id: 'ex_bb_bench', name: 'Barbell Bench Press', muscle: 'Chest', defaultKg: 60, defaultReps: 8 },
-      { id: 'ex_bb_squat', name: 'Barbell Back Squat', muscle: 'Quads', defaultKg: 80, defaultReps: 6 },
-      { id: 'ex_bb_deadlift', name: 'Barbell Deadlift', muscle: 'Back', defaultKg: 100, defaultReps: 5 },
-    ];
-
     const results: {
       exerciseId: string;
       exerciseName: string;
@@ -812,22 +660,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       });
     });
 
-    bigThreeDefaults.forEach((b) => {
-      if (!results.some((r) => r.exerciseId === b.id)) {
-        const ex = EXERCISE_LIBRARY.find((e) => e.id === b.id);
-        results.push({
-          exerciseId: b.id,
-          exerciseName: ex?.name || b.name,
-          muscle: ex?.primaryMuscle || b.muscle,
-          equipment: ex?.equipment || 'Barbell',
-          maxWeightKg: b.defaultKg,
-          maxReps: b.defaultReps,
-          maxE1rm: Math.round(b.defaultKg * 1.15),
-          date: 'Baseline',
-        });
-      }
-    });
-
     return results.sort((a, b) => b.maxWeightKg - a.maxWeightKg);
   }, [allSets, sessions]);
 
@@ -847,33 +679,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
     const sortedDates = Array.from(dateMap.keys()).sort();
 
-    if (sortedDates.length >= 2) {
-      return sortedDates.map((date) => ({
-        date,
-        value: dateMap.get(date) || 0,
-      }));
-    }
-
-    const today = new Date();
-    const result: { date: string; value: number }[] = [];
-    const baseCount = allSets.length > 0 ? allSets.length : 18;
-
-    for (let i = 6; i >= 0; i--) {
-      const d = new Date(today);
-      d.setDate(today.getDate() - i);
-      const dateStr = d.toISOString().slice(0, 10);
-
-      if (dateMap.has(dateStr)) {
-        result.push({ date: dateStr, value: dateMap.get(dateStr)! });
-      } else if (i === 0 && allSets.length > 0) {
-        result.push({ date: dateStr, value: allSets.length });
-      } else {
-        const val = i % 2 === 0 ? Math.max(8, Math.round(baseCount * 0.75 + (i * 2))) : Math.max(12, Math.round(baseCount * 0.9 - i));
-        result.push({ date: dateStr, value: val });
-      }
-    }
-
-    return result;
+    // Real logged data only — no fabricated week when history is thin.
+    return sortedDates.map((date) => ({
+      date,
+      value: dateMap.get(date) || 0,
+    }));
   }, [allSets, sessions]);
 
   const handleStartEmptyWorkout = () => {

@@ -1,4 +1,4 @@
-import { createMMKV, MMKV } from 'react-native-mmkv';
+import type { MMKV } from 'react-native-mmkv';
 
 /**
  * Storage Keys enum for compile-time safety and collision prevention
@@ -92,10 +92,21 @@ class MemoryStorageShim {
 }
 
 /**
- * Initialize high-performance MMKV storage instance
+ * Initialize high-performance MMKV storage instance.
+ * react-native-mmkv's native code (NitroModules) is NOT bundled in Expo Go,
+ * and merely importing the package throws there — so load it lazily and
+ * fall back to the in-memory shim. Real EAS builds get the native module.
  */
 let mmkvInstance: MMKV | MemoryStorageShim;
+let createMMKV: ((config: { id: string }) => MMKV) | null = null;
 try {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  createMMKV = require('react-native-mmkv').createMMKV;
+} catch {
+  createMMKV = null;
+}
+try {
+  if (!createMMKV) throw new Error('MMKV native module unavailable');
   mmkvInstance = createMMKV({
     id: 'reploop-app-state',
   });

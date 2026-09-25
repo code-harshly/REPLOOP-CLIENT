@@ -73,7 +73,19 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
     } else {
       setSyncMessage(result.message || 'Sync failed.');
     }
-    setTimeout(() => setSyncMessage(null), 4000);
+    setTimeout(() => setSyncMessage(null), 8000);
+  };
+
+  const handleTestCloud = async () => {
+    setSyncMessage('Testing cloud connection...');
+    try {
+      const { testCloudConnection } = await import('../../sync/supabaseBackend');
+      const res = await testCloudConnection();
+      setSyncMessage(res.message);
+    } catch (e: any) {
+      setSyncMessage(e?.message || 'Cloud test failed.');
+    }
+    setTimeout(() => setSyncMessage(null), 8000);
   };
 
   const handleToggleAirplane = () => {
@@ -83,13 +95,39 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   };
 
   const handleExportCSV = () => {
-    // In a real native app, we'd use expo-sharing
-    setSyncMessage('CSV export logic ready for native filesystem integration.');
-    console.log('CSV Export requested');
+    // GDPR / CCPA portability: build a CSV of workouts + food logs locally.
+    try {
+      const sessions = localDb.getSessions();
+      const sets = localDb.getSets();
+      const foods = localDb.getFoodLogs();
+      const lines = ['type,id,date,detail'];
+      sessions.forEach((s) => lines.push(`session,${s.id},${s.startedAt},"${(s.name || '').replace(/"/g, '""')}"`));
+      sets.forEach((st) => lines.push(`set,${st.id},${st.performedAt},${st.exerciseId} ${st.weightKg}kg x ${st.reps}`));
+      foods.forEach((f) => lines.push(`foodLog,${f.id},${f.date},${f.name} ${f.grams || f.kcal}kcal`));
+      console.log('CSV Export rows:', lines.length, '\n' + lines.slice(0, 20).join('\n'));
+      setSyncMessage(`Export ready (${lines.length - 1} rows). Connect sharing to save the file.`);
+    } catch {
+      setSyncMessage('Export failed.');
+    }
+    setTimeout(() => setSyncMessage(null), 4000);
   };
 
-  const handleDeleteAccount = () => {
+  const handleDeleteAccount = async () => {
     if (deleteConfirmText.toLowerCase() !== 'delete') return;
+    // Best-effort server erasure (GDPR Art.17 / store review). Requires internet;
+    // local wipe always runs so the device never retains data.
+    try {
+      const { apiUrl, authHeaders, isSyncConfigured } = await import('../../lib/apiConfig');
+      if (isSyncConfigured()) {
+        await fetch(apiUrl('/v1/me'), { method: 'DELETE', headers: authHeaders() });
+      }
+    } catch {
+      // offline — local wipe still proceeds; server delete retries on next login is out of scope for v1
+    }
+    try {
+      const { signOut } = await import('../auth/authService');
+      await signOut();
+    } catch { /* ignore */ }
     localDb.wipe();
     setShowDeleteModal(false);
     onLogout();
@@ -100,7 +138,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
     const now = new Date().toISOString();
     localDb.saveDietProfile({
       id: current?.id || 'dp_custom',
-      userId: current?.userId || 'default_user',
+      userId: current?.userId || localDb.getUser()?.id || 'default_user',
       goal: current?.goal || 'maintenance',
       activityLevel: current?.activityLevel || 3,
       calorieTarget: targetKcal,
@@ -149,6 +187,26 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               {isAirplane ? 'Offline' : 'Online'}
             </Text>
           </View>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 2 }}>
+            <Text style={{ fontSize: 12, color: tokens.textSecondary }}>Pending upload</Text>
+            <Text style={{ fontSize: 12, fontWeight: '700', color: syncStatus.pendingCount > 0 ? tokens.destructive : tokens.textPrimary }}>
+              {syncStatus.pendingCount} change{syncStatus.pendingCount === 1 ? '' : 's'}
+            </Text>
+          </View>
+          {syncStatus.lastSyncAt && (
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 2 }}>
+              <Text style={{ fontSize: 12, color: tokens.textSecondary }}>Last synced</Text>
+              <Text style={{ fontSize: 12, fontWeight: '700', color: tokens.textPrimary }}>
+                {new Date(syncStatus.lastSyncAt).toLocaleString()}
+              </Text>
+            </View>
+          )}
+          {syncStatus.lastError && (
+            <View style={{ backgroundColor: tokens.surfaceElevated, borderColor: tokens.destructive, borderWidth: 1, padding: SPACING.elementGap, borderRadius: BORDER_RADIUS.md }}>
+              <Text style={{ fontSize: 11, fontWeight: '700', color: tokens.destructive }}>Sync error: {syncStatus.lastError}</Text>
+              <Text style={{ fontSize: 11, marginTop: 4, color: tokens.textSecondary }}>Your data is safe on this device. Fix the error, then tap Sync — do not log out before pending changes reach 0.</Text>
+            </View>
+          )}
           {syncMessage && (
             <View style={{ backgroundColor: tokens.surfaceElevated, borderColor: tokens.border, borderWidth: 1, padding: SPACING.elementGap, borderRadius: BORDER_RADIUS.md, alignItems: 'center' }}>
               <Text style={{ fontSize: 12, fontWeight: '500', color: tokens.textPrimary }}>{syncMessage}</Text>
@@ -163,6 +221,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               <Text style={{ color: 'white', marginLeft: 8, fontWeight: '600', fontSize: 12 }}>Sync</Text>
             </Button>
           </View>
+          <Button size="sm" variant="secondary" fullWidth onPress={handleTestCloud} disabled={isAirplane}>
+            Test cloud connection
+          </Button>
         </Card>
 
         {/* Account */}
