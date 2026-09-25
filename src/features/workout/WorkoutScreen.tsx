@@ -246,7 +246,7 @@ export const WorkoutScreen: React.FC = () => {
 
       {/* Main Mode Toggle: Templates | History | Library */}
       <View style={styles.tabContainer}>
-        <SegmentedControl
+        <SegmentedControl<'templates' | 'history' | 'library'>
           options={[
             { value: 'templates', label: `Templates (${templates.length})` },
             { value: 'history', label: `History (${sessions.filter((s) => s.status === 'completed').length})` },
