@@ -6,6 +6,7 @@ import {
   Pressable,
   StyleSheet,
   Dimensions,
+  Image,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../theme/tokens';
@@ -13,10 +14,12 @@ import { User, LoggedSet, WorkoutSession, Exercise, WorkoutTemplate } from '../.
 import { localDb, generateId } from '../../db/localDb';
 import { getRandomQuoteObject, MOTIVATIONAL_QUOTES, parseQuoteText } from '../../data/quotes';
 import { EXERCISE_LIBRARY } from '../../data/exercises';
-import { calculateE1RM } from '../../lib/calc';
+import { calculateE1RM, kgToLb } from '../../lib/calc';
+import { useWeeklySteps } from '../../lib/useWeeklySteps';
+import { useSleepLog, formatClockTime } from '../../lib/useSleepLog';
 import { AnchoredMenu, BottomSheet } from '../../components/ui/Modals';
-import { Card, SectionHeader, SegmentedControl, Button } from '../../components/ui/BasicComponents';
-import { PRLineChart, ChartPoint } from '../../components/ui/DataVisuals';
+import { Card, SectionHeader, SegmentedControl, Button, NumberInput } from '../../components/ui/BasicComponents';
+import { PRLineChart, ChartPoint, ProgressRing } from '../../components/ui/DataVisuals';
 import { SPACING, BORDER_RADIUS, SHADOWS } from '../../theme/spacing';
 import {
   Dumbbell,
@@ -28,9 +31,8 @@ import {
   Plus,
   Calendar,
   Flame,
-  Sparkles,
   Award,
-  Footprints,
+  Moon,
 } from 'lucide-react-native';
 import { WorkoutPreviewModal } from '../workout/WorkoutPreviewModal';
 import { MotivationQuotesModal } from './MotivationQuotesModal';
@@ -64,6 +66,23 @@ interface TopLiftData {
 // HomeScreen uses parseQuoteText() from the dataset — no duplicate author map.
 const getQuoteAndAuthor = parseQuoteText;
 
+// Quote-of-the-day storage: one pinned quote per calendar date.
+const getTodayKey = () => {
+  const today = new Date();
+  return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+};
+
+const persistDailyQuote = async (quote: string) => {
+  try {
+    await safeStorage.setItem(
+      'motivation_quote_of_day',
+      JSON.stringify({ date: getTodayKey(), quote })
+    );
+  } catch {
+    // ignore — quote still shown for this session
+  }
+};
+
 export const HomeScreen: React.FC<HomeScreenProps> = ({
   user,
   onOpenProfile,
@@ -73,16 +92,22 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onOpenMuscleAnalysis,
 }) => {
   const { tokens, resolvedMode } = useTheme();
+  // Single source of truth for weight display: profile pref, default kg.
+  const weightUnit: 'kg' | 'lb' = user?.unitPrefs?.weight === 'lb' ? 'lb' : 'kg';
+  const displayWeightValue = (kg: number) =>
+    weightUnit === 'lb' ? Math.round(kgToLb(kg)) : kg;
+  const displayDelta = (deltaKg: number) =>
+    weightUnit === 'lb' ? Math.round(kgToLb(Math.abs(deltaKg))) : Math.abs(deltaKg);
   const avatarButtonRef = useRef<View>(null);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [quote, setQuote] = useState('');
+  // True once the launch effect has resolved the quote of the day.
+  // Until then the card shows neutral skeleton bars instead of the
+  // placeholder text, so no wrong quote ever flashes on screen.
+  const [quoteReady, setQuoteReady] = useState(false);
   const [isQuotesModalOpen, setIsQuotesModalOpen] = useState(false);
-  const [quoteMode, setQuoteMode] = useState<'rotate' | 'custom'>('rotate');
   const [customQuotes, setCustomQuotes] = useState<string[]>([]);
   const [selectedCustomQuote, setSelectedCustomQuote] = useState<string>('');
-  const [autoRotate, setAutoRotate] = useState<boolean>(true);
-  const [autoRotateInterval, setAutoRotateInterval] = useState<number>(15);
-  const [includeCustomInRotation, setIncludeCustomInRotation] = useState<boolean>(true);
 
   const { text: quoteTextDisplay, author: quoteAuthor } = useMemo(() => {
     return getQuoteAndAuthor(quote);
@@ -99,85 +124,43 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const [isWorkoutPreviewOpen, setIsWorkoutPreviewOpen] = useState(false);
   const [templates, setTemplates] = useState<WorkoutTemplate[]>([]);
   const [isStepsModalOpen, setIsStepsModalOpen] = useState(false);
-  const [weeklySteps, setWeeklySteps] = useState<{ day: string; steps: number; date: string }[]>([]);
   const [isWorkoutHistoryOpen, setIsWorkoutHistoryOpen] = useState(false);
   const [isPrHistoryOpen, setIsPrHistoryOpen] = useState(false);
   const [isTotalSetsGraphOpen, setIsTotalSetsGraphOpen] = useState(false);
 
-  // ── Step counter: load / generate weekly step data ──────────────────────
-  useEffect(() => {
-    const loadSteps = async () => {
-      const STEPS_KEY = 'reploop_weekly_steps';
-      const stored = await safeStorage.getItem(STEPS_KEY);
-      const today = new Date();
-      const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-
-      // Build 7-day window ending today
-      const week = Array.from({ length: 7 }, (_, i) => {
-        const d = new Date(today);
-        d.setDate(today.getDate() - (6 - i));
-        return {
-          day: days[d.getDay()],
-          date: d.toISOString().slice(0, 10),
-        };
-      });
-
-      let parsed: Record<string, number> = {};
-      try { parsed = stored ? JSON.parse(stored) : {}; } catch { /* ignore */ }
-
-      // Seed any missing days with realistic random steps (4k–12k)
-      let changed = false;
-      week.forEach(({ date }) => {
-        if (parsed[date] === undefined) {
-          const isToday = date === today.toISOString().slice(0, 10);
-          // Today has partial steps (30–70% of target)
-          const base = isToday
-            ? Math.floor(Math.random() * 4000) + 2000
-            : Math.floor(Math.random() * 8000) + 4000;
-          parsed[date] = base;
-          changed = true;
-        }
-      });
-
-      if (changed) {
-        await safeStorage.setItem(STEPS_KEY, JSON.stringify(parsed));
-      }
-
-      setWeeklySteps(week.map(({ day, date }) => ({
-        day,
-        date,
-        steps: parsed[date] ?? 0,
-      })));
-    };
-    loadSteps();
-  }, []);
-
-  const todaySteps = weeklySteps.length > 0 ? weeklySteps[weeklySteps.length - 1].steps : 0;
-  const weeklyTotal = weeklySteps.reduce((sum, d) => sum + d.steps, 0);
-  const stepGoal = 8000;
+  // ── Live step counter (real device pedometer) ──────────────────────
+  const { weeklySteps, todaySteps, weeklyTotal, stepGoal } = useWeeklySteps();
   const stepProgress = Math.min(todaySteps / stepGoal, 1);
 
-  // ── Time-based greeting: "Good morning/afternoon/evening, {firstName}" ──
-  const getGreeting = () => {
-    const hour = new Date().getHours();
-    let timeGreeting = 'Good morning';
-    if (hour >= 12 && hour < 17) timeGreeting = 'Good afternoon';
-    if (hour >= 17) timeGreeting = 'Good evening';
+  // ── Sleep log (bedtime mode + manual) ────────────────────────────────
+  const {
+    sleepHours, sleepTarget, setSleepHours, todayKey,
+    bedtimeISO, elapsedHours, startSleep, endSleep, cancelSleep,
+  } = useSleepLog();
+  const sleepProgress = bedtimeISO != null
+    ? Math.min(elapsedHours / sleepTarget, 1)
+    : Math.min(sleepHours / sleepTarget, 1);
+  const sleepRingLabel = bedtimeISO != null
+    ? `${elapsedHours}h`
+    : sleepHours > 0 ? `${sleepHours}h` : '—';
+  const [isSleepModalOpen, setIsSleepModalOpen] = useState(false);
+  const [sleepInput, setSleepInput] = useState(7);
 
-    const firstName = user?.name ? user.name.split(' ')[0] : 'Athlete';
-    return `${timeGreeting}, ${firstName}`;
+  // Apply a quote immediately AND pin it as today's pick so tab switches
+  // and restarts (which remount Home and re-run the launch effect) can't
+  // wipe out manual shuffle / pin actions.
+  const applyQuote = (next: string) => {
+    setQuote(next);
+    void persistDailyQuote(next);
   };
 
-  // Helper to pick next rotating quote
-  const pickNextQuote = (currentMode = quoteMode, currentCustoms = customQuotes, includeCustom = includeCustomInRotation) => {
-    if (currentMode === 'custom') return;
-    const pool = (includeCustom && currentCustoms.length > 0)
-      ? [...MOTIVATIONAL_QUOTES, ...currentCustoms]
-      : MOTIVATIONAL_QUOTES;
-
+  // Pick a fresh random quote (built-in library + user customs).
+  // Used for manual Shuffle; the daily quote is handled by the launch effect.
+  const shuffleQuote = (currentCustoms: string[] = customQuotes) => {
+    const pool = [...MOTIVATIONAL_QUOTES, ...currentCustoms];
     if (pool.length === 0) return;
     if (pool.length === 1) {
-      setQuote(pool[0]);
+      applyQuote(pool[0]);
       return;
     }
 
@@ -187,23 +170,21 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       next = pool[Math.floor(Math.random() * pool.length)];
       attempts++;
     }
-    setQuote(next);
+    // Guarantee a visible change when the pool allows it.
+    if (next === quote) {
+      const other = pool.find((q) => q !== quote);
+      if (other !== undefined) next = other;
+    }
+    applyQuote(next);
   };
 
-  // Load quotes configuration from AsyncStorage
+  // Load custom quotes, then show the quote of the day (fixed per date,
+  // re-rolled once daily so it changes day-to-day, not every re-open).
   useEffect(() => {
     const loadSettings = async () => {
-      let mode: 'rotate' | 'custom' = 'rotate';
       let loadedCustoms: string[] = [];
-      let activeCustom = '';
 
       try {
-        const savedMode = await safeStorage.getItem('motivation_quote_mode');
-        if (savedMode === 'custom' || savedMode === 'rotate') {
-          mode = savedMode as 'rotate' | 'custom';
-          setQuoteMode(mode);
-        }
-
         const savedCustomQuotes = await safeStorage.getItem('custom_motivation_quotes');
         if (savedCustomQuotes) {
           loadedCustoms = JSON.parse(savedCustomQuotes);
@@ -212,80 +193,44 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
         const savedSelectedCustom = await safeStorage.getItem('selected_custom_quote');
         if (savedSelectedCustom) {
-          activeCustom = savedSelectedCustom;
           setSelectedCustomQuote(savedSelectedCustom);
         } else if (loadedCustoms.length > 0) {
-          activeCustom = loadedCustoms[0];
           setSelectedCustomQuote(loadedCustoms[0]);
-        }
-
-        const savedAutoRotate = await safeStorage.getItem('motivation_auto_rotate');
-        if (savedAutoRotate !== null) {
-          setAutoRotate(savedAutoRotate === 'true');
-        }
-
-        const savedInterval = await safeStorage.getItem('motivation_auto_rotate_interval');
-        if (savedInterval) {
-          const parsed = parseInt(savedInterval, 10);
-          if (!isNaN(parsed) && parsed > 0) {
-            setAutoRotateInterval(parsed);
-          }
-        }
-
-        const savedIncludeCustom = await safeStorage.getItem('motivation_include_custom_rotation');
-        if (savedIncludeCustom !== null) {
-          setIncludeCustomInRotation(savedIncludeCustom === 'true');
         }
       } catch (e) {
         console.error('Home: Error loading settings', e);
       }
 
-      if (mode === 'custom' && (activeCustom || loadedCustoms.length > 0)) {
-        setQuote(activeCustom || loadedCustoms[0]);
-      } else {
-        setQuote(getRandomQuoteObject().text);
+      const todayKey = getTodayKey();
+      try {
+        const saved = await safeStorage.getItem('motivation_quote_of_day');
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (parsed.date === todayKey && typeof parsed.quote === 'string' && parsed.quote) {
+            setQuote(parsed.quote);
+            return;
+          }
+        }
+      } catch {
+        // fall through to re-roll
       }
+
+      const pool = [...MOTIVATIONAL_QUOTES, ...loadedCustoms];
+      const fresh = pool[Math.floor(Math.random() * pool.length)] ?? getRandomQuoteObject().text;
+      setQuote(fresh);
+      await persistDailyQuote(fresh);
     };
 
-    loadSettings();
+    loadSettings().finally(() => setQuoteReady(true));
   }, []);
-
-  // Continuous auto-rotation timer effect
-  useEffect(() => {
-    if (quoteMode !== 'rotate' || !autoRotate) return;
-
-    const timer = setInterval(() => {
-      pickNextQuote(quoteMode, customQuotes, includeCustomInRotation);
-    }, autoRotateInterval * 1000);
-
-    return () => clearInterval(timer);
-  }, [quoteMode, autoRotate, autoRotateInterval, includeCustomInRotation, customQuotes, quote]);
-
-  const handleModeChange = async (newMode: 'rotate' | 'custom') => {
-    setQuoteMode(newMode);
-    await safeStorage.setItem('motivation_quote_mode', newMode);
-
-    if (newMode === 'custom') {
-      if (selectedCustomQuote) {
-        setQuote(selectedCustomQuote);
-      } else if (customQuotes.length > 0) {
-        setSelectedCustomQuote(customQuotes[0]);
-        setQuote(customQuotes[0]);
-      }
-    } else {
-      pickNextQuote('rotate', customQuotes, includeCustomInRotation);
-    }
-  };
 
   const handleAddCustomQuote = async (newQ: string) => {
     const updated = [newQ, ...customQuotes];
     setCustomQuotes(updated);
     setSelectedCustomQuote(newQ);
-    setQuote(newQ);
-    setQuoteMode('custom');
+    applyQuote(newQ);
     await safeStorage.setItem('custom_motivation_quotes', JSON.stringify(updated));
     await safeStorage.setItem('selected_custom_quote', newQ);
-    await safeStorage.setItem('motivation_quote_mode', 'custom');
   };
 
   const handleDeleteCustomQuote = async (index: number) => {
@@ -294,40 +239,27 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     setCustomQuotes(updated);
     await safeStorage.setItem('custom_motivation_quotes', JSON.stringify(updated));
 
-    if (quoteMode === 'custom' && deletedQuote === quote) {
+    if (deletedQuote === quote) {
       if (updated.length > 0) {
         setSelectedCustomQuote(updated[0]);
-        setQuote(updated[0]);
+        applyQuote(updated[0]);
         await safeStorage.setItem('selected_custom_quote', updated[0]);
       } else {
-        setQuoteMode('rotate');
-        await safeStorage.setItem('motivation_quote_mode', 'rotate');
-        pickNextQuote('rotate', [], includeCustomInRotation);
+        setSelectedCustomQuote('');
+        const pool = [...MOTIVATIONAL_QUOTES];
+        const fresh = pool[Math.floor(Math.random() * pool.length)];
+        applyQuote(fresh);
       }
+    } else if (deletedQuote === selectedCustomQuote && updated.length > 0) {
+      setSelectedCustomQuote(updated[0]);
+      await safeStorage.setItem('selected_custom_quote', updated[0]);
     }
   };
 
   const handleSelectCustomQuote = async (q: string) => {
     setSelectedCustomQuote(q);
-    setQuote(q);
-    setQuoteMode('custom');
+    applyQuote(q);
     await safeStorage.setItem('selected_custom_quote', q);
-    await safeStorage.setItem('motivation_quote_mode', 'custom');
-  };
-
-  const handleToggleAutoRotate = async (enabled: boolean) => {
-    setAutoRotate(enabled);
-    await safeStorage.setItem('motivation_auto_rotate', String(enabled));
-  };
-
-  const handleChangeAutoRotateInterval = async (sec: number) => {
-    setAutoRotateInterval(sec);
-    await safeStorage.setItem('motivation_auto_rotate_interval', String(sec));
-  };
-
-  const handleToggleIncludeCustom = async (include: boolean) => {
-    setIncludeCustomInRotation(include);
-    await safeStorage.setItem('motivation_include_custom_rotation', String(include));
   };
 
   // Compute Top 3 Lifts and Total workout count from localDb
@@ -427,11 +359,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         const weeks = Math.max(1, Math.round((new Date(last.date).getTime() - new Date(first.date).getTime()) / (7 * 24 * 3600 * 1000)));
 
         if (delta > 0) {
-          insight = `Up ${delta} kg over ${weeks} week${weeks === 1 ? '' : 's'} across ${history.length} sessions.`;
+          insight = `Up ${displayDelta(delta)} ${weightUnit} over ${weeks} week${weeks === 1 ? '' : 's'} across ${history.length} sessions.`;
         } else if (delta === 0) {
-          insight = `Consistent ${last.bestWeightKg} kg load across ${history.length} logged sessions.`;
+          insight = `Consistent ${displayWeightValue(last.bestWeightKg)} ${weightUnit} load across ${history.length} logged sessions.`;
         } else {
-          insight = `Volume prioritized; load adjusted by ${Math.abs(delta)} kg over ${history.length} sessions.`;
+          insight = `Volume prioritized; load adjusted by ${displayDelta(delta)} ${weightUnit} over ${history.length} sessions.`;
         }
       }
 
@@ -570,11 +502,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       const weeks = Math.max(1, Math.round((new Date(last.date).getTime() - new Date(first.date).getTime()) / (7 * 24 * 3600 * 1000)));
 
       if (delta > 0) {
-        insight = `Up ${delta} kg over ${weeks} week${weeks === 1 ? '' : 's'} across ${history.length} sessions.`;
+        insight = `Up ${displayDelta(delta)} ${weightUnit} over ${weeks} week${weeks === 1 ? '' : 's'} across ${history.length} sessions.`;
       } else if (delta === 0) {
-        insight = `Consistent ${last.bestWeightKg} kg load across ${history.length} logged sessions.`;
+        insight = `Consistent ${displayWeightValue(last.bestWeightKg)} ${weightUnit} load across ${history.length} logged sessions.`;
       } else {
-        insight = `Volume prioritized; load adjusted by ${Math.abs(delta)} kg over ${history.length} sessions.`;
+        insight = `Volume prioritized; load adjusted by ${displayDelta(delta)} ${weightUnit} over ${history.length} sessions.`;
       }
     }
 
@@ -686,6 +618,27 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     }));
   }, [allSets, sessions]);
 
+  // Consecutive days with a completed workout (today counts if trained).
+  const workoutStreak = useMemo(() => {
+    const days = new Set(
+      sessions
+        .filter((s) => s.status === 'completed' && s.startedAt)
+        .map((s) => s.startedAt.slice(0, 10))
+    );
+    if (days.size === 0) return 0;
+    const cursor = new Date();
+    const iso = (d: Date) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    // Streak stays alive if today isn't trained yet but yesterday was.
+    if (!days.has(iso(cursor))) cursor.setDate(cursor.getDate() - 1);
+    let streak = 0;
+    while (days.has(iso(cursor))) {
+      streak += 1;
+      cursor.setDate(cursor.getDate() - 1);
+    }
+    return streak;
+  }, [sessions]);
+
   const handleStartEmptyWorkout = () => {
     const now = new Date().toISOString();
     const session: WorkoutSession = {
@@ -703,13 +656,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     onNavigateToWorkout();
   };
 
-  const getFormattedDate = () => {
-    const d = new Date();
-    const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    return `${days[d.getDay()]}, ${months[d.getMonth()]} ${d.getDate()}`;
-  };
-
   const formatRelativeDate = (dateStr?: string) => {
     if (!dateStr) return 'Recently';
     const diffMs = Date.now() - new Date(dateStr).getTime();
@@ -723,12 +669,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   };
 
   const getInitials = (name?: string) => {
-    if (!name) return 'RP';
-    const parts = name.trim().split(' ');
-    if (parts.length >= 2) {
-      return (parts[0][0] + parts[1][0]).toUpperCase();
-    }
-    return name.slice(0, 2).toUpperCase();
+    const first = name?.trim().split(' ')[0] || '';
+    if (!first) return 'RP';
+    return first.slice(0, 2).toUpperCase();
   };
 
   return (
@@ -743,17 +686,17 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         ]}
         showsVerticalScrollIndicator={false}
       >
-        {/* 1. Header with date, greeting and avatar */}
+        {/* 1. Header with greeting and avatar */}
         <View style={styles.header}>
-          <View style={styles.headerInfo}>
-            <View style={styles.dateRow}>
-              <Calendar size={13} color={tokens.accent} />
-              <Text style={[styles.dateText, { color: tokens.accent }]}>
-                {getFormattedDate().toUpperCase()}
-              </Text>
-            </View>
-            <Text style={[styles.greetingText, { color: tokens.textPrimary }]}>
-              {getGreeting()}
+          <View style={[styles.headerInfo, { flexDirection: 'row', alignItems: 'center', gap: 10 }]}>
+            <Image
+              source={require('../../../assets/splash.png')}
+              style={{ width: 32, height: 32, borderRadius: 16 }}
+              resizeMode="contain"
+              accessibilityLabel="REPLOOP logo"
+            />
+            <Text style={[styles.brandText, { color: tokens.textPrimary }]}>
+              REPLOOP
             </Text>
           </View>
 
@@ -786,7 +729,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           />
         </View>
 
-        {/* 2. Motivation / Mindset Quote Card */}
+        {/* 2. Motivation Hero */}
         <Card
           elevated
           style={[
@@ -807,20 +750,33 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 style={[
                   styles.quoteBadge,
                   {
-                    backgroundColor: tokens.paleLavender,
+                    backgroundColor: 'transparent',
                     borderColor: tokens.border,
                   },
                 ]}
               >
-                <Sparkles
-                  size={11}
-                  color={tokens.premium ?? (resolvedMode === 'dark' ? '#FFD700' : '#B8860B')}
-                />
+                <View
+                  style={{
+                    width: 32,
+                    height: 32,
+                    borderRadius: 16,
+                    backgroundColor: '#000000',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <Image
+                    source={require('../../../assets/splash.png')}
+                    style={{ width: 28, height: 28, borderRadius: 14 }}
+                    resizeMode="contain"
+                    accessibilityLabel="REPLOOP logo"
+                  />
+                </View>
                 <Text
                   style={[
                     styles.quoteTag,
                     {
-                      color: tokens.premium ?? (resolvedMode === 'dark' ? '#FFD700' : '#B8860B'),
+                      color: tokens.textPrimary,
                     },
                   ]}
                 >
@@ -834,32 +790,56 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 style={[
                   styles.quoteAccentBar,
                   {
-                    backgroundColor: tokens.premium ?? (resolvedMode === 'dark' ? '#FFD700' : '#B8860B'),
+                    backgroundColor: tokens.accent,
                   },
                 ]}
               />
               <View style={styles.quoteContentCol}>
-                <Text
-                  style={[
-                    styles.quoteText,
-                    { color: tokens.textPrimary },
-                  ]}
-                  numberOfLines={3}
-                >
-                  "{quoteTextDisplay || 'Tap to set your daily motivation.'}"
-                </Text>
-
-                {/* Right bottom corner author */}
-                {quoteAuthor ? (
-                  <View style={styles.quoteAuthorBottom}>
-                    <Text
-                      style={[styles.quoteAuthorText, { color: tokens.textSecondary }]}
-                      numberOfLines={1}
-                    >
-                      — {quoteAuthor}
-                    </Text>
+                {!quoteReady ? (
+                  <View style={{ gap: 8, paddingVertical: 4 }}>
+                    <View
+                      style={{
+                        height: 16,
+                        borderRadius: 8,
+                        backgroundColor: tokens.border,
+                        opacity: 0.55,
+                      }}
+                    />
+                    <View
+                      style={{
+                        height: 16,
+                        width: '65%',
+                        borderRadius: 8,
+                        backgroundColor: tokens.border,
+                        opacity: 0.55,
+                      }}
+                    />
                   </View>
-                ) : null}
+                ) : (
+                  <>
+                    <Text
+                      style={[
+                        styles.quoteText,
+                        { color: tokens.textPrimary },
+                      ]}
+                      numberOfLines={4}
+                    >
+                      "{quoteTextDisplay || 'Tap to set your daily motivation.'}"
+                    </Text>
+
+                    {/* Right bottom corner author */}
+                    {quoteAuthor ? (
+                      <View style={styles.quoteAuthorBottom}>
+                        <Text
+                          style={[styles.quoteAuthorText, { color: tokens.textSecondary }]}
+                          numberOfLines={1}
+                        >
+                          — {quoteAuthor}
+                        </Text>
+                      </View>
+                    ) : null}
+                  </>
+                )}
               </View>
             </View>
           </Pressable>
@@ -900,22 +880,24 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           ) : (
             <View style={styles.trainingSection}>
               <View style={styles.heroHeader}>
-                <View style={[styles.heroIconBox, { backgroundColor: tokens.mintGreen, borderColor: tokens.border }]}>
-                  <Dumbbell size={18} color={tokens.accent} />
+                <View style={[styles.heroIconBox, { backgroundColor: 'transparent', borderColor: tokens.border }]}>
+                  <View style={{ position: 'relative', width: 24, height: 24, alignItems: 'center', justifyContent: 'center' }}>
+                    <Flame size={24} color="#EA580C" />
+                    <View style={{ position: 'absolute', bottom: 0, alignItems: 'center', justifyContent: 'center' }}>
+                      <Flame size={12} color="#FACC15" />
+                    </View>
+                  </View>
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.heroPretitle, { color: tokens.textSecondary }]}>
-                    TODAY'S TRAINING
+                    {workoutStreak > 0 ? `${workoutStreak}-DAY STREAK` : "START YOUR STREAK"}
                   </Text>
                   <Text style={[styles.heroTitle, { color: tokens.textPrimary }]}>
                     Ready for your session?
                   </Text>
                 </View>
-              </View>
-              <Text style={[styles.heroSubtitle, { color: tokens.textSecondary }]}>
-                Pick a structured template or launch a blank session to record sets.
-              </Text>
-              <View style={styles.heroActionRow}>
+          </View>
+          <View style={styles.heroActionRow}>
                 <Button
                   onPress={handleStartEmptyWorkout}
                   size="md"
@@ -973,7 +955,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 </Text>
               </View>
               <Text style={[styles.snapshotValue, { color: tokens.textPrimary }]}>
-                {bestLift.weight} <Text style={styles.snapshotUnit}>kg</Text>
+                {displayWeightValue(bestLift.weight)} <Text style={styles.snapshotUnit}>{weightUnit}</Text>
               </Text>
               <Text style={[styles.snapshotSub, { color: tokens.textSecondary }]} numberOfLines={1}>
                 {bestLift.name}
@@ -1002,38 +984,54 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </Pressable>
         </View>
 
-        {/* 4. Personal Records (PRs) */}
+        {/* 4. Recovery — Steps + Sleep */}
+        <View style={styles.sectionWrap}>
+          <SectionHeader title="Recovery" />
+          <View style={styles.recoveryList}>
+            <Pressable
+              onPress={() => setIsStepsModalOpen(true)}
+              style={({ pressed }) => [{ flex: 1 }, { opacity: pressed ? 0.88 : 1 }]}
+            >
+              <Card elevated style={styles.recoverySideCard}>
+                <ProgressRing
+                  size={88}
+                  strokeWidth={9}
+                  progress={stepProgress}
+                  label={`${todaySteps.toLocaleString()}`}
+                  color="#0EA5E9"
+                />
+                <Text style={[styles.recoverySideTitle, { color: tokens.textPrimary }]}>
+                  Steps
+                </Text>
+              </Card>
+            </Pressable>
+            <Pressable
+              onPress={() => {
+                setSleepInput(sleepHours > 0 ? sleepHours : 7);
+                setIsSleepModalOpen(true);
+              }}
+              style={({ pressed }) => [{ flex: 1 }, { opacity: pressed ? 0.88 : 1 }]}
+            >
+              <Card elevated style={styles.recoverySideCard}>
+                <ProgressRing
+                  size={88}
+                  strokeWidth={9}
+                  progress={sleepProgress}
+                  label={sleepRingLabel}
+                  color="#8B5CF6"
+                />
+                <Text style={[styles.recoverySideTitle, { color: tokens.textPrimary }]}>
+                  {bedtimeISO != null ? 'Sleeping' : 'Sleep'}
+                </Text>
+              </Card>
+            </Pressable>
+          </View>
+        </View>
+
+        {/* 5. Personal Records (PRs) */}
         <View style={styles.sectionWrap}>
           <SectionHeader
             title="Personal Records"
-            subtitle="Tap any lift for progression graph"
-            action={
-              <Pressable
-                onPress={onOpenMuscleAnalysis}
-                style={({ pressed }) => [
-                  styles.analysisBtn,
-                  {
-                    borderColor: tokens.border,
-                    backgroundColor: tokens.surfaceElevated,
-                    opacity: pressed ? 0.75 : 1,
-                  },
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.analysisBtnText,
-                    { color: tokens.textPrimary },
-                  ]}
-                >
-                  Analysis
-                </Text>
-                <ChevronRight
-                  size={13}
-                  color={resolvedMode === 'dark' ? '#FFFFFF' : '#0A0A0A'}
-                  strokeWidth={2.4}
-                />
-              </Pressable>
-            }
           />
 
           <View style={styles.prCardsGrid}>
@@ -1068,75 +1066,31 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
                 <View style={styles.prCardValueRow}>
                   <Text style={[styles.prCardWeight, { color: tokens.textPrimary }]}>
-                    {pr.maxWeightKg}
+                    {displayWeightValue(pr.maxWeightKg)}
                   </Text>
                   <Text style={[styles.prCardUnit, { color: tokens.textSecondary }]}>
-                    kg
+                    {weightUnit}
                   </Text>
                 </View>
 
                 <Text style={[styles.prCardSubtext, { color: tokens.textSecondary }]} numberOfLines={1}>
-                  {pr.maxReps} reps • 1RM {Math.round(pr.maxWeightKg * 1.15)}k
+                  {pr.maxReps} reps • 1RM {displayWeightValue(Math.round(pr.maxWeightKg * 1.15))} {weightUnit}
                 </Text>
-
-                <View style={styles.prCardFooter}>
-                  <TrendingUp size={10} color={tokens.accent} />
-                  <Text style={[styles.prCardFooterText, { color: tokens.accent }]}>
-                    Graph
-                  </Text>
-                </View>
               </Pressable>
             ))}
           </View>
+
+          <Button
+            fullWidth
+            size="lg"
+            onPress={onOpenMuscleAnalysis}
+            icon={<ChevronRight size={18} color="#0A0A0A" strokeWidth={2.4} />}
+            style={{ backgroundColor: '#FFFFFF', borderColor: tokens.border, marginTop: 12 }}
+            textColor="#0A0A0A"
+          >
+            Analysis
+          </Button>
         </View>
-
-        {/* 5. Step Counter Card */}
-        <Pressable
-          id="home-step-counter-card"
-          onPress={() => setIsStepsModalOpen(true)}
-          style={({ pressed }) => ({
-            opacity: pressed ? 0.88 : 1,
-          })}
-        >
-          <Card elevated style={styles.stepsCard}>
-            <View style={styles.stepsCardLeft}>
-              <View style={[styles.stepsIconBox, { backgroundColor: tokens.softPeach, borderColor: tokens.border }]}>
-                <Footprints size={18} color="#0EA5E9" />
-              </View>
-              <View style={styles.stepsInfo}>
-                <Text style={[styles.stepsPretitle, { color: tokens.textSecondary }]}>TODAY'S STEPS</Text>
-                <View style={styles.stepsValueRow}>
-                  <Text style={[styles.stepsValue, { color: tokens.textPrimary }]}>
-                    {todaySteps.toLocaleString()}
-                  </Text>
-                  <Text style={[styles.stepsGoal, { color: tokens.textSecondary }]}>
-                    /{stepGoal.toLocaleString()}
-                  </Text>
-                </View>
-              </View>
-            </View>
-            <View style={styles.stepsCardRight}>
-              <Text style={[styles.stepsWeeklyLabel, { color: tokens.textSecondary }]}>THIS WEEK</Text>
-              <Text style={[styles.stepsWeeklyValue, { color: tokens.textPrimary }]}>
-                {(weeklyTotal / 1000).toFixed(1)}k
-              </Text>
-              <ChevronRight size={14} color={tokens.textSecondary} />
-            </View>
-          </Card>
-          {/* Progress bar */}
-          <View style={[styles.stepsProgressTrack, { backgroundColor: tokens.border }]}>
-            <View
-              style={[
-                styles.stepsProgressFill,
-                {
-                  backgroundColor: tokens.accent,
-                  width: `${Math.round(stepProgress * 100)}%`,
-                },
-              ]}
-            />
-          </View>
-        </Pressable>
-
 
         {/* Quote card moved above — see section 2 */}
 
@@ -1222,6 +1176,88 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </View>
         </BottomSheet>
 
+        {/* Sleep BottomSheet — bedtime mode + manual entry */}
+        <BottomSheet
+          isOpen={isSleepModalOpen}
+          onClose={() => setIsSleepModalOpen(false)}
+          title={bedtimeISO != null ? 'Sleeping' : 'Log Sleep'}
+          size="sm"
+        >
+          <View style={styles.modalBody}>
+            {bedtimeISO != null ? (
+              <>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <Moon size={18} color="#8B5CF6" />
+                  <Text style={{ fontSize: 14, fontWeight: '700', color: tokens.textPrimary }}>
+                    In bed since {formatClockTime(bedtimeISO)}
+                  </Text>
+                </View>
+                <Text style={[styles.modalStatLabel, { color: tokens.textSecondary }]}>
+                  About {elapsedHours}h so far (target {sleepTarget}h)
+                </Text>
+                <Button
+                  fullWidth
+                  onPress={async () => {
+                    await endSleep();
+                    setIsSleepModalOpen(false);
+                  }}
+                >
+                  Wake Up
+                </Button>
+                <Button
+                  variant="secondary"
+                  fullWidth
+                  onPress={async () => {
+                    await cancelSleep();
+                    setIsSleepModalOpen(false);
+                  }}
+                >
+                  Discard Night
+                </Button>
+              </>
+            ) : (
+              <>
+                <Text style={[styles.modalStatLabel, { color: tokens.textSecondary }]}>
+                  Tap below when you go to bed — duration is tracked automatically.
+                </Text>
+                <Button
+                  fullWidth
+                  onPress={async () => {
+                    await startSleep();
+                    setIsSleepModalOpen(false);
+                  }}
+                >
+                  Start Sleep
+                </Button>
+                <Text style={[styles.modalStatLabel, { color: tokens.textSecondary }]}>
+                  Or enter last night manually (target {sleepTarget}h)
+                </Text>
+                <NumberInput
+                  label="Sleep (hours)"
+                  value={sleepInput}
+                  onChange={setSleepInput}
+                  step={0.5}
+                  min={0}
+                  max={24}
+                />
+                <Button
+                  variant="secondary"
+                  fullWidth
+                  onPress={() => {
+                    setSleepHours(todayKey, sleepInput);
+                    setIsSleepModalOpen(false);
+                  }}
+                >
+                  Save Manually
+                </Button>
+              </>
+            )}
+            <Button variant="secondary" fullWidth onPress={() => setIsSleepModalOpen(false)}>
+              Close
+            </Button>
+          </View>
+        </BottomSheet>
+
         {/* Detail BottomSheet for Top Lift PR Chart & Insights */}
         {selectedLift && (
           <BottomSheet
@@ -1237,7 +1273,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     Best Working Weight
                   </Text>
                   <Text style={[styles.modalStatValue, { color: tokens.textPrimary }]}>
-                    {selectedLift.bestWeightKg} kg
+                    {displayWeightValue(selectedLift.bestWeightKg)} {weightUnit}
                   </Text>
                   <Text style={[styles.modalStatDate, { color: tokens.textSecondary }]}>
                     Achieved {selectedLift.prDate}
@@ -1249,7 +1285,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     Estimated 1RM (Epley)
                   </Text>
                   <Text style={[styles.modalStatValue, { color: tokens.textPrimary }]}>
-                    {selectedLift.bestE1rm} kg
+                    {displayWeightValue(selectedLift.bestE1rm)} {weightUnit}
                   </Text>
                   <Text style={[styles.modalStatDate, { color: tokens.textSecondary }]}>
                     Working sets only
@@ -1274,10 +1310,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   </Text>
                 </View>
                 <PRLineChart
-                  unit="kg"
+                  unit={weightUnit}
                   data={selectedLift.history.map((h) => ({
                     date: h.date,
-                    value: chartMetric === 'weight' ? h.bestWeightKg : h.bestE1rm,
+                    value: chartMetric === 'weight' ? displayWeightValue(h.bestWeightKg) : displayWeightValue(h.bestE1rm),
                   }))}
                 />
               </Card>
@@ -1336,7 +1372,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             </View>
 
             <Text style={[styles.historySectionLabel, { color: tokens.textSecondary }]}>
-              ALL COMPLETED SESSIONS ({completedWorkoutsList.length})
+              Sessions
             </Text>
 
             {completedWorkoutsList.length > 0 ? (
@@ -1362,25 +1398,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                             {session.name}
                           </Text>
                           <Text style={[styles.historySessionDate, { color: tokens.textSecondary }]}>
-                            {sessionDate} • {durationMins > 0 ? `${durationMins} min` : '< 1 min'}
+                            {sessionDate} • {durationMins > 0 ? `${durationMins} min` : '< 1 min'} • {sessionSets.length} {sessionSets.length === 1 ? 'set' : 'sets'}
                           </Text>
                         </View>
-                        <View style={[styles.completedChip, { backgroundColor: tokens.surfaceElevated, borderColor: tokens.border }]}>
-                          <Text style={[styles.completedText, { color: '#22C55E' }]}>
-                            Done
-                          </Text>
-                        </View>
-                      </View>
-
-                      <View style={[styles.historyDivider, { backgroundColor: tokens.border }]} />
-
-                      <View style={styles.historySessionMetaRow}>
-                        <Text style={[styles.historySessionMetaText, { color: tokens.textSecondary }]}>
-                          Total Sets: <Text style={{ color: tokens.textPrimary, fontWeight: '700' }}>{sessionSets.length}</Text>
-                        </Text>
-                        <Text style={[styles.historySessionMetaText, { color: tokens.textSecondary }]}>
-                          Status: <Text style={{ color: '#22C55E', fontWeight: '700' }}>Completed</Text>
-                        </Text>
+                        <View style={styles.completedDot} />
                       </View>
                     </Card>
                   );
@@ -1416,7 +1437,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               <Card elevated style={styles.historyModalStatCard}>
                 <Text style={[styles.historyModalStatLabel, { color: tokens.textSecondary }]}>TOP PR LIFT</Text>
                 <Text style={[styles.historyModalStatValue, { color: tokens.textPrimary }]}>
-                  {bestLift.weight} kg
+                  {displayWeightValue(bestLift.weight)} {weightUnit}
                 </Text>
                 <Text style={[styles.historyModalStatSub, { color: tokens.textSecondary }]} numberOfLines={1}>
                   {bestLift.name}
@@ -1434,7 +1455,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             </View>
 
             <Text style={[styles.historySectionLabel, { color: tokens.textSecondary }]}>
-              ALL RECORDED LIFTS (TAP FOR GRAPH)
+              Recorded lifts
             </Text>
 
             <View style={styles.prHistoryList}>
@@ -1467,25 +1488,24 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       {pr.exerciseName}
                     </Text>
                     <Text style={[styles.prHistorySubtext, { color: tokens.textSecondary }]}>
-                      {pr.maxReps} reps • Est. 1RM {pr.maxE1rm} kg • {pr.equipment}
+                      {pr.maxReps} reps • Est. 1RM {displayWeightValue(pr.maxE1rm)} {weightUnit}
                     </Text>
                   </View>
 
                   <View style={styles.prHistoryItemRight}>
                     <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 2 }}>
                       <Text style={[styles.prHistoryWeight, { color: tokens.textPrimary }]}>
-                        {pr.maxWeightKg}
+                        {displayWeightValue(pr.maxWeightKg)}
                       </Text>
                       <Text style={[styles.prHistoryUnit, { color: tokens.textSecondary }]}>
-                        kg
+                        {weightUnit}
                       </Text>
                     </View>
-                    <View style={styles.prHistoryDateBadge}>
-                      <Text style={[styles.prHistoryDateText, { color: tokens.accent }]}>
-                        {pr.date}
-                      </Text>
-                    </View>
+                    <Text style={[styles.prHistoryDateText, { color: tokens.textSecondary }]}>
+                      {pr.date}
+                    </Text>
                   </View>
+                  <ChevronRight size={15} color={tokens.textDisabled} />
                 </Pressable>
               ))}
             </View>
@@ -1540,7 +1560,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             </Card>
 
             <Text style={[styles.historySectionLabel, { color: tokens.textSecondary }]}>
-              SETS LOGGED PER DATE
+              By date
             </Text>
 
             <View style={styles.setsDateList}>
@@ -1556,16 +1576,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   ]}
                 >
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                    <Calendar size={14} color={tokens.accent} />
+                    <Calendar size={12} color={tokens.accent} />
                     <Text style={[styles.setsDateLabel, { color: tokens.textPrimary }]}>
                       {item.date}
                     </Text>
                   </View>
-                  <View style={[styles.setsCountChip, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
-                    <Text style={[styles.setsCountText, { color: '#22C55E' }]}>
-                      {item.value} {item.value === 1 ? 'set' : 'sets'}
-                    </Text>
-                  </View>
+                  <Text style={[styles.setsCountText, { color: '#22C55E' }]}>
+                    {item.value} {item.value === 1 ? 'set' : 'sets'}
+                  </Text>
                 </View>
               ))}
             </View>
@@ -1607,19 +1625,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           isOpen={isQuotesModalOpen}
           onClose={() => setIsQuotesModalOpen(false)}
           currentQuote={quote}
-          mode={quoteMode}
-          onModeChange={handleModeChange}
           customQuotes={customQuotes}
           onAddCustomQuote={handleAddCustomQuote}
           onDeleteCustomQuote={handleDeleteCustomQuote}
           onSelectCustomQuote={handleSelectCustomQuote}
-          autoRotate={autoRotate}
-          onToggleAutoRotate={handleToggleAutoRotate}
-          autoRotateInterval={autoRotateInterval}
-          onChangeAutoRotateInterval={handleChangeAutoRotateInterval}
-          includeCustomInRotation={includeCustomInRotation}
-          onToggleIncludeCustom={handleToggleIncludeCustom}
-          onNextQuote={() => pickNextQuote(quoteMode, customQuotes, includeCustomInRotation)}
+          onNextQuote={() => shuffleQuote()}
         />
       </ScrollView>
     </View>
@@ -1659,11 +1669,11 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     letterSpacing: 1.1,
   },
-  greetingText: {
-    fontSize: 23,
+  brandText: {
+    fontSize: 24,
         fontFamily: "Inter",
-    fontWeight: '700',
-    letterSpacing: -0.4,
+    fontWeight: '800',
+    letterSpacing: 2,
   },
   avatarButton: {
     width: 44,
@@ -1803,7 +1813,7 @@ const styles = StyleSheet.create({
     fontWeight: '400',
   },
   sectionWrap: {
-    gap: 10,
+    gap: 8,
   },
   prCardsGrid: {
     flexDirection: 'row',
@@ -1811,11 +1821,12 @@ const styles = StyleSheet.create({
   },
   prCard: {
     flex: 1,
-    paddingVertical: 13,
-    paddingHorizontal: 9,
+    minWidth: 0,
+    paddingVertical: 10,
+    paddingHorizontal: 8,
     borderRadius: BORDER_RADIUS.lg,
     borderWidth: 1,
-    gap: 4,
+    gap: 3,
   },
   prCardTop: {
     flexDirection: 'row',
@@ -1863,17 +1874,6 @@ const styles = StyleSheet.create({
     lineHeight: 13,
     fontWeight: '400',
   },
-  prCardFooter: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3.5,
-    marginTop: 3,
-  },
-  prCardFooterText: {
-    fontSize: 9.5,
-        fontFamily: "Inter",
-    fontWeight: '600',
-  },
   recentList: {
     gap: 8,
   },
@@ -1905,17 +1905,11 @@ const styles = StyleSheet.create({
     fontWeight: '400',
     marginTop: 2,
   },
-  completedChip: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-    borderWidth: 1,
-  },
-  completedText: {
-    fontSize: 10,
-        fontFamily: "Inter",
-    fontWeight: '600',
-    letterSpacing: 0.5,
+  completedDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#22C55E',
   },
   emptyRecentCard: {
     padding: SPACING.xl,
@@ -1934,8 +1928,8 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   motivationCard: {
-    padding: 18,
-    borderRadius: BORDER_RADIUS.lg,
+    padding: 22,
+    borderRadius: BORDER_RADIUS.xl,
     borderWidth: 1,
   },
   unifiedCard: {
@@ -1992,12 +1986,12 @@ const styles = StyleSheet.create({
   },
   quoteText: {
     flex: 1,
-    fontSize: 17,
+    fontSize: 21,
         fontFamily: "Inter",
-    lineHeight: 25,
+    lineHeight: 30,
     fontStyle: 'italic',
-    fontWeight: '600',
-    letterSpacing: -0.2,
+    fontWeight: '700',
+    letterSpacing: -0.3,
   },
   unifiedDivider: {
     height: 1,
@@ -2067,80 +2061,21 @@ const styles = StyleSheet.create({
         fontFamily: "Inter",
     lineHeight: 18,
   },
-  // ── Step Counter ────────────────────────────────────────────────────────
-  stepsCard: {
+  // ── Recovery (Steps + Sleep side by side) ────────────────────────────────
+  recoveryList: {
     flexDirection: 'row',
+    gap: SPACING.elementGap,
+  },
+  recoverySideCard: {
     alignItems: 'center',
-    justifyContent: 'space-between',
-    padding: 16,
+    gap: 8,
+    padding: SPACING.cardPadding,
     borderRadius: BORDER_RADIUS.lg,
-    borderBottomLeftRadius: 0,
-    borderBottomRightRadius: 0,
   },
-  stepsCardLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    flex: 1,
-  },
-  stepsIconBox: {
-    width: 40,
-    height: 40,
-    borderRadius: BORDER_RADIUS.full,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  stepsInfo: {
-    gap: 3,
-  },
-  stepsPretitle: {
-    fontSize: 9.5,
-        fontFamily: "Inter",
-    fontWeight: '600',
-    letterSpacing: 1,
-  },
-  stepsValueRow: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    gap: 2,
-  },
-  stepsValue: {
-    fontSize: 20,
+  recoverySideTitle: {
+    fontSize: 13,
         fontFamily: "Inter",
     fontWeight: '700',
-    letterSpacing: -0.5,
-  },
-  stepsGoal: {
-    fontSize: 12,
-        fontFamily: "Inter",
-    fontWeight: '400',
-  },
-  stepsCardRight: {
-    alignItems: 'flex-end',
-    gap: 3,
-  },
-  stepsWeeklyLabel: {
-    fontSize: 9.5,
-        fontFamily: "Inter",
-    fontWeight: '600',
-    letterSpacing: 1,
-  },
-  stepsWeeklyValue: {
-    fontSize: 16,
-        fontFamily: "Inter",
-    fontWeight: '700',
-    letterSpacing: -0.3,
-  },
-  stepsProgressTrack: {
-    height: 3,
-    borderBottomLeftRadius: BORDER_RADIUS.lg,
-    borderBottomRightRadius: BORDER_RADIUS.lg,
-    overflow: 'hidden',
-  },
-  stepsProgressFill: {
-    height: 3,
-    borderRadius: BORDER_RADIUS.lg,
   },
   // Modal
   stepsModalBody: {
@@ -2229,23 +2164,6 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontFamily: "Inter",
   },
-  // ── Analysis Button ────────────────────────────────────────────────────
-  analysisBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 12,
-    paddingVertical: 5.5,
-    borderRadius: BORDER_RADIUS.full,
-    borderWidth: 1,
-    borderColor: '#FFFFFF',
-  },
-  analysisBtnText: {
-    fontSize: 12,
-        fontFamily: "Inter",
-    fontWeight: '700',
-    letterSpacing: 0.2,
-  },
   // ── History Modals (Workout History / PR History / Total Sets) ─────────
   historyModalHeader: {
     flexDirection: 'row',
@@ -2253,7 +2171,7 @@ const styles = StyleSheet.create({
   },
   historyModalStatCard: {
     flex: 1,
-    padding: 14,
+    padding: 12,
     gap: 3,
   },
   historyModalStatLabel: {
@@ -2274,18 +2192,17 @@ const styles = StyleSheet.create({
     fontWeight: '400',
   },
   historySectionLabel: {
-    fontSize: 10,
+    fontSize: 12,
         fontFamily: "Inter",
-    fontWeight: '700',
-    letterSpacing: 1,
+    fontWeight: '600',
+    letterSpacing: 0.2,
     marginTop: 4,
   },
   historyFullList: {
     gap: 8,
   },
   historySessionCard: {
-    padding: 14,
-    gap: 10,
+    padding: 12,
     borderRadius: BORDER_RADIUS.lg,
   },
   historySessionTop: {
@@ -2313,21 +2230,6 @@ const styles = StyleSheet.create({
     fontWeight: '400',
     marginTop: 2,
   },
-  historyDivider: {
-    height: 1,
-    width: '100%',
-    opacity: 0.4,
-  },
-  historySessionMetaRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  historySessionMetaText: {
-    fontSize: 11.5,
-        fontFamily: "Inter",
-    fontWeight: '500',
-  },
   // ── PR History ──────────────────────────────────────────────────────────
   prHistoryList: {
     gap: 8,
@@ -2336,9 +2238,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    padding: 14,
+    padding: 12,
     borderRadius: BORDER_RADIUS.lg,
     borderWidth: 1,
+    gap: 8,
   },
   prHistoryItemLeft: {
     flex: 1,
@@ -2372,15 +2275,10 @@ const styles = StyleSheet.create({
         fontFamily: "Inter",
     fontWeight: '500',
   },
-  prHistoryDateBadge: {
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 6,
-  },
   prHistoryDateText: {
-    fontSize: 9.5,
+    fontSize: 10,
         fontFamily: "Inter",
-    fontWeight: '600',
+    fontWeight: '500',
   },
   // ── Total Sets Graph ──────────────────────────────────────────────────
   setsDateList: {
@@ -2391,7 +2289,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingVertical: 10,
-    paddingHorizontal: 14,
+    paddingHorizontal: 12,
     borderRadius: BORDER_RADIUS.lg,
     borderWidth: 1,
   },
@@ -2400,12 +2298,6 @@ const styles = StyleSheet.create({
         fontFamily: "Inter",
     fontWeight: '600',
     letterSpacing: -0.1,
-  },
-  setsCountChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 8,
-    borderWidth: 1,
   },
   setsCountText: {
     fontSize: 12,

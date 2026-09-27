@@ -319,6 +319,7 @@ class LocalDatabase {
       this.enqueueMutation('user', user.id, 'upsert', user);
     }
     this.persist();
+    this.notify();
   }
 
   public addConsent(consent: ConsentRecord) {

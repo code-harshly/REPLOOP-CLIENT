@@ -294,6 +294,7 @@ export const Input: React.FC<{
   onChange: (val: string) => void;
   placeholder?: string;
   type?: string;
+  secure?: boolean;
   error?: string;
   autoFocus?: boolean;
   style?: StyleProp<ViewStyle>;
@@ -304,6 +305,7 @@ export const Input: React.FC<{
   onChange,
   placeholder,
   type = 'text',
+  secure = false,
   error,
   autoFocus = false,
   style,
@@ -323,6 +325,8 @@ export const Input: React.FC<{
         placeholder={placeholder}
         placeholderTextColor={tokens.textDisabled}
         onChangeText={onChange}
+        secureTextEntry={secure}
+        autoCapitalize={secure ? 'none' : 'sentences'}
         keyboardType={type === 'number' ? 'numeric' : 'default'}
         style={[
           styles.textInput,
@@ -586,20 +590,26 @@ const styles = StyleSheet.create({
   },
   inputContainer: {
     width: '100%',
+    minWidth: 0,
+    flexShrink: 1,
     marginBottom: SPACING.md,
   },
   inputLabel: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '500',
     marginBottom: SPACING.sm,
   },
   textInput: {
-    height: 46,
+    height: 48,
+    width: '100%',
+    minWidth: 0,
     paddingHorizontal: SPACING.lg,
     paddingVertical: SPACING.md,
     borderRadius: BORDER_RADIUS.md,
     borderWidth: 1,
-    fontSize: 15,
+    fontSize: 16,
+    // @ts-ignore - react-native-web only: include padding/border in width so the field never overflows its container
+    boxSizing: 'border-box',
   },
   inputError: {
     fontSize: 11,

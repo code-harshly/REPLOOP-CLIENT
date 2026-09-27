@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { View, Text, ScrollView, StyleSheet, Pressable, TextInput, Modal, Dimensions } from 'react-native';
+import { View, Text, ScrollView, StyleSheet, Pressable, TextInput, Dimensions } from 'react-native';
 import { useTheme } from '../../theme/tokens';
+import { BottomSheet, Dialog } from '../../components/ui/Modals';
 import {
   WorkoutSession,
   LoggedSet,
@@ -21,7 +22,6 @@ import {
   Trash2,
   ArrowLeftRight,
   Check,
-  X,
   Dumbbell,
   Trophy,
 } from 'lucide-react-native';
@@ -586,91 +586,73 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
         onSelectExercise={handleSelectExercise}
       />
 
-      {/* Rest Timer Config Modal */}
-      <Modal visible={!!editingRestTimerExId} transparent animationType="fade">
-        <View style={styles.modalBackdrop}>
-          <View style={[styles.restConfigCard, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
-            <View style={styles.modalHeader}>
-              <Text style={[styles.modalTitle, { color: tokens.textPrimary }]}>Set Rest Timer</Text>
-              <Pressable onPress={() => setEditingRestTimerExId(null)}>
-                <X size={20} color={tokens.textSecondary} />
-              </Pressable>
-            </View>
-
-            <View style={styles.restOptionGrid}>
-              {[30, 60, 90, 120, 150, 180, 240, 300].map(sec => (
-                <Pressable
-                  key={sec}
-                  onPress={() => handleSetExerciseRest(editingRestTimerExId!, sec)}
-                  style={[
-                    styles.restOption,
-                    { backgroundColor: (restDurations[editingRestTimerExId!] || 120) === sec ? tokens.accent : tokens.surfaceElevated }
-                  ]}
-                >
-                  <Text style={[styles.restOptionText, { color: (restDurations[editingRestTimerExId!] || 120) === sec ? '#FFF' : tokens.textPrimary }]}>
-                    {formatDurationCol(sec)}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
-          </View>
+      {/* Rest Timer Config Sheet */}
+      <BottomSheet
+        isOpen={!!editingRestTimerExId}
+        onClose={() => setEditingRestTimerExId(null)}
+        size="sm"
+        title="Set Rest Timer"
+      >
+        <View style={styles.restOptionGrid}>
+          {[30, 60, 90, 120, 150, 180, 240, 300].map(sec => (
+            <Pressable
+              key={sec}
+              onPress={() => handleSetExerciseRest(editingRestTimerExId!, sec)}
+              style={[
+                styles.restOption,
+                { backgroundColor: (restDurations[editingRestTimerExId!] || 120) === sec ? tokens.accent : tokens.surfaceElevated }
+              ]}
+            >
+              <Text style={[styles.restOptionText, { color: (restDurations[editingRestTimerExId!] || 120) === sec ? '#FFF' : tokens.textPrimary }]}>
+                {formatDurationCol(sec)}
+              </Text>
+            </Pressable>
+          ))}
         </View>
-      </Modal>
+      </BottomSheet>
 
       {/* Discard Confirmation */}
-      <Modal visible={showDiscardModal} transparent animationType="fade">
-        <View style={styles.modalBackdrop}>
-          <View style={[styles.confirmCard, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
-            <Text style={[styles.confirmTitle, { color: tokens.textPrimary }]}>Discard Workout?</Text>
-            <Text style={[styles.confirmText, { color: tokens.textSecondary }]}>
-              Are you sure you want to cancel? Any unsaved sets will be lost.
-            </Text>
-            <View style={styles.confirmActions}>
-              <Pressable onPress={() => { setShowDiscardModal(false); onDiscardSession(); }} style={[styles.confirmBtn, { backgroundColor: tokens.destructive }]}>
-                <Text style={styles.confirmBtnText}>Discard</Text>
-              </Pressable>
-              <Pressable onPress={() => setShowDiscardModal(false)} style={[styles.confirmBtn, { backgroundColor: tokens.surfaceElevated }]}>
-                <Text style={[styles.confirmBtnText, { color: tokens.textPrimary }]}>Resume</Text>
-              </Pressable>
-            </View>
-          </View>
-        </View>
-      </Modal>
+      <Dialog
+        isOpen={showDiscardModal}
+        onClose={() => setShowDiscardModal(false)}
+        title="Discard Workout?"
+        description="Are you sure you want to cancel? Any unsaved sets will be lost."
+        confirmText="Discard"
+        confirmVariant="destructive"
+        cancelText="Resume"
+        onConfirm={() => { setShowDiscardModal(false); onDiscardSession(); }}
+      />
 
       {/* Finish Summary */}
-      <Modal visible={showFinishSummary} transparent animationType="slide">
-        <View style={styles.modalBackdrop}>
-          <View style={[styles.summaryCard, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
-            <View style={[styles.trophyIcon, { backgroundColor: tokens.surfaceElevated, borderColor: tokens.border, borderWidth: 1 }]}>
-              <Trophy size={32} color={tokens.accent} />
-            </View>
-            <Text style={[styles.summaryTitle, { color: tokens.textPrimary }]}>Workout Complete!</Text>
-            <Text style={[styles.summaryText, { color: tokens.textSecondary }]}>Great job! Here is your summary:</Text>
-
-            <View style={[styles.summaryStats, { backgroundColor: tokens.surfaceElevated, borderColor: tokens.border }]}>
-              <View style={styles.summaryStat}>
-                <Text style={[styles.statLabel, { color: tokens.textSecondary }]}>Time</Text>
-                <Text style={[styles.statValue, { color: tokens.accent }]}>{formatDurationCol(elapsedSeconds)}</Text>
-              </View>
-              <View style={styles.summaryStat}>
-                <Text style={[styles.statLabel, { color: tokens.textSecondary }]}>Volume</Text>
-                <Text style={[styles.statValue, { color: tokens.textPrimary }]}>{displayVolume}</Text>
-              </View>
-              <View style={styles.summaryStat}>
-                <Text style={[styles.statLabel, { color: tokens.textSecondary }]}>Sets</Text>
-                <Text style={[styles.statValue, { color: tokens.textPrimary }]}>{completedSets.length}</Text>
-              </View>
-            </View>
-
-            <Pressable onPress={handleConfirmFinish} style={[styles.saveBtn, { backgroundColor: tokens.accent }]}>
-              <Text style={styles.saveBtnText}>Save Workout</Text>
-            </Pressable>
-            <Pressable onPress={() => setShowFinishSummary(false)} style={styles.continueBtn}>
-              <Text style={[styles.continueBtnText, { color: tokens.textSecondary }]}>Continue Working Out</Text>
-            </Pressable>
+      <Dialog
+        isOpen={showFinishSummary}
+        onClose={() => setShowFinishSummary(false)}
+        title="Workout Complete!"
+        description="Great job! Here is your summary:"
+        confirmText="Save Workout"
+        cancelText="Continue Working Out"
+        onConfirm={handleConfirmFinish}
+      >
+        <View style={styles.summaryTrophyRow}>
+          <View style={[styles.trophyIcon, { backgroundColor: tokens.surfaceElevated, borderColor: tokens.border, borderWidth: 1 }]}>
+            <Trophy size={32} color={tokens.accent} />
           </View>
         </View>
-      </Modal>
+        <View style={[styles.summaryStats, { backgroundColor: tokens.surfaceElevated, borderColor: tokens.border }]}>
+          <View style={styles.summaryStat}>
+            <Text style={[styles.statLabel, { color: tokens.textSecondary }]}>Time</Text>
+            <Text style={[styles.statValue, { color: tokens.accent }]}>{formatDurationCol(elapsedSeconds)}</Text>
+          </View>
+          <View style={styles.summaryStat}>
+            <Text style={[styles.statLabel, { color: tokens.textSecondary }]}>Volume</Text>
+            <Text style={[styles.statValue, { color: tokens.textPrimary }]}>{displayVolume}</Text>
+          </View>
+          <View style={styles.summaryStat}>
+            <Text style={[styles.statLabel, { color: tokens.textSecondary }]}>Sets</Text>
+            <Text style={[styles.statValue, { color: tokens.textPrimary }]}>{completedSets.length}</Text>
+          </View>
+        </View>
+      </Dialog>
     </View>
   );
 };
@@ -1002,30 +984,6 @@ const styles = StyleSheet.create({
     height: '100%',
     borderRadius: 2,
   },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.6)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 20,
-  },
-  restConfigCard: {
-    width: '100%',
-    maxWidth: 320,
-    borderRadius: 24,
-    padding: 20,
-    borderWidth: 1,
-  },
-  modalHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 20,
-  },
-  modalTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-  },
   restOptionGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -1041,47 +999,10 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
   },
-  confirmCard: {
+  summaryTrophyRow: {
     width: '100%',
-    maxWidth: 300,
-    padding: 24,
-    borderRadius: 24,
-    borderWidth: 1,
     alignItems: 'center',
-  },
-  confirmTitle: {
-    fontSize: 18,
-    fontWeight: '700',
-    marginBottom: 8,
-  },
-  confirmText: {
-    fontSize: 14,
-    textAlign: 'center',
-    lineHeight: 20,
-    marginBottom: 24,
-  },
-  confirmActions: {
-    width: '100%',
-    gap: 12,
-  },
-  confirmBtn: {
-    width: '100%',
-    paddingVertical: 14,
-    borderRadius: 14,
-    alignItems: 'center',
-  },
-  confirmBtnText: {
-    color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  summaryCard: {
-    width: '100%',
-    maxWidth: 360,
-    padding: 24,
-    borderRadius: 32,
-    borderWidth: 1,
-    alignItems: 'center',
+    marginBottom: 4,
   },
   trophyIcon: {
     width: 64,
@@ -1090,15 +1011,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 16,
-  },
-  summaryTitle: {
-    fontSize: 22,
-    fontWeight: '900',
-    marginBottom: 4,
-  },
-  summaryText: {
-    fontSize: 13,
-    marginBottom: 24,
   },
   summaryStats: {
     flexDirection: 'row',
@@ -1111,23 +1023,5 @@ const styles = StyleSheet.create({
   summaryStat: {
     flex: 1,
     alignItems: 'center',
-  },
-  saveBtn: {
-    width: '100%',
-    paddingVertical: 16,
-    borderRadius: 16,
-    alignItems: 'center',
-  },
-  saveBtnText: {
-    color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: '700',
-  },
-  continueBtn: {
-    paddingVertical: 12,
-  },
-  continueBtnText: {
-    fontSize: 13,
-    fontWeight: '600',
   },
 });

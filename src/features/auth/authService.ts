@@ -266,6 +266,9 @@ export function toLocalUser(session: AuthSession, extras: Partial<User> & { name
     heightCm: extras.heightCm || 178,
     weightKg: extras.weightKg || 80,
     unitPrefs: extras.unitPrefs || { weight: 'kg', height: 'cm', water: 'ml' },
+    profileCompleted: extras.profileCompleted || false,
+    dobSet: extras.dobSet || false,
+    sexSet: extras.sexSet || false,
     createdAt: extras.createdAt || now,
     updatedAt: now,
   };

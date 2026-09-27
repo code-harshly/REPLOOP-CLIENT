@@ -1,20 +1,21 @@
 import React, { useState, useEffect } from 'react';
-import { View, StyleSheet, Text } from 'react-native';
+import { View, StyleSheet, Text, Image } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '../src/theme/tokens';
 import { FloatingNav, TabId } from '../src/components/nav/FloatingNav';
 import { HomeScreen } from '../src/features/home/HomeScreen';
 import { WorkoutScreen } from '../src/features/workout/WorkoutScreen';
 import { DietScreen } from '../src/features/diet/DietScreen';
-import { CoachScreen, AiChatModal } from '../src/features/coach/CoachViews';
+import { AddFoodScreen } from '../src/features/diet/AddFoodScreen';
+import { CoachScreen, AiChatScreen } from '../src/features/coach/CoachViews';
 import { SettingsScreen } from '../src/features/settings/SettingsScreen';
 import { MuscleAnalysisScreen } from '../src/features/workout/MuscleAnalysisScreen';
-import { ProfileModal } from '../src/features/profile/ProfileModal';
+import { ProfileScreen } from '../src/features/profile/ProfileScreen';
 import { AuthModal } from '../src/features/auth/AuthModal';
 import { getStoredSession, signOut } from '../src/features/auth/authService';
 import { localDb } from '../src/db/localDb';
 import { syncEngine } from '../src/sync/syncEngine';
-import { User, WorkoutSession } from '../src/types';
+import { User, WorkoutSession, MealSlot } from '../src/types';
 
 export default function MainApp() {
   const { tokens } = useTheme();
@@ -25,8 +26,28 @@ export default function MainApp() {
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const [isAuthOpen, setIsAuthOpen] = useState(false);
   const [isAiChatOpen, setIsAiChatOpen] = useState(false);
+  const [addFoodCtx, setAddFoodCtx] = useState<{ slot: MealSlot; date: string } | null>(null);
+  const isAddFoodOpen = addFoodCtx !== null;
   const [isBooting, setIsBooting] = useState(true);
   const [activeSession, setActiveSession] = useState<WorkoutSession | null>(localDb.getActiveSession());
+
+  // Keep visited tabs mounted so switching tabs is an instant visibility
+  // swap instead of a full unmount/remount (which caused the visible
+  // data-pop flicker when returning to Home).
+  const [visitedTabs, setVisitedTabs] = useState<Set<TabId>>(new Set<TabId>(['home']));
+  const handleSelectTab = (tab: TabId) => {
+    setIsSettingsOpen(false);
+    setIsMuscleAnalysisOpen(false);
+    setIsAiChatOpen(false);
+    setIsProfileOpen(false);
+    setAddFoodCtx(null);
+    setVisitedTabs((prev) => (prev.has(tab) ? prev : new Set(prev).add(tab)));
+    setCurrentTab(tab);
+  };
+
+  const handleOpenAddFood = (slot: MealSlot, date: string) => {
+    setAddFoodCtx({ slot, date });
+  };
 
   useEffect(() => {
     const unsub = localDb.subscribe(() => {
@@ -75,25 +96,25 @@ export default function MainApp() {
     setIsAuthOpen(true);
   };
 
-  const isOverlayOpen = isSettingsOpen || isMuscleAnalysisOpen;
+  const isOverlayOpen = isSettingsOpen || isMuscleAnalysisOpen || isAiChatOpen || isProfileOpen || isAddFoodOpen;
 
-  if (isBooting) {
-    return (
-      <SafeAreaView style={[styles.root, { backgroundColor: tokens.bg }]} edges={['top', 'left', 'right']}>
-        <View style={styles.bootWrap}>
-          <Text style={[styles.bootText, { color: tokens.textSecondary }]}>Loading REPLOOP…</Text>
-        </View>
-      </SafeAreaView>
-    );
-  }
+  // While booting, render nothing — the native splash covers the app
+  // until the session restore finishes. No separate JS loading screen.
+  if (isBooting) return null;
 
   // Gate the app behind auth (offline OK if session was persisted)
   if (!user) {
     return (
-      <SafeAreaView style={[styles.root, { backgroundColor: tokens.bg }]} edges={['top', 'left', 'right']}>
+      <SafeAreaView style={[styles.root, { backgroundColor: '#000000' }]} edges={['top', 'left', 'right']}>
         <View style={styles.bootWrap}>
-          <Text style={[styles.bootTitle, { color: tokens.textPrimary }]}>Welcome to REPLOOP</Text>
-          <Text style={[styles.bootText, { color: tokens.textSecondary }]}>
+          <Image
+            source={require('../assets/splash.png')}
+            style={{ width: 96, height: 96, borderRadius: 22, marginBottom: 16 }}
+            resizeMode="contain"
+            accessibilityLabel="REPLOOP logo"
+          />
+          <Text style={[styles.bootTitle, { color: '#FFFFFF' }]}>Welcome to REPLOOP</Text>
+          <Text style={[styles.bootText, { color: '#A0A0A0' }]}>
             Sign in (internet required once) to start. Afterwards the app works fully offline.
           </Text>
         </View>
@@ -106,22 +127,50 @@ export default function MainApp() {
     <SafeAreaView style={[styles.root, { backgroundColor: tokens.bg }]} edges={['top', 'left', 'right']}>
       <View style={styles.container}>
 
-        {/* Tab Screens */}
+        {/* Tab Screens — visited tabs stay mounted; inactive ones are
+            hidden (opacity 0 + no touches) so state, scroll and loaded
+            data survive tab switches with zero rebuild flicker. */}
         <View style={[styles.screen, isOverlayOpen && styles.hidden]}
               pointerEvents={isOverlayOpen ? 'none' : 'auto'}>
-          {currentTab === 'home' && (
-            <HomeScreen
-              user={user}
-              onOpenProfile={() => setIsProfileOpen(true)}
-              onOpenSettings={() => setIsSettingsOpen(true)}
-              onLogout={handleLogout}
-              onNavigateToWorkout={() => setCurrentTab('workout')}
-              onOpenMuscleAnalysis={() => setIsMuscleAnalysisOpen(true)}
-            />
+          {visitedTabs.has('home') && (
+            <View
+              style={[styles.tabPage, currentTab !== 'home' && styles.tabHidden]}
+              pointerEvents={currentTab === 'home' ? 'auto' : 'none'}
+            >
+              <HomeScreen
+                user={user}
+                onOpenProfile={() => setIsProfileOpen(true)}
+                onOpenSettings={() => setIsSettingsOpen(true)}
+                onLogout={handleLogout}
+                onNavigateToWorkout={() => handleSelectTab('workout')}
+                onOpenMuscleAnalysis={() => setIsMuscleAnalysisOpen(true)}
+              />
+            </View>
           )}
-          {currentTab === 'workout' && <WorkoutScreen />}
-          {currentTab === 'diet'    && <DietScreen />}
-          {currentTab === 'coach'   && <CoachScreen />}
+          {visitedTabs.has('workout') && (
+            <View
+              style={[styles.tabPage, currentTab !== 'workout' && styles.tabHidden]}
+              pointerEvents={currentTab === 'workout' ? 'auto' : 'none'}
+            >
+              <WorkoutScreen />
+            </View>
+          )}
+          {visitedTabs.has('diet') && (
+            <View
+              style={[styles.tabPage, currentTab !== 'diet' && styles.tabHidden]}
+              pointerEvents={currentTab === 'diet' ? 'auto' : 'none'}
+            >
+              <DietScreen onOpenAddFood={handleOpenAddFood} />
+            </View>
+          )}
+          {visitedTabs.has('coach') && (
+            <View
+              style={[styles.tabPage, currentTab !== 'coach' && styles.tabHidden]}
+              pointerEvents={currentTab === 'coach' ? 'auto' : 'none'}
+            >
+              <CoachScreen />
+            </View>
+          )}
         </View>
 
         {/* Full-screen overlay: Settings */}
@@ -142,23 +191,43 @@ export default function MainApp() {
           </View>
         )}
 
+        {/* Full-screen overlay: REPLOOP AI chat */}
+        {isAiChatOpen && (
+          <View style={[styles.overlay, { backgroundColor: tokens.bg }]}>
+            <AiChatScreen onBack={() => setIsAiChatOpen(false)} />
+          </View>
+        )}
+
+        {/* Full-screen overlay: Profile */}
+        {isProfileOpen && (
+          <View style={[styles.overlay, { backgroundColor: tokens.bg }]}>
+            <ProfileScreen onBack={() => setIsProfileOpen(false)} />
+          </View>
+        )}
+
+        {/* Full-screen overlay: Log Food */}
+        {isAddFoodOpen && addFoodCtx && (
+          <View style={[styles.overlay, { backgroundColor: tokens.bg }]}>
+            <AddFoodScreen
+              key={`${addFoodCtx.date}-${addFoodCtx.slot}`}
+              date={addFoodCtx.date}
+              initialMealSlot={addFoodCtx.slot}
+              onBack={() => setAddFoodCtx(null)}
+            />
+          </View>
+        )}
+
         {/* FloatingNav lives inside the SAME container as all screens so
             its position:absolute anchors to the full container height */}
         <FloatingNav
           currentTab={currentTab}
-          onSelectTab={(tab) => {
-            setIsSettingsOpen(false);
-            setIsMuscleAnalysisOpen(false);
-            setCurrentTab(tab);
-          }}
+          onSelectTab={handleSelectTab}
           onOpenAiSheet={() => setIsAiChatOpen(true)}
           visible={!activeSession && !isOverlayOpen}
         />
       </View>
 
       {/* Sheet-style modals rendered outside so they cover the full SafeAreaView */}
-      <AiChatModal isOpen={isAiChatOpen} onClose={() => setIsAiChatOpen(false)} />
-      <ProfileModal isOpen={isProfileOpen} onClose={() => setIsProfileOpen(false)} user={user} />
       <AuthModal isOpen={isAuthOpen} onClose={() => setIsAuthOpen(false)} onSuccess={(u) => { setUser(u); setIsAuthOpen(false); }} />
     </SafeAreaView>
   );
@@ -173,6 +242,14 @@ const styles = StyleSheet.create({
   },
   screen: {
     flex: 1,
+  },
+  tabPage: {
+    flex: 1,
+  },
+  // Inactive tabs skip layout entirely (no space taken) but stay mounted,
+  // so state, scroll position and loaded data survive tab switches.
+  tabHidden: {
+    display: 'none',
   },
   hidden: {
     opacity: 0,

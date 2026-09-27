@@ -1,10 +1,9 @@
 import React from 'react';
-import { View, Text, Pressable, StyleSheet, Animated, LayoutChangeEvent } from 'react-native';
+import { View, Text, Pressable, StyleSheet, Animated, LayoutChangeEvent, Image } from 'react-native';
 import { Home, Dumbbell, UtensilsCrossed, Compass } from 'lucide-react-native';
 import { useTheme } from '../../theme/tokens';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BlurView } from 'expo-blur';
-import { InfinityLogo } from '../ui/InfinityLogo';
 
 export type TabId = 'home' | 'workout' | 'diet' | 'coach';
 
@@ -175,12 +174,17 @@ export const FloatingNav: React.FC<FloatingNavProps> = ({
             style={[
               styles.aiButtonInner,
               {
-                backgroundColor: tokens.accent,
+                backgroundColor: '#000000',
                 borderColor: tokens.accent,
               },
             ]}
           >
-            <InfinityLogo size={22} color={tokens.onAccent} />
+            <Image
+              source={require('../../../assets/splash.png')}
+              style={{ width: 28, height: 28, borderRadius: 14 }}
+              resizeMode="contain"
+              accessibilityLabel="REPLOOP AI"
+            />
           </View>
         </Pressable>
       </View>

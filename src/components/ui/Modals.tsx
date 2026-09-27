@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Modal,
   View,
@@ -10,22 +10,40 @@ import {
   StyleProp,
   ViewStyle,
   DimensionValue,
+  Animated,
+  PanResponder,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../theme/tokens';
 import { X } from 'lucide-react-native';
 
 const { height: SCREEN_HEIGHT } = Dimensions.get('window');
 
+const ENTRY_SPRING = { damping: 28, stiffness: 260, useNativeDriver: true };
+const EXIT_DURATION = 220;
+const DISMISS_DISTANCE = 120;
+const DISMISS_VELOCITY = 800;
+const BACKDROP_OPACITY = 0.6;
+
 export const BottomSheet: React.FC<{
   isOpen: boolean;
   onClose: () => void;
   title?: string;
+  /** Fully custom header (replaces the default title + X row). */
+  header?: React.ReactNode;
   children: React.ReactNode;
   size?: 'sm' | 'md' | 'lg';
   maxHeight?: DimensionValue;
   compact?: boolean;
-}> = ({ isOpen, onClose, title, children, size = 'md', maxHeight, compact = false }) => {
+  /**
+   * When false, children render in a plain flex container instead of the
+   * built-in ScrollView — for sheets that manage their own scroll areas
+   * and fixed footers.
+   */
+  scroll?: boolean;
+}> = ({ isOpen, onClose, title, header, children, size = 'md', maxHeight, compact = false, scroll = true }) => {
   const { tokens } = useTheme();
+  const insets = useSafeAreaInsets();
 
   // Height mapping for calibrated sizes
   const heightMap: Record<'sm' | 'md' | 'lg', number> = {
@@ -34,18 +52,109 @@ export const BottomSheet: React.FC<{
     lg: Math.round(SCREEN_HEIGHT * 0.85), // Large modals (long lists, detailed forms, 85%)
   };
 
-  const targetHeight = maxHeight ?? (compact ? heightMap.sm : heightMap[size]);
+  const targetHeight = (maxHeight ?? (compact ? heightMap.sm : heightMap[size])) as number;
+
+  // Internal mount state so the exit animation can play before unmounting.
+  const [rendered, setRendered] = useState(isOpen);
+  const closingRef = useRef(false);
+  const translateY = useRef(new Animated.Value(targetHeight)).current;
+  const dragOffset = useRef(0);
+
+  const springToRest = () => {
+    dragOffset.current = 0;
+    Animated.spring(translateY, { toValue: 0, ...ENTRY_SPRING }).start();
+  };
+
+  const finishClose = () => {
+    setRendered(false);
+    onClose();
+  };
+
+  const animateOut = () => {
+    Animated.timing(translateY, {
+      toValue: targetHeight,
+      duration: EXIT_DURATION,
+      useNativeDriver: true,
+    }).start(({ finished }) => {
+      if (finished) finishClose();
+    });
+  };
+
+  const requestClose = () => {
+    if (closingRef.current) return;
+    closingRef.current = true;
+    animateOut();
+  };
+
+  useEffect(() => {
+    if (isOpen) {
+      closingRef.current = false;
+      setRendered(true);
+      translateY.stopAnimation();
+      dragOffset.current = 0;
+      translateY.setValue(targetHeight);
+      Animated.spring(translateY, { toValue: 0, ...ENTRY_SPRING }).start();
+    } else if (rendered && !closingRef.current) {
+      requestClose();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen]);
+
+  // Swipe-down-to-dismiss. The responder is attached to the handle + header
+  // only, so list scrolling in the content area never fights the gesture and
+  // header taps (close button) still work.
+  const panResponder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => false,
+      onMoveShouldSetPanResponder: (_e, g) =>
+        g.dy > 4 && Math.abs(g.dy) > Math.abs(g.dx),
+      onPanResponderGrant: () => {
+        translateY.stopAnimation();
+        dragOffset.current = 0;
+      },
+      onPanResponderMove: (_e, g) => {
+        // g.dy is cumulative from gesture start, so assign rather than add.
+        if (g.dy > 0) {
+          dragOffset.current = g.dy;
+          translateY.setValue(g.dy);
+        }
+      },
+      onPanResponderRelease: (_e, g) => {
+        if (dragOffset.current > DISMISS_DISTANCE || g.vy > DISMISS_VELOCITY) {
+          closingRef.current = true;
+          animateOut();
+        } else {
+          springToRest();
+        }
+      },
+      onPanResponderTerminate: springToRest,
+    })
+  ).current;
+
+  const backdropOpacity = translateY.interpolate({
+    inputRange: [0, targetHeight],
+    outputRange: [BACKDROP_OPACITY, 0],
+    extrapolate: 'clamp',
+  });
+
+  if (!rendered) return null;
 
   return (
     <Modal
-      visible={isOpen}
+      visible
       transparent
-      animationType="slide"
-      onRequestClose={onClose}
+      animationType="none"
+      onRequestClose={requestClose}
     >
       <View style={styles.overlay}>
-        <Pressable style={styles.backdrop} onPress={onClose} />
-        <View
+        <Animated.View style={[styles.backdrop, { opacity: backdropOpacity }]}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={requestClose}
+            accessibilityLabel="Close"
+          />
+        </Animated.View>
+        <Animated.View
           style={[
             styles.bottomSheetContainer,
             {
@@ -53,52 +162,66 @@ export const BottomSheet: React.FC<{
               borderColor: tokens.border,
               height: targetHeight,
               maxHeight: targetHeight,
+              transform: [{ translateY }],
             },
           ]}
         >
-          {/* Drag Handle */}
-          <View style={styles.dragHandle} />
+          <View {...panResponder.panHandlers}>
+            {/* Drag Handle */}
+            <View style={[styles.dragHandle, { backgroundColor: tokens.border }]} />
 
-          {/* Header */}
-          <View
-            style={[
-              styles.modalHeader,
-              { borderBottomColor: tokens.border, borderColor: tokens.border },
-            ]}
-          >
-            <Text
-              style={[
-                styles.modalTitle,
-                { color: tokens.textPrimary },
-              ]}
-              numberOfLines={1}
-            >
-              {title || ''}
-            </Text>
-            <Pressable
-              onPress={onClose}
-              accessibilityLabel="Close"
-              style={({ pressed }) => [
-                styles.closeButton,
-                {
-                  backgroundColor: tokens.surfaceElevated,
-                  opacity: pressed ? 0.7 : 1,
-                },
-              ]}
-            >
-              <X size={16} color={tokens.textSecondary} />
-            </Pressable>
+            {/* Header */}
+            {header ?? (
+              <View
+                style={[
+                  styles.modalHeader,
+                  { borderBottomColor: tokens.border, borderColor: tokens.border },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.modalTitle,
+                    { color: tokens.textPrimary },
+                  ]}
+                  numberOfLines={1}
+                >
+                  {title || ''}
+                </Text>
+                <Pressable
+                  onPress={requestClose}
+                  accessibilityLabel="Close"
+                  style={({ pressed }) => [
+                    styles.closeButton,
+                    {
+                      backgroundColor: tokens.surfaceElevated,
+                      opacity: pressed ? 0.7 : 1,
+                    },
+                  ]}
+                >
+                  <X size={16} color={tokens.textSecondary} />
+                </Pressable>
+              </View>
+            )}
           </View>
 
-          {/* Scrollable Content */}
-          <ScrollView
-            style={styles.modalContent}
-            contentContainerStyle={styles.modalContentInner}
-            showsVerticalScrollIndicator={false}
-          >
-            {children}
-          </ScrollView>
-        </View>
+          {/* Content */}
+          {scroll ? (
+            <ScrollView
+              style={styles.modalContent}
+              contentContainerStyle={[
+                styles.modalContentInner,
+                { paddingBottom: insets.bottom + 16 },
+              ]}
+              showsVerticalScrollIndicator={false}
+            >
+              {children}
+            </ScrollView>
+          ) : (
+            <View style={[styles.modalContentPlain, { paddingBottom: insets.bottom }]}>
+              {children}
+            </View>
+          )}
+        </Animated.View>
       </View>
     </Modal>
   );
@@ -283,7 +406,7 @@ const styles = StyleSheet.create({
   },
   backdrop: {
     ...StyleSheet.absoluteFill,
-    backgroundColor: 'rgba(0,0,0,0.6)',
+    backgroundColor: '#000000',
   },
   bottomSheetContainer: {
     width: '100%',
@@ -295,11 +418,9 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   dragHandle: {
-    width: 42,
+    width: 36,
     height: 4,
     borderRadius: 2,
-    backgroundColor: '#CCCCCC',
-    opacity: 0.5,
     alignSelf: 'center',
     marginTop: 10,
     marginBottom: 8,
@@ -325,6 +446,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   modalContent: {
+    flex: 1,
+  },
+  modalContentPlain: {
     flex: 1,
   },
   modalContentInner: {

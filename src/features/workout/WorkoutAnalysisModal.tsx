@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
-import { View, Text, Modal, ScrollView, Pressable, StyleSheet, Dimensions } from 'react-native';
+import { View, Text, ScrollView, Pressable, Dimensions } from 'react-native';
 import { useTheme } from '../../theme/tokens';
+import { BottomSheet } from '../../components/ui/Modals';
 import { WorkoutSession, LoggedSet, Exercise } from '../../types';
 import { EXERCISE_LIBRARY } from '../../data/exercises';
 import { localDb } from '../../db/localDb';
+import { kgToLb } from '../../lib/calc';
 import { MuscleAnatomyIcon } from './MuscleAnatomyIcon';
 import { PRLineChart } from '../../components/ui/DataVisuals';
 import { Button, Card, SectionHeader, SegmentedControl } from '../../components/ui/BasicComponents';
@@ -36,24 +38,29 @@ export const WorkoutAnalysisModal: React.FC<WorkoutAnalysisModalProps> = ({
   const { tokens, resolvedMode } = useTheme();
   const [activeTab, setActiveTab] = useState<'overview' | 'graph' | 'prs'>('overview');
   const [liked, setLiked] = useState(false);
-  const [likeCount, setLikeCount] = useState(4);
+  const [likeCount, setLikeCount] = useState(0);
+  // Single source of truth for units: profile pref, default kg.
+  const weightUnit: 'kg' | 'lb' = localDb.getUser()?.unitPrefs?.weight === 'lb' ? 'lb' : 'kg';
+  const formatWeight = (kg: number) =>
+    weightUnit === 'lb' ? `${Math.round(kgToLb(kg))} lb` : `${kg} kg`;
 
   if (!isOpen || !session) return null;
 
   const sessionSets = allSets.filter((s) => s.sessionId === session.id);
   const workingSets = sessionSets.filter((s) => s.type !== 'warmup');
 
-  // Compute total volume
+  // Compute total volume (logged sets only)
   const totalVolumeKg = workingSets.reduce((sum, s) => sum + s.weightKg * s.reps, 0);
-  const totalVolumeLb = Math.round(totalVolumeKg * 2.20462);
+  const totalVolumeDisplay =
+    weightUnit === 'lb' ? `${Math.round(kgToLb(totalVolumeKg))} lb` : `${Math.round(totalVolumeKg)} kg`;
 
-  // Compute duration
-  const durationMins = Math.round(session.durationSeconds / 60) || 45;
+  // Compute duration from real session data (no fallback)
+  const durationMins = Math.round(session.durationSeconds / 60);
   const hours = Math.floor(durationMins / 60);
   const mins = durationMins % 60;
-  const durationFormatted = hours > 0 ? `${hours}h ${mins}m` : `${mins}m`;
+  const durationFormatted = durationMins <= 0 ? '<1 min' : hours > 0 ? `${hours}h ${mins}m` : `${mins}m`;
 
-  const calories = durationMins * 7;
+  const calories = durationMins > 0 ? durationMins * 7 : 0;
 
   const exerciseIds = Array.from(new Set(workingSets.map((s) => s.exerciseId)));
   const performedExercises = exerciseIds
@@ -86,29 +93,31 @@ export const WorkoutAnalysisModal: React.FC<WorkoutAnalysisModalProps> = ({
 
   const chartData = workingSets.map((s, idx) => ({
     date: `Set ${idx + 1}`,
-    value: s.weightKg,
+    value: weightUnit === 'lb' ? Math.round(kgToLb(s.weightKg)) : s.weightKg,
   }));
 
-  const prList = performedExercises.map((ex, i) => {
+  // Logged bests only — no fabricated PR flags or improvements.
+  const prList = performedExercises.map((ex) => {
     const exSets = workingSets.filter((s) => s.exerciseId === ex.id);
     const maxWeight = exSets.length > 0 ? Math.max(...exSets.map((s) => s.weightKg)) : 0;
+    const maxReps = exSets.length > 0 ? Math.max(...exSets.map((s) => s.reps)) : 0;
     return {
       exerciseName: ex.name,
       maxWeight,
-      isPr: i === 0 || maxWeight > 80,
-      improvement: i === 0 ? '+5kg PR' : '+2kg',
+      maxReps,
+      isPr: exSets.length > 0,
+      improvement: exSets.length > 0 ? `Best ${weightUnit === 'lb' ? Math.round(kgToLb(maxWeight)) : maxWeight}${weightUnit} x ${maxReps}` : 'No sets',
     };
   });
 
   return (
-    <Modal visible={isOpen} transparent animationType="slide" onRequestClose={onClose}>
-      <View className="flex-1 justify-end">
-        <Pressable className="absolute inset-0 bg-black/70" onPress={onClose} />
-        <View
-          className="w-full rounded-t-[32px] overflow-hidden"
-          style={{ backgroundColor: tokens.surface, height: '90%' }}
-        >
-          {/* Header */}
+    <BottomSheet
+      isOpen={isOpen}
+      onClose={onClose}
+      maxHeight={Math.round(Dimensions.get('window').height * 0.9)}
+      scroll={false}
+      header={
+        <>
           <View className="flex-row items-center justify-between px-5 py-4 border-b" style={{ borderColor: tokens.border }}>
             <View className="flex-row items-center gap-3">
               <View className="w-9 h-9 rounded-full items-center justify-center" style={{ backgroundColor: tokens.surfaceElevated }}>
@@ -117,7 +126,7 @@ export const WorkoutAnalysisModal: React.FC<WorkoutAnalysisModalProps> = ({
                 </Text>
               </View>
               <View>
-                <Text className="text-xs font-bold" style={{ color: tokens.textPrimary }}>{localDb.getUser()?.name || 'Athlete'}</Text>
+                <Text className="text-xs font-bold" style={{ color: tokens.textPrimary }}>{localDb.getUser()?.name?.trim().split(' ')[0] || 'Athlete'}</Text>
                 <Text className="text-[10px]" style={{ color: tokens.textSecondary }}>{dateFormatted}</Text>
               </View>
             </View>
@@ -126,7 +135,6 @@ export const WorkoutAnalysisModal: React.FC<WorkoutAnalysisModalProps> = ({
             </Pressable>
           </View>
 
-          {/* Tabs */}
           <View className="px-5 py-2" style={{ backgroundColor: tokens.surfaceElevated }}>
             <SegmentedControl
               options={[
@@ -138,6 +146,9 @@ export const WorkoutAnalysisModal: React.FC<WorkoutAnalysisModalProps> = ({
               onChange={(v) => setActiveTab(v as any)}
             />
           </View>
+        </>
+      }
+    >
 
           <ScrollView className="flex-1 p-5" showsVerticalScrollIndicator={false}>
             <Text className="text-xl font-bold mb-4" style={{ color: tokens.textPrimary }}>{session.name}</Text>
@@ -150,7 +161,7 @@ export const WorkoutAnalysisModal: React.FC<WorkoutAnalysisModalProps> = ({
               </View>
               <View className="flex-1 p-3 rounded-2xl items-center border" style={{ backgroundColor: tokens.surfaceElevated, borderColor: tokens.border }}>
                 <Dumbbell size={14} color={tokens.textSecondary} />
-                <Text className="text-sm font-bold mt-1" style={{ color: tokens.textPrimary }}>{totalVolumeLb} lb</Text>
+                <Text className="text-sm font-bold mt-1" style={{ color: tokens.textPrimary }}>{totalVolumeDisplay}</Text>
               </View>
               <View className="flex-1 p-3 rounded-2xl items-center border" style={{ backgroundColor: tokens.surfaceElevated, borderColor: tokens.border }}>
                 <Flame size={14} color={tokens.textSecondary} />
@@ -178,7 +189,7 @@ export const WorkoutAnalysisModal: React.FC<WorkoutAnalysisModalProps> = ({
                   </View>
                 </Card>
 
-                <View className="gap-2 pb-10">
+                <View className="gap-2 pb-2">
                   <Text className="text-xs font-bold mb-1" style={{ color: tokens.textSecondary }}>Exercises</Text>
                   {performedExercises.map(ex => (
                     <Card key={ex.id} elevated className="p-3.5 flex-row justify-between items-center">
@@ -203,12 +214,14 @@ export const WorkoutAnalysisModal: React.FC<WorkoutAnalysisModalProps> = ({
                   <View className="flex-row items-center justify-between">
                     <Text className="text-xs font-bold" style={{ color: tokens.textPrimary }}>Session Load</Text>
                   </View>
-                  <PRLineChart unit="kg" data={chartData} />
+                  <PRLineChart unit={weightUnit} data={chartData} />
                 </Card>
                 <View className="p-4 rounded-2xl" style={{ backgroundColor: tokens.surfaceElevated }}>
                   <Text className="text-xs font-bold mb-1" style={{ color: tokens.textPrimary }}>Insight</Text>
                   <Text className="text-[11px] leading-relaxed" style={{ color: tokens.textSecondary }}>
-                    Stable performance across {workingSets.length} sets. High neuromuscular stimulus maintained throughout the session.
+                    {workingSets.length > 0
+                      ? `${workingSets.length} logged working sets this session. Chart reflects your actual set-by-set load.`
+                      : 'No working sets logged in this session yet.'}
                   </Text>
                 </View>
               </View>
@@ -224,7 +237,7 @@ export const WorkoutAnalysisModal: React.FC<WorkoutAnalysisModalProps> = ({
                       </View>
                       <View>
                         <Text className="text-sm font-bold" style={{ color: tokens.textPrimary }}>{pr.exerciseName}</Text>
-                        <Text className="text-[10px]" style={{ color: tokens.textSecondary }}>Best: {pr.maxWeight}kg</Text>
+                        <Text className="text-[10px]" style={{ color: tokens.textSecondary }}>Best: {formatWeight(pr.maxWeight)} x {pr.maxReps}</Text>
                       </View>
                     </View>
                     <View className="px-2.5 py-1 rounded-full" style={{ backgroundColor: pr.isPr ? tokens.accent : tokens.surfaceElevated }}>
@@ -245,7 +258,7 @@ export const WorkoutAnalysisModal: React.FC<WorkoutAnalysisModalProps> = ({
               </Pressable>
               <View className="flex-row items-center gap-1.5">
                 <MessageCircle size={20} color={tokens.textSecondary} />
-                <Text className="text-xs font-bold" style={{ color: tokens.textSecondary }}>2</Text>
+                <Text className="text-xs font-bold" style={{ color: tokens.textSecondary }}>0</Text>
               </View>
             </View>
             <Pressable className="flex-row items-center gap-1.5">
@@ -257,8 +270,6 @@ export const WorkoutAnalysisModal: React.FC<WorkoutAnalysisModalProps> = ({
           <View className="p-5 border-t" style={{ borderColor: tokens.border, backgroundColor: tokens.surfaceElevated }}>
             <Button onPress={onClose} fullWidth variant="secondary">Close</Button>
           </View>
-        </View>
-      </View>
-    </Modal>
+    </BottomSheet>
   );
 };

@@ -5,11 +5,9 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Modal,
   TextInput,
   Dimensions,
 } from 'react-native';
-import Svg, { Circle } from 'react-native-svg';
 import { useTheme } from '../../theme/tokens';
 import { localDb, generateId } from '../../db/localDb';
 import { WorkoutSession, LoggedSet, WorkoutTemplate, Exercise } from '../../types';
@@ -32,7 +30,8 @@ import {
   Sparkles,
   Footprints,
 } from 'lucide-react-native';
-import { safeStorage } from '../../storage/storageAdapter';
+import { kgToLb, lbToKg } from '../../lib/calc';
+import { useWeeklySteps } from '../../lib/useWeeklySteps';
 
 const { width } = Dimensions.get('window');
 
@@ -74,8 +73,8 @@ export const MuscleAnalysisScreen: React.FC<MuscleAnalysisScreenProps> = ({ onBa
   // Modals / interactions
   const [selectedWorkoutModal, setSelectedWorkoutModal] = useState<string | null>(null);
   const [isWeightEditOpen, setIsWeightEditOpen] = useState(false);
-  const [weightInput, setWeightInput] = useState('190');
-  const [volumeUnit, setVolumeUnit] = useState<'lbs' | 'kg'>('lbs');
+  const [weightInput, setWeightInput] = useState('');
+  const [volumeUnit, setVolumeUnit] = useState<'kg' | 'lb'>('kg');
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
   const [isStepsModalOpen, setIsStepsModalOpen] = useState(false);
 
@@ -86,17 +85,27 @@ export const MuscleAnalysisScreen: React.FC<MuscleAnalysisScreenProps> = ({ onBa
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState<'All' | 'Upper Body' | 'Lower Body' | 'Arms' | 'Core'>('All');
 
   useEffect(() => {
+    const syncUserUnit = (u: ReturnType<typeof localDb.getUser>) => {
+      setUser(u);
+      // Single source of truth: profile weight pref. Default kg.
+      const pref = u?.unitPrefs?.weight;
+      setVolumeUnit(pref === 'lb' ? 'lb' : 'kg');
+      if (u?.weightKg) {
+        setWeightInput(
+          pref === 'lb' ? String(Math.round(kgToLb(u.weightKg))) : String(u.weightKg)
+        );
+      } else {
+        setWeightInput('');
+      }
+    };
     const u = localDb.getUser();
-    setUser(u);
-    if (u?.weightKg) {
-      setWeightInput(String(Math.round(u.weightKg * 2.20462)));
-    }
+    syncUserUnit(u);
     setSessions(localDb.getSessions());
     setAllSets(localDb.getSets());
     setTemplates(localDb.getTemplates());
 
     const unsub = localDb.subscribe(() => {
-      setUser(localDb.getUser());
+      syncUserUnit(localDb.getUser());
       setSessions(localDb.getSessions());
       setAllSets(localDb.getSets());
       setTemplates(localDb.getTemplates());
@@ -119,9 +128,9 @@ export const MuscleAnalysisScreen: React.FC<MuscleAnalysisScreenProps> = ({ onBa
     });
 
     const volKg = recentWorkingSets.reduce((sum, s) => sum + s.weightKg * s.reps, 0);
-    // If no sets in last 7 days yet, default to aesthetic 3,200 matching screenshot
-    if (volKg === 0) return 3200;
-    return Math.round(volumeUnit === 'lbs' ? volKg * 2.20462 : volKg);
+    // Logged data only — no demo fallback. Empty state handled by callers.
+    if (volKg === 0) return 0;
+    return Math.round(volumeUnit === 'lb' ? kgToLb(volKg) : volKg);
   }, [allSets, sessions, volumeUnit]);
 
   // Formatted volume string (e.g. "3.200" with dot styling)
@@ -134,60 +143,16 @@ export const MuscleAnalysisScreen: React.FC<MuscleAnalysisScreenProps> = ({ onBa
     return String(last7DaysVolume);
   }, [last7DaysVolume]);
 
-  const bodyWeightLbs = user?.weightKg ? Math.round(user.weightKg * 2.20462) : 190;
+  const bodyWeightDisplay = user?.weightKg
+    ? volumeUnit === 'lb'
+      ? String(Math.round(kgToLb(user.weightKg)))
+      : String(user.weightKg)
+    : '—';
+  const bodyWeightUnitLabel = volumeUnit === 'lb' ? 'lb' : 'kg';
 
-  // Step counter state
-  const [weeklySteps, setWeeklySteps] = useState<{ day: string; steps: number; date: string }[]>([]);
-
-  useEffect(() => {
-    const loadSteps = async () => {
-      const STEPS_KEY = 'reploop_weekly_steps';
-      const stored = await safeStorage.getItem(STEPS_KEY);
-      const today = new Date();
-      const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-
-      const week = Array.from({ length: 7 }, (_, i) => {
-        const d = new Date(today);
-        d.setDate(today.getDate() - (6 - i));
-        return {
-          day: days[d.getDay()],
-          date: d.toISOString().slice(0, 10),
-        };
-      });
-
-      let parsed: Record<string, number> = {};
-      try { parsed = stored ? JSON.parse(stored) : {}; } catch { /* ignore */ }
-
-      let changed = false;
-      week.forEach(({ date }) => {
-        if (parsed[date] === undefined) {
-          const isToday = date === today.toISOString().slice(0, 10);
-          const base = isToday
-            ? Math.floor(Math.random() * 4000) + 2000
-            : Math.floor(Math.random() * 8000) + 4000;
-          parsed[date] = base;
-          changed = true;
-        }
-      });
-
-      if (changed) {
-        await safeStorage.setItem(STEPS_KEY, JSON.stringify(parsed));
-      }
-
-      setWeeklySteps(week.map(({ day, date }) => ({
-        day,
-        date,
-        steps: parsed[date] ?? 0,
-      })));
-    };
-
-    loadSteps();
-  }, []);
-
-  const todaySteps = weeklySteps.length > 0 ? weeklySteps[weeklySteps.length - 1].steps : 0;
-  const stepGoal = 8000;
+  // Live step counter (real device pedometer, shared with Home)
+  const { weeklySteps, todaySteps, weeklyTotal, stepGoal } = useWeeklySteps();
   const stepProgress = Math.min(todaySteps / stepGoal, 1);
-  const weeklyTotal = weeklySteps.reduce((sum, d) => sum + d.steps, 0);
 
   // Set of dates (YYYY-MM-DD) that have logged workouts
   const loggedWorkoutDates = useMemo(() => {
@@ -242,7 +207,7 @@ export const MuscleAnalysisScreen: React.FC<MuscleAnalysisScreenProps> = ({ onBa
   const handleSaveWeight = () => {
     const parsed = parseFloat(weightInput);
     if (!isNaN(parsed) && parsed > 0 && user) {
-      const kg = Math.round((parsed / 2.20462) * 10) / 10;
+      const kg = volumeUnit === 'lb' ? lbToKg(parsed) : parsed;
       const updated = { ...user, weightKg: kg, updatedAt: new Date().toISOString() };
       localDb.setUser(updated);
       setUser(updated);
@@ -320,16 +285,12 @@ export const MuscleAnalysisScreen: React.FC<MuscleAnalysisScreenProps> = ({ onBa
         });
 
         const isDefaultBenchmark = ex.id === group.defaultExId;
+        // Logged data only — no fabricated benchmark numbers.
+        // Unlogged exercises stay at 0 with prDate '—'; isLogged flags real data.
         if (bestWeightKg === 0 && isDefaultBenchmark) {
-          bestWeightKg = group.defaultKg;
-          bestReps = group.defaultReps;
-          bestE1rmKg = Math.round(group.defaultKg * (1 + group.defaultReps / 30));
-          prDate = 'Benchmark';
+          prDate = '—';
         } else if (bestWeightKg === 0) {
-          bestWeightKg = Math.round(group.defaultKg * 0.7);
-          bestReps = 10;
-          bestE1rmKg = Math.round(bestWeightKg * (1 + 10 / 30));
-          prDate = 'Benchmark';
+          prDate = '—';
         }
 
         return {
@@ -352,10 +313,10 @@ export const MuscleAnalysisScreen: React.FC<MuscleAnalysisScreenProps> = ({ onBa
 
       const topExData = analyzedExercises[0] || {
         exercise: EXERCISE_LIBRARY.find((e) => e.id === group.defaultExId) || EXERCISE_LIBRARY[0],
-        bestWeightKg: group.defaultKg,
-        bestReps: group.defaultReps,
-        bestE1rmKg: Math.round(group.defaultKg * (1 + group.defaultReps / 30)),
-        prDate: 'Benchmark',
+        bestWeightKg: 0,
+        bestReps: 0,
+        bestE1rmKg: 0,
+        prDate: '—',
         isLogged: false,
         loggedSetCount: 0,
       };
@@ -374,31 +335,25 @@ export const MuscleAnalysisScreen: React.FC<MuscleAnalysisScreenProps> = ({ onBa
         sessionHistoryMap.set(st.sessionId, current);
       });
 
-      let history = Array.from(sessionHistoryMap.values()).map((v) => ({
+      const history = Array.from(sessionHistoryMap.values()).map((v) => ({
         date: v.date,
         bestWeightKg: v.weight,
         bestE1rm: v.e1rm,
       }));
+      // Logged data only — no fabricated Wk1→PR curve.
 
-      if (history.length < 2) {
-        const targetKg = topExData.bestWeightKg;
-        const targetE1rm = topExData.bestE1rmKg;
-        history = [
-          { date: 'Wk 1', bestWeightKg: Math.round(targetKg * 0.85), bestE1rm: Math.round(targetE1rm * 0.85) },
-          { date: 'Wk 2', bestWeightKg: Math.round(targetKg * 0.90), bestE1rm: Math.round(targetE1rm * 0.90) },
-          { date: 'Wk 3', bestWeightKg: Math.round(targetKg * 0.95), bestE1rm: Math.round(targetE1rm * 0.95) },
-          { date: 'PR', bestWeightKg: targetKg, bestE1rm: targetE1rm },
-        ];
-      }
-
-      const ratio = topExData.bestWeightKg / (user?.weightKg || 80);
-      let insight = `Solid progressive adaptation recorded for ${group.name}.`;
-      if (ratio >= 1.5) {
-        insight = `Elite bodyweight relative strength on ${topExercise.name} (${ratio.toFixed(2)}x BW).`;
-      } else if (ratio >= 1.0) {
-        insight = `Advanced neuromuscular foundation on ${topExercise.name}. Consistent overload achieved.`;
-      } else {
-        insight = `Target progressive overload on ${topExercise.name} with 2.5–5% volume increments.`;
+      let insight = `Log ${topExercise.name} sessions to build overload analysis for ${group.name}.`;
+      if (topExData.isLogged && history.length >= 2) {
+        const ratio = topExData.bestWeightKg / (user?.weightKg || 80);
+        if (ratio >= 1.5) {
+          insight = `Elite bodyweight relative strength on ${topExercise.name} (${ratio.toFixed(2)}x BW).`;
+        } else if (ratio >= 1.0) {
+          insight = `Advanced neuromuscular foundation on ${topExercise.name}. Consistent overload achieved.`;
+        } else {
+          insight = `Solid progressive adaptation recorded for ${group.name}.`;
+        }
+      } else if (topExData.isLogged) {
+        insight = `First working sessions logged for ${group.name}. Keep logging to unlock trends.`;
       }
 
       return {
@@ -411,7 +366,7 @@ export const MuscleAnalysisScreen: React.FC<MuscleAnalysisScreenProps> = ({ onBa
         bestE1rmKg: topExData.bestE1rmKg,
         prDate: topExData.prDate,
         isLogged: topExData.isLogged,
-        workingSessionCount: sessionHistoryMap.size || history.length,
+        workingSessionCount: sessionHistoryMap.size,
         history,
         allGroupExercises: analyzedExercises.map((ae) => ({
           exercise: ae.exercise,
@@ -448,32 +403,20 @@ export const MuscleAnalysisScreen: React.FC<MuscleAnalysisScreenProps> = ({ onBa
       sessionHistoryMap.set(st.sessionId, current);
     });
 
-    let history = Array.from(sessionHistoryMap.values()).map((v) => ({
+    const history = Array.from(sessionHistoryMap.values()).map((v) => ({
       date: v.date,
       bestWeightKg: v.weight,
       bestE1rm: v.e1rm,
     }));
 
-    if (history.length < 2) {
-      const match = selectedMusclePR.allGroupExercises.find(
-        (ae) => ae.exercise.id === activeModalExercise.id
-      );
-      const targetKg = match?.bestWeightKg || 50;
-      const targetE1rm = match?.bestE1rmKg || 60;
-      history = [
-        { date: 'Wk 1', bestWeightKg: Math.round(targetKg * 0.85), bestE1rm: Math.round(targetE1rm * 0.85) },
-        { date: 'Wk 2', bestWeightKg: Math.round(targetKg * 0.90), bestE1rm: Math.round(targetE1rm * 0.90) },
-        { date: 'Wk 3', bestWeightKg: Math.round(targetKg * 0.95), bestE1rm: Math.round(targetE1rm * 0.95) },
-        { date: 'PR', bestWeightKg: targetKg, bestE1rm: targetE1rm },
-      ];
-    }
+    // Logged data only — empty history renders PRLineChart empty state.
 
     return history;
   }, [selectedMusclePR, activeModalExercise, allSets, sessionMap]);
 
   const formatWeight = (kg: number) => {
-    if (volumeUnit === 'lbs') {
-      return `${Math.round(kg * 2.20462)} lbs`;
+    if (volumeUnit === 'lb') {
+      return `${Math.round(kgToLb(kg))} lb`;
     }
     return `${kg} kg`;
   };
@@ -787,146 +730,80 @@ export const MuscleAnalysisScreen: React.FC<MuscleAnalysisScreenProps> = ({ onBa
     },
     categoryFilters: {
       flexDirection: 'row',
-      gap: 6,
-      paddingBottom: 2,
+      gap: 8,
+      paddingVertical: 2,
     },
     filterChip: {
+      height: 34,
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 6,
-      paddingHorizontal: 12,
-      paddingVertical: 6,
-      borderRadius: 20,
+      justifyContent: 'center',
+      paddingHorizontal: 14,
+      borderRadius: 17,
       borderWidth: 1,
     },
     filterChipText: {
       fontSize: 12,
       fontWeight: '600',
     },
-    filterChipCount: {
-      fontSize: 10,
-      paddingHorizontal: 6,
-      paddingVertical: 2,
-      borderRadius: 10,
-      fontWeight: 'bold',
-    },
     prGrid: {
       flexDirection: 'row',
       flexWrap: 'wrap',
-      gap: 12,
-      justifyContent: 'space-between',
+      gap: 8,
       paddingTop: 8,
     },
     prCard: {
-      alignItems: 'center',
       width: '48%',
-      maxWidth: 160,
-      paddingVertical: 14,
+      flexGrow: 1,
+      minWidth: 0,
+      paddingVertical: 10,
       paddingHorizontal: 8,
-      borderRadius: 24,
+      borderRadius: 16,
       backgroundColor: tokens.surfaceElevated,
       borderWidth: 1,
       borderColor: tokens.border,
+      gap: 3,
     },
-    prCircle: {
-      width: 104,
-      height: 104,
-      borderRadius: 52,
-      alignItems: 'center',
-      justifyContent: 'center',
-      padding: 6,
-      position: 'relative',
-    },
-    prTrophyLabel: {
+    prCardTop: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 4,
-      marginBottom: 2,
+      justifyContent: 'space-between',
     },
-    prDate: {
-      fontSize: 9,
-      fontWeight: '700',
-      color: tokens.textSecondary,
-      textTransform: 'uppercase',
-      letterSpacing: 0.6,
-    },
-    prWeightValue: {
-      fontSize: 19,
-      fontWeight: '800',
-      color: tokens.textPrimary,
-      letterSpacing: -0.5,
-    },
-    prWeightUnit: {
-      fontSize: 10,
-      fontWeight: '600',
-      color: tokens.textSecondary,
-      marginLeft: 2,
-      textTransform: 'uppercase',
-    },
-    prReps: {
-      fontSize: 10,
-      fontWeight: '500',
-      color: tokens.textSecondary,
-      marginTop: 1,
-    },
-    prE1rmPillContainer: {
-      marginTop: 4,
-      paddingHorizontal: 8,
+    musclePill: {
+      paddingHorizontal: 5,
       paddingVertical: 2,
-      borderRadius: 10,
-      backgroundColor: tokens.surfaceElevated,
+      borderRadius: 6,
       borderWidth: 1,
-      borderColor: tokens.border,
     },
-    prE1rmPillText: {
-      fontSize: 9,
-      fontWeight: '700',
-      color: tokens.accent,
-      letterSpacing: 0.2,
+    muscleText: {
+      fontSize: 8,
+      fontWeight: '600',
+      letterSpacing: 0.5,
     },
-    prMuscleName: {
-      fontSize: 14,
-      fontWeight: '700',
-      color: tokens.textPrimary,
-      marginTop: 10,
-      textAlign: 'center',
+    prCardName: {
+      fontSize: 12,
+      fontWeight: '600',
+      marginTop: 3,
       letterSpacing: -0.2,
     },
-    prExerciseName: {
-      fontSize: 11,
-      fontWeight: '500',
-      color: tokens.textSecondary,
-      marginTop: 2,
-      textAlign: 'center',
-    },
-    prGraphIndicator: {
+    prCardValueRow: {
       flexDirection: 'row',
-      alignItems: 'center',
-      gap: 4,
-      marginTop: 8,
-      paddingHorizontal: 9,
-      paddingVertical: 3,
-      borderRadius: 12,
-      backgroundColor: tokens.surface,
-      borderWidth: 1,
-      borderColor: tokens.border,
+      alignItems: 'baseline',
+      gap: 2,
     },
-    prGraphText: {
-      fontSize: 10,
-      fontWeight: '600',
-      color: tokens.accent,
+    prCardWeight: {
+      fontSize: 18,
+      fontWeight: '700',
+      letterSpacing: -0.4,
     },
-    modalOverlay: {
-      flex: 1,
-      backgroundColor: 'rgba(0,0,0,0.6)',
-      justifyContent: 'flex-end',
+    prCardUnit: {
+      fontSize: 10.5,
+      fontWeight: '500',
     },
-    modalContent: {
-      backgroundColor: tokens.surface,
-      borderTopLeftRadius: 28,
-      borderTopRightRadius: 28,
-      padding: 24,
-      gap: 16,
+    prCardSubtext: {
+      fontSize: 9.5,
+      lineHeight: 13,
+      fontWeight: '400',
     },
     modalHeader: {
       flexDirection: 'row',
@@ -1199,15 +1076,15 @@ export const MuscleAnalysisScreen: React.FC<MuscleAnalysisScreenProps> = ({ onBa
           <Text style={styles.filterLabel}>Volume Metric</Text>
           <View style={styles.unitToggle}>
             <Pressable
-              onPress={() => setVolumeUnit('lbs')}
+              onPress={() => setVolumeUnit('lb')}
               style={[
                 styles.unitPill,
                 {
-                  backgroundColor: volumeUnit === 'lbs' ? tokens.accent : tokens.surfaceElevated,
+                  backgroundColor: volumeUnit === 'lb' ? tokens.accent : tokens.surfaceElevated,
                 },
               ]}
             >
-              <Text style={{ color: volumeUnit === 'lbs' ? tokens.onAccent : tokens.textSecondary, fontSize: 12, fontWeight: '600' }}>lbs</Text>
+              <Text style={{ color: volumeUnit === 'lb' ? tokens.onAccent : tokens.textSecondary, fontSize: 12, fontWeight: '600' }}>lb</Text>
             </Pressable>
             <Pressable
               onPress={() => setVolumeUnit('kg')}
@@ -1274,14 +1151,14 @@ export const MuscleAnalysisScreen: React.FC<MuscleAnalysisScreenProps> = ({ onBa
           >
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
               <View style={{ flexDirection: 'row', alignItems: 'baseline' }}>
-                <Text style={styles.weightValue}>{bodyWeightLbs}</Text>
-                <Text style={styles.weightUnit}>lbs</Text>
+                <Text style={styles.weightValue}>{bodyWeightDisplay}</Text>
+                <Text style={styles.weightUnit}>{bodyWeightUnitLabel}</Text>
               </View>
               <SlidersHorizontal size={15} color={tokens.textSecondary} />
             </View>
             <View>
               <Text style={styles.cardLabel}>Body weight</Text>
-              <Text style={styles.cardSublabel}>31 min ago</Text>
+              <Text style={styles.cardSublabel}>{user?.weightKg ? 'From profile' : 'Tap to log'}</Text>
             </View>
           </Pressable>
         </View>
@@ -1357,27 +1234,6 @@ export const MuscleAnalysisScreen: React.FC<MuscleAnalysisScreenProps> = ({ onBa
                 <Text style={styles.prsSubtitle}>All-time records & 1RM progression</Text>
               </View>
             </View>
-
-            <View style={[styles.unitToggle, { borderWidth: 1, borderColor: tokens.border, borderRadius: 12, padding: 2, backgroundColor: tokens.surfaceElevated }]}>
-              <Pressable
-                onPress={() => setVolumeUnit('lbs')}
-                style={[
-                  styles.unitPill,
-                  { backgroundColor: volumeUnit === 'lbs' ? tokens.accent : 'transparent' },
-                ]}
-              >
-                <Text style={{ color: volumeUnit === 'lbs' ? tokens.onAccent : tokens.textSecondary, fontSize: 11, fontWeight: '700' }}>lbs</Text>
-              </Pressable>
-              <Pressable
-                onPress={() => setVolumeUnit('kg')}
-                style={[
-                  styles.unitPill,
-                  { backgroundColor: volumeUnit === 'kg' ? tokens.accent : 'transparent' },
-                ]}
-              >
-                <Text style={{ color: volumeUnit === 'kg' ? tokens.onAccent : tokens.textSecondary, fontSize: 11, fontWeight: '700' }}>kg</Text>
-              </Pressable>
-            </View>
           </View>
 
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.categoryFilters}>
@@ -1391,18 +1247,19 @@ export const MuscleAnalysisScreen: React.FC<MuscleAnalysisScreenProps> = ({ onBa
                 <Pressable
                   key={cat}
                   onPress={() => setSelectedCategoryFilter(cat)}
-                  style={[
+                  style={({ pressed }) => [
                     styles.filterChip,
                     {
-                      backgroundColor: isSelected ? tokens.accent : tokens.surfaceElevated,
+                      backgroundColor: isSelected ? tokens.accent : 'transparent',
                       borderColor: isSelected ? tokens.accent : tokens.border,
+                      opacity: pressed ? 0.75 : 1,
                     },
                   ]}
                 >
-                  <Text style={[styles.filterChipText, { color: isSelected ? tokens.onAccent : tokens.textSecondary }]}>{cat}</Text>
-                  <View style={[styles.filterChipCount, { backgroundColor: isSelected ? (resolvedMode === 'dark' ? tokens.surface : tokens.surfaceElevated) : tokens.surface }]}>
-                    <Text style={{ fontSize: 10, fontWeight: 'bold', color: isSelected ? tokens.onAccent : tokens.textSecondary }}>{count}</Text>
-                  </View>
+                  <Text style={[styles.filterChipText, { color: isSelected ? tokens.onAccent : tokens.textSecondary }]}>
+                    {cat}
+                    <Text style={{ color: isSelected ? tokens.onAccent : tokens.textDisabled }}> · {count}</Text>
+                  </Text>
                 </Pressable>
               );
             })}
@@ -1415,11 +1272,11 @@ export const MuscleAnalysisScreen: React.FC<MuscleAnalysisScreenProps> = ({ onBa
                 .replace('Barbell ', '')
                 .replace('Dumbbell ', 'DB ');
 
-              const displayWeight = volumeUnit === 'lbs'
+              const displayWeight = volumeUnit === 'lb'
                 ? Math.round(groupPr.bestWeightKg * 2.20462)
                 : groupPr.bestWeightKg;
 
-              const displayE1rm = volumeUnit === 'lbs'
+              const displayE1rm = volumeUnit === 'lb'
                 ? Math.round(groupPr.bestE1rmKg * 2.20462)
                 : groupPr.bestE1rmKg;
 
@@ -1435,47 +1292,32 @@ export const MuscleAnalysisScreen: React.FC<MuscleAnalysisScreenProps> = ({ onBa
                     { opacity: pressed ? 0.75 : 1 },
                   ]}
                 >
-                  <View style={styles.prCircle}>
-                    <Svg height="104" width="104" viewBox="0 0 104 104" style={StyleSheet.absoluteFill}>
-                      <Circle
-                        cx="52"
-                        cy="52"
-                        r="50.5"
-                        stroke={tokens.border}
-                        strokeWidth="1.5"
-                        fill={tokens.surface}
-                      />
-                      <Circle
-                        cx="52"
-                        cy="52"
-                        r="44"
-                        stroke={tokens.accent}
-                        strokeWidth="1.2"
-                        strokeDasharray="4, 3"
-                        strokeOpacity={resolvedMode === 'dark' ? 0.35 : 0.25}
-                        fill="none"
-                      />
-                    </Svg>
-                    <View style={styles.prTrophyLabel}>
-                      <Trophy size={11} color={resolvedMode === 'dark' ? (tokens.premium ?? '#FFD700') : (tokens.premium ?? '#C9A84C')} />
-                      <Text style={styles.prDate}>{groupPr.prDate === 'Benchmark' ? 'PR' : groupPr.prDate}</Text>
-                    </View>
-                    <View style={{ flexDirection: 'row', alignItems: 'baseline' }}>
-                      <Text style={styles.prWeightValue}>{displayWeight}</Text>
-                      <Text style={styles.prWeightUnit}>{volumeUnit}</Text>
-                    </View>
-                    <Text style={styles.prReps}>{groupPr.bestReps} reps</Text>
-                    <View style={styles.prE1rmPillContainer}>
-                      <Text style={styles.prE1rmPillText}>e1RM {displayE1rm}</Text>
-                    </View>
+                  <View style={styles.prCardTop}>
+                  <View style={[styles.musclePill, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
+                    <Text style={[styles.muscleText, { color: tokens.accent }]}>
+                      {groupPr.name.toUpperCase()}
+                    </Text>
                   </View>
-                  <Text style={styles.prMuscleName}>{groupPr.name}</Text>
-                  <Text style={styles.prExerciseName} numberOfLines={1}>{shortExerciseName}</Text>
-                  <View style={styles.prGraphIndicator}>
-                    <TrendingUp size={11} color={tokens.accent} />
-                    <Text style={styles.prGraphText}>Graph</Text>
-                  </View>
-                </Pressable>
+                  <Trophy size={13} color={resolvedMode === 'dark' ? (tokens.premium ?? '#FFD700') : (tokens.premium ?? '#C9A84C')} />
+                </View>
+
+                <Text style={[styles.prCardName, { color: tokens.textPrimary }]} numberOfLines={1}>
+                  {shortExerciseName}
+                </Text>
+
+                <View style={styles.prCardValueRow}>
+                  <Text style={[styles.prCardWeight, { color: tokens.textPrimary }]}>
+                    {displayWeight}
+                  </Text>
+                  <Text style={[styles.prCardUnit, { color: tokens.textSecondary }]}>
+                    {volumeUnit}
+                  </Text>
+                </View>
+
+                <Text style={[styles.prCardSubtext, { color: tokens.textSecondary }]} numberOfLines={1}>
+                  {groupPr.bestReps} reps • e1RM {displayE1rm}
+                </Text>
+              </Pressable>
               );
             })}
           </View>
@@ -1483,23 +1325,23 @@ export const MuscleAnalysisScreen: React.FC<MuscleAnalysisScreenProps> = ({ onBa
       </View>
 
       {/* Modals */}
-      <Modal
-        visible={!!selectedWorkoutModal}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setSelectedWorkoutModal(null)}
-      >
-        <Pressable style={styles.modalOverlay} onPress={() => setSelectedWorkoutModal(null)}>
-          <View style={styles.modalContent}>
-            <View style={styles.modalHeader}>
-              <View>
-                <Text style={styles.modalTitle}>{selectedWorkoutModal}</Text>
-                <Text style={styles.modalSubtitle}>Scheduled routine split</Text>
-              </View>
-              <Pressable onPress={() => setSelectedWorkoutModal(null)} style={styles.closeButton}>
-                <X size={16} color={tokens.textSecondary} />
-              </Pressable>
+      {!!selectedWorkoutModal && (
+      <BottomSheet
+        isOpen
+        onClose={() => setSelectedWorkoutModal(null)}
+        size="sm"
+        header={
+          <View style={styles.modalHeader}>
+            <View>
+              <Text style={styles.modalTitle}>{selectedWorkoutModal}</Text>
+              <Text style={styles.modalSubtitle}>Scheduled routine split</Text>
             </View>
+            <Pressable onPress={() => setSelectedWorkoutModal(null)} style={styles.closeButton}>
+              <X size={16} color={tokens.textSecondary} />
+            </Pressable>
+          </View>
+        }
+      >
 
             <View style={{ gap: 8 }}>
               <View style={styles.modalInfoRow}>
@@ -1529,27 +1371,18 @@ export const MuscleAnalysisScreen: React.FC<MuscleAnalysisScreenProps> = ({ onBa
                 <Text style={styles.startButtonText}>Start Workout</Text>
               </Pressable>
             </View>
-          </View>
-        </Pressable>
-      </Modal>
+      </BottomSheet>
+      )}
 
-      <Modal
-        visible={isWeightEditOpen}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setIsWeightEditOpen(false)}
+      <BottomSheet
+        isOpen={isWeightEditOpen}
+        onClose={() => setIsWeightEditOpen(false)}
+        size="sm"
+        title="Log Body Weight"
       >
-        <Pressable style={[styles.modalOverlay, { justifyContent: 'center', padding: 20 }]} onPress={() => setIsWeightEditOpen(false)}>
-          <View style={[styles.modalContent, { borderRadius: 24 }]}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Log Body Weight</Text>
-              <Pressable onPress={() => setIsWeightEditOpen(false)} style={styles.closeButton}>
-                <X size={16} color={tokens.textSecondary} />
-              </Pressable>
-            </View>
 
             <View>
-              <Text style={[styles.filterLabel, { marginBottom: 8 }]}>Weight in pounds (lbs)</Text>
+              <Text style={[styles.filterLabel, { marginBottom: 8 }]}>Weight in {volumeUnit === 'lb' ? 'pounds (lb)' : 'kilograms (kg)'}</Text>
               <View style={styles.inputContainer}>
                 <TextInput
                   style={styles.input}
@@ -1558,7 +1391,7 @@ export const MuscleAnalysisScreen: React.FC<MuscleAnalysisScreenProps> = ({ onBa
                   onChangeText={setWeightInput}
                   placeholderTextColor={tokens.textDisabled}
                 />
-                <Text style={styles.inputUnit}>lbs</Text>
+                <Text style={styles.inputUnit}>{volumeUnit}</Text>
               </View>
             </View>
 
@@ -1570,9 +1403,7 @@ export const MuscleAnalysisScreen: React.FC<MuscleAnalysisScreenProps> = ({ onBa
                 <Text style={styles.startButtonText}>Save</Text>
               </Pressable>
             </View>
-          </View>
-        </Pressable>
-      </Modal>
+      </BottomSheet>
 
       {selectedMusclePR && activeModalExercise && (
         <BottomSheet
@@ -1674,8 +1505,8 @@ export const MuscleAnalysisScreen: React.FC<MuscleAnalysisScreenProps> = ({ onBa
                 data={modalExerciseHistory.map((h) => ({
                   date: h.date,
                   value: chartMetric === 'weight'
-                    ? volumeUnit === 'lbs' ? Math.round(h.bestWeightKg * 2.20462) : h.bestWeightKg
-                    : volumeUnit === 'lbs' ? Math.round(h.bestE1rm * 2.20462) : h.bestE1rm,
+                    ? volumeUnit === 'lb' ? Math.round(h.bestWeightKg * 2.20462) : h.bestWeightKg
+                    : volumeUnit === 'lb' ? Math.round(h.bestE1rm * 2.20462) : h.bestE1rm,
                 }))}
               />
             </View>

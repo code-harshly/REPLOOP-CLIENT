@@ -6,6 +6,7 @@ export type SessionStatus = 'in_progress' | 'completed';
 export type MealSlot = 'breakfast' | 'lunch' | 'dinner' | 'snack';
 export type DietGoal = 'fat_loss' | 'muscle_gain' | 'maintenance';
 export type ActivityLevel = 1 | 2 | 3 | 4 | 5; // 1.2, 1.375, 1.55, 1.725, 1.9
+export type FitnessGoal = 'muscle_gain' | 'fat_loss' | 'maintenance' | 'strength';
 
 export interface ThemeTokens {
   bg: string;
@@ -40,6 +41,12 @@ export interface User {
     height: 'cm' | 'ft';
     water: 'ml' | 'floz';
   };
+  // Complete-profile fields (optional so older stored users still parse).
+  fitnessGoal?: FitnessGoal;
+  activityLevel?: ActivityLevel;
+  profileCompleted?: boolean;
+  dobSet?: boolean;
+  sexSet?: boolean;
   createdAt: string;
   updatedAt: string;
   deletedAt?: string | null;

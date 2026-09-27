@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
-import { View, Text, Modal, StyleSheet, Pressable, TextInput, ScrollView, Dimensions } from 'react-native';
+import { View, Text, StyleSheet, Pressable, TextInput, ScrollView, Dimensions } from 'react-native';
 import { useTheme } from '../../theme/tokens';
+import { BottomSheet } from '../../components/ui/Modals';
 import { Exercise } from '../../types';
 import { EXERCISE_LIBRARY } from '../../data/exercises';
 import { ExerciseThumbnail } from './ExerciseThumbnail';
@@ -57,10 +58,12 @@ export const ExercisePickerModal: React.FC<ExercisePickerModalProps> = ({
   };
 
   return (
-    <Modal visible={isOpen} animationType="slide" transparent>
-      <View style={styles.modalBackdrop}>
-        <View style={[styles.modalContent, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
-          {/* Header */}
+    <BottomSheet
+      isOpen={isOpen}
+      onClose={onClose}
+      maxHeight={Math.round(SCREEN_HEIGHT * 0.88)}
+      scroll={false}
+      header={
           <View style={[styles.header, { borderBottomColor: tokens.border }]}>
             <View>
               <Text style={[styles.headerTitle, { color: tokens.textPrimary }]}>{title}</Text>
@@ -81,6 +84,8 @@ export const ExercisePickerModal: React.FC<ExercisePickerModalProps> = ({
               </Pressable>
             </View>
           </View>
+        }
+      >
 
           {/* Search & Filters */}
           <View style={[styles.filtersContainer, { backgroundColor: tokens.surfaceElevated, borderBottomColor: tokens.border }]}>
@@ -220,25 +225,11 @@ export const ExercisePickerModal: React.FC<ExercisePickerModalProps> = ({
               <Text style={styles.doneFooterBtnText}>Finish Adding</Text>
             </Pressable>
           </View>
-        </View>
-      </View>
-    </Modal>
+    </BottomSheet>
   );
 };
 
 const styles = StyleSheet.create({
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.6)',
-    justifyContent: 'flex-end',
-  },
-  modalContent: {
-    height: SCREEN_HEIGHT * 0.85,
-    borderTopLeftRadius: 32,
-    borderTopRightRadius: 32,
-    borderTopWidth: 1,
-    overflow: 'hidden',
-  },
   header: {
     flexDirection: 'row',
     alignItems: 'center',

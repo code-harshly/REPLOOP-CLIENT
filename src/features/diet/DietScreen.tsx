@@ -21,6 +21,7 @@ import {
 } from '../../components/ui/BasicComponents';
 import { SPACING, BORDER_RADIUS } from '../../theme/spacing';
 import { Dialog } from '../../components/ui/Modals';
+import { toLocalDateKey, shiftDateKey } from '../../lib/dates';
 import {
   Plus,
   Minus,
@@ -31,18 +32,21 @@ import {
 } from 'lucide-react-native';
 
 // Internal subcomponents moved to separate files
-import { AddFoodModal } from './AddFoodModal';
 import { CustomFoodsModal } from './CustomFoodsModal';
 import { RecipeBuilderModal } from './RecipeBuilderModal';
 import { DietOnboardingModal } from './DietOnboardingModal';
 
-export const DietScreen: React.FC = () => {
+interface DietScreenProps {
+  onOpenAddFood: (slot: MealSlot, date: string) => void;
+}
+
+export const DietScreen: React.FC<DietScreenProps> = ({ onOpenAddFood }) => {
   const { tokens } = useTheme();
   const insets = useSafeAreaInsets();
   const user = localDb.getUser();
 
-  // Selected date YYYY-MM-DD
-  const [selectedDate, setSelectedDate] = useState(() => new Date().toISOString().slice(0, 10));
+  // Selected date YYYY-MM-DD (local calendar day, never UTC).
+  const [selectedDate, setSelectedDate] = useState(() => toLocalDateKey());
 
   // State
   const [dietProfile, setDietProfile] = useState<DietProfile | null>(null);
@@ -53,8 +57,6 @@ export const DietScreen: React.FC = () => {
 
   // Modals
   const [showOnboarding, setShowOnboarding] = useState(false);
-  const [showAddMealModal, setShowAddMealModal] = useState(false);
-  const [selectedMealSlot, setSelectedMealSlot] = useState<MealSlot>('breakfast');
   const [showCustomFoodModal, setShowCustomFoodModal] = useState(false);
   const [showRecipeModal, setShowRecipeModal] = useState(false);
   const [showWaterEditDialog, setShowWaterEditDialog] = useState(false);
@@ -101,14 +103,40 @@ export const DietScreen: React.FC = () => {
     );
   }, [foodLogs]);
 
+  // Date bounds: logging lives on today only — no future days, and the
+  // past is browsable for the last 7 days. Editing (food + water) is
+  // allowed for today and yesterday; older days are view-only.
+  const todayKey = toLocalDateKey();
+  const earliestKey = shiftDateKey(todayKey, -6);
+  const yesterdayKey = shiftDateKey(todayKey, -1);
+  const canGoForward = selectedDate < todayKey;
+  const canGoBack = selectedDate > earliestKey;
+  const canEdit = selectedDate === todayKey || selectedDate === yesterdayKey;
+
   // Date nav helpers
   const handleDateShift = (deltaDays: number) => {
-    const d = new Date(selectedDate);
-    d.setDate(d.getDate() + deltaDays);
-    setSelectedDate(d.toISOString().slice(0, 10));
+    setSelectedDate((prev) => {
+      const next = shiftDateKey(prev, deltaDays);
+      if (next > todayKey) return todayKey;
+      if (next < earliestKey) return earliestKey;
+      return next;
+    });
   };
 
-  const isToday = selectedDate === new Date().toISOString().slice(0, 10);
+  const isToday = selectedDate === todayKey;
+
+  // Roll over to the new day automatically: the screen stays mounted across
+  // midnight (keep-mounted tabs), so without this new logs would keep landing
+  // on yesterday's date and "today" would look empty / unsaved.
+  useEffect(() => {
+    const rollover = () => {
+      const today = toLocalDateKey();
+      setSelectedDate((prev) => (prev < today ? today : prev));
+    };
+    rollover();
+    const timer = setInterval(rollover, 60 * 1000);
+    return () => clearInterval(timer);
+  }, []);
 
   // Water helpers (+500ml quick add / -500ml undo)
   const handleAddWater = (deltaMl: number) => {
@@ -149,6 +177,7 @@ export const DietScreen: React.FC = () => {
               label="Previous Day"
               icon={<ChevronLeft size={18} color={tokens.textPrimary} />}
               onPress={() => handleDateShift(-1)}
+              disabled={!canGoBack}
             />
             <Text style={[styles.dateText, { color: tokens.textPrimary }]}>
               {isToday
@@ -164,6 +193,7 @@ export const DietScreen: React.FC = () => {
               label="Next Day"
               icon={<ChevronRight size={18} color={tokens.textPrimary} />}
               onPress={() => handleDateShift(1)}
+              disabled={!canGoForward}
             />
           </View>
 
@@ -219,16 +249,24 @@ export const DietScreen: React.FC = () => {
         </Card>
 
         {/* Add Meal Button */}
-        <Button
-          onPress={() => setShowAddMealModal(true)}
-          fullWidth
-          size="lg"
-          icon={<Plus size={20} color="#000000" />}
-          style={[styles.addMealButton, { backgroundColor: '#22C55E', borderColor: '#22C55E' }]}
-          textColor="#000000"
-        >
-          Add Meal
-        </Button>
+        {canEdit ? (
+          <Button
+            onPress={() => onOpenAddFood('breakfast', selectedDate)}
+            fullWidth
+            size="lg"
+            icon={<Plus size={20} color="#000000" />}
+            style={[styles.addMealButton, { backgroundColor: '#22C55E', borderColor: '#22C55E' }]}
+            textColor="#000000"
+          >
+            Add Meal
+          </Button>
+        ) : (
+          <Card style={{ alignItems: 'center', paddingVertical: 12 }}>
+            <Text style={{ fontSize: 12, color: tokens.textSecondary }}>
+              Viewing a past day — read-only
+            </Text>
+          </Card>
+        )}
 
         {/* 2. Three Smaller Macro Rings */}
         <View style={styles.macroGrid}>
@@ -289,15 +327,17 @@ export const DietScreen: React.FC = () => {
             </View>
             <View>
               <Text
-                onPress={() => {
+                onPress={canEdit ? () => {
                   setWaterEditInput(String(waterTotalMl));
                   setShowWaterEditDialog(true);
-                }}
+                } : undefined}
                 style={[styles.waterVolume, { color: tokens.textPrimary }]}
               >
                 {waterTotalMl} ml
               </Text>
-              <Text style={[styles.waterHint, { color: tokens.textSecondary }]}>Tap to edit exact</Text>
+              <Text style={[styles.waterHint, { color: tokens.textSecondary }]}>
+                {canEdit ? 'Tap to edit exact' : 'Read-only'}
+              </Text>
             </View>
           </View>
 
@@ -306,7 +346,7 @@ export const DietScreen: React.FC = () => {
               size="sm"
               variant="secondary"
               onPress={() => handleAddWater(-500)}
-              disabled={waterTotalMl <= 0}
+              disabled={!canEdit || waterTotalMl <= 0}
               icon={<Minus size={14} color={tokens.textPrimary} />}
             >
               500
@@ -314,6 +354,7 @@ export const DietScreen: React.FC = () => {
             <Button
               size="sm"
               onPress={() => handleAddWater(500)}
+              disabled={!canEdit}
               icon={<Plus size={14} color={tokens.onAccent} />}
             >
               500 ml
@@ -344,17 +385,16 @@ export const DietScreen: React.FC = () => {
                   </View>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                     <Text style={[styles.slotKcal, { color: tokens.textPrimary }]}>{slotKcal} kcal</Text>
-                    <IconButton
-                      size="sm"
-                      variant="default"
-                      label={`Add food to ${slot.label}`}
-                      icon={<Plus size={14} color={tokens.textPrimary} />}
-                      onPress={() => {
-                        setSelectedMealSlot(slot.id as MealSlot);
-                        setShowAddMealModal(true);
-                      }}
-                      style={{ width: 30, height: 30, borderRadius: 8 }}
-                    />
+                    {canEdit && (
+                      <IconButton
+                        size="sm"
+                        variant="default"
+                        label={`Add food to ${slot.label}`}
+                        icon={<Plus size={14} color={tokens.textPrimary} />}
+                        onPress={() => onOpenAddFood(slot.id as MealSlot, selectedDate)}
+                        style={{ width: 30, height: 30, borderRadius: 8 }}
+                      />
+                    )}
                   </View>
                 </View>
 
@@ -378,14 +418,16 @@ export const DietScreen: React.FC = () => {
                           <Text style={[styles.foodKcal, { color: tokens.textPrimary }]}>
                             {Math.round(log.kcal)}
                           </Text>
-                          <IconButton
-                            size="sm"
-                            variant="destructive"
-                            label="Delete food item"
-                            icon={<Trash2 size={14} color="#FFFFFF" />}
-                            onPress={() => localDb.deleteFoodLog(log.id)}
-                            style={{ backgroundColor: tokens.destructive, width: 28, height: 28 }}
-                          />
+                          {canEdit && (
+                            <IconButton
+                              size="sm"
+                              variant="destructive"
+                              label="Delete food item"
+                              icon={<Trash2 size={14} color="#FFFFFF" />}
+                              onPress={() => localDb.deleteFoodLog(log.id)}
+                              style={{ backgroundColor: tokens.destructive, width: 28, height: 28 }}
+                            />
+                          )}
                         </View>
                       </View>
                     ))}
@@ -398,17 +440,6 @@ export const DietScreen: React.FC = () => {
       </ScrollView>
 
       {/* Modals */}
-      {showAddMealModal && (
-        <AddFoodModal
-          isOpen={showAddMealModal}
-          onClose={() => setShowAddMealModal(false)}
-          date={selectedDate}
-          customFoods={customFoods}
-          recipes={recipes}
-          initialMealSlot={selectedMealSlot}
-        />
-      )}
-
       {showCustomFoodModal && (
         <CustomFoodsModal
           isOpen={showCustomFoodModal}

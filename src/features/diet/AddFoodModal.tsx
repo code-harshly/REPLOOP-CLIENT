@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { View, Text, ScrollView, TextInput, StyleSheet, Pressable } from 'react-native';
 import { useTheme } from '../../theme/tokens';
 import { SPACING, BORDER_RADIUS } from '../../theme/spacing';
@@ -13,11 +13,29 @@ import {
   Button,
   Card,
   Input,
-  SegmentedControl,
 } from '../../components/ui/BasicComponents';
+import { GlassToggle } from '../../components/ui/GlassToggle';
 import { BottomSheet } from '../../components/ui/Modals';
 import { Plus, Minus, Trash2, UtensilsCrossed, Search, Bookmark } from 'lucide-react-native';
 import { USDA_CACHED_FOODS } from '../../data/usdaFoods';
+
+interface AddFoodFormProps {
+  date: string;
+  customFoods: CustomFood[];
+  recipes: Recipe[];
+  initialMealSlot?: MealSlot;
+  onClose: () => void;
+  /** Fill available height (full-page mode) instead of sheet caps. */
+  fill?: boolean;
+  /**
+   * Controlled search query for full-page mode. When provided, the top
+   * search bar drives this and typing auto-switches the form to search.
+   */
+  searchQuery?: string;
+  onSearchQueryChange?: (q: string) => void;
+  /** Hide the form's own search input (page shows its own bar instead). */
+  hideSearchInput?: boolean;
+}
 
 interface AddFoodModalProps {
   isOpen: boolean;
@@ -28,18 +46,35 @@ interface AddFoodModalProps {
   initialMealSlot?: MealSlot;
 }
 
-export const AddFoodModal: React.FC<AddFoodModalProps> = ({
-  isOpen,
-  onClose,
+export const AddFoodForm: React.FC<AddFoodFormProps> = ({
   date,
   customFoods,
   recipes,
   initialMealSlot = 'breakfast',
+  onClose,
+  fill = false,
+  searchQuery,
+  onSearchQueryChange,
+  hideSearchInput = false,
 }) => {
   const { tokens } = useTheme();
   const [mealSlot, setMealSlot] = useState<MealSlot>(initialMealSlot);
   const [mode, setMode] = useState<'previous_meals' | 'search' | 'make_meal'>('previous_meals');
-  const [search, setSearch] = useState('');
+  const [internalSearch, setInternalSearch] = useState('');
+  // Controlled from the page's top bar when provided, otherwise internal.
+  const search = searchQuery ?? internalSearch;
+  const applySearch = (q: string) => {
+    if (mode !== 'search') setMode('search');
+    if (onSearchQueryChange) onSearchQueryChange(q);
+    else setInternalSearch(q);
+  };
+  // Page top bar writes straight to the controlled query (bypassing
+  // applySearch), so mirror it here: any external query switches to search.
+  useEffect(() => {
+    if (searchQuery !== undefined && searchQuery !== '' && mode !== 'search') {
+      setMode('search');
+    }
+  }, [searchQuery]);
   const [selectedItem, setSelectedItem] = useState<{
     name: string;
     kcalPer100g: number;
@@ -418,10 +453,9 @@ export const AddFoodModal: React.FC<AddFoodModalProps> = ({
   };
 
   return (
-    <>
-      <BottomSheet isOpen={isOpen} onClose={onClose} title="Log Food & Meals" size="lg">
-        <View style={styles.container}>
-          <SegmentedControl
+    <View style={fill ? styles.fillRoot : undefined}>
+        <View style={[styles.container, fill && styles.containerFill]}>
+          <GlassToggle
             options={[
               { value: 'breakfast', label: 'Breakfast' },
               { value: 'lunch', label: 'Lunch' },
@@ -443,14 +477,6 @@ export const AddFoodModal: React.FC<AddFoodModalProps> = ({
             </Button>
             <Button
               size="sm"
-              variant={mode === 'search' ? 'primary' : 'secondary'}
-              onPress={() => setMode('search')}
-              style={styles.modeButton}
-            >
-              Search
-            </Button>
-            <Button
-              size="sm"
               variant={mode === 'make_meal' ? 'primary' : 'secondary'}
               onPress={() => setMode('make_meal')}
               style={styles.modeButton}
@@ -460,7 +486,7 @@ export const AddFoodModal: React.FC<AddFoodModalProps> = ({
           </View>
 
           {mode === 'previous_meals' ? (
-            <View style={styles.content}>
+            <View style={[styles.content, fill && styles.flexFill]}>
               <Text style={[styles.sectionLabel, { color: tokens.textSecondary }]}>
                 Previously Created Meals & Saved Recipes
               </Text>
@@ -472,7 +498,7 @@ export const AddFoodModal: React.FC<AddFoodModalProps> = ({
                   </Text>
                 </View>
               ) : (
-                <ScrollView style={styles.scrollList} showsVerticalScrollIndicator={false}>
+                <ScrollView style={[styles.scrollList, fill && styles.flexScroll]} showsVerticalScrollIndicator={false}>
                   {recipes.map((r) => (
                     <Pressable
                       key={r.id}
@@ -503,7 +529,7 @@ export const AddFoodModal: React.FC<AddFoodModalProps> = ({
             </View>
           ) : mode === 'make_meal' ? (
             <ScrollView
-              style={styles.makeMealScroll}
+              style={[styles.makeMealScroll, fill && styles.flexScroll]}
               contentContainerStyle={styles.makeMealContent}
               showsVerticalScrollIndicator={false}
               keyboardShouldPersistTaps="handled"
@@ -860,13 +886,15 @@ export const AddFoodModal: React.FC<AddFoodModalProps> = ({
               </View>
             </ScrollView>
           ) : (
-            <View style={styles.content}>
-              <Input
-                placeholder="Search USDA, custom, saved meals..."
-                value={search}
-                onChange={setSearch}
-                autoFocus
-              />
+            <View style={[styles.content, fill && styles.flexFill]}>
+              {!hideSearchInput && (
+                <Input
+                  placeholder="Search USDA, custom, saved meals..."
+                  value={search}
+                  onChange={applySearch}
+                  autoFocus
+                />
+              )}
 
               {selectedItem ? (
                 <Card elevated style={styles.selectionCard}>
@@ -1007,7 +1035,7 @@ export const AddFoodModal: React.FC<AddFoodModalProps> = ({
                   </Button>
                 </Card>
               ) : (
-                <ScrollView style={styles.scrollList} showsVerticalScrollIndicator={false}>
+                <ScrollView style={[styles.scrollList, fill && styles.flexScroll]} showsVerticalScrollIndicator={false}>
                   <Text style={[styles.sectionLabel, { color: tokens.textSecondary, marginBottom: 8 }]}>
                     Results
                   </Text>
@@ -1042,7 +1070,6 @@ export const AddFoodModal: React.FC<AddFoodModalProps> = ({
             </View>
           )}
         </View>
-      </BottomSheet>
 
       {/* Custom Macro Input Modal - for food NOT in database */}
       <BottomSheet
@@ -1050,6 +1077,7 @@ export const AddFoodModal: React.FC<AddFoodModalProps> = ({
         onClose={() => setShowCustomMacroInputModal(false)}
         title="Enter Macros"
         size="md"
+        scroll={false}
       >
         <ScrollView
           style={styles.customMacroModalScroll}
@@ -1205,14 +1233,51 @@ export const AddFoodModal: React.FC<AddFoodModalProps> = ({
           </View>
         </ScrollView>
       </BottomSheet>
-    </>
+    </View>
+  );
+};
+
+export const AddFoodModal: React.FC<AddFoodModalProps> = ({
+  isOpen,
+  onClose,
+  date,
+  customFoods,
+  recipes,
+  initialMealSlot = 'breakfast',
+}) => {
+  return (
+    <BottomSheet isOpen={isOpen} onClose={onClose} title="Log Food & Meals" size="lg" scroll={false}>
+      <AddFoodForm
+        date={date}
+        customFoods={customFoods}
+        recipes={recipes}
+        initialMealSlot={initialMealSlot}
+        onClose={onClose}
+      />
+    </BottomSheet>
   );
 };
 
 const styles = StyleSheet.create({
+  fillRoot: {
+    flex: 1,
+  },
   container: {
     paddingBottom: SPACING.xl,
     gap: SPACING.lg,
+  },
+  containerFill: {
+    flex: 1,
+    paddingBottom: 0,
+  },
+  flexScroll: {
+    flex: 1,
+    maxHeight: undefined,
+  },
+  // Full-page mode: content wrappers must also stretch so inner
+  // flex:1 scroll lists get a bounded height instead of collapsing.
+  flexFill: {
+    flex: 1,
   },
   modeRow: {
     flexDirection: 'row',

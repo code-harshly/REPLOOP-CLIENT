@@ -9,11 +9,11 @@ interface ExerciseThumbnailProps {
   size?: number;
 }
 
-export const ExerciseThumbnail: React.FC<ExerciseThumbnailProps> = ({
+export const ExerciseThumbnail = React.memo(({
   category = 'barbell',
   name,
   size = 40,
-}) => {
+}: ExerciseThumbnailProps) => {
   const { tokens } = useTheme();
   const lower = name.toLowerCase();
 
@@ -134,7 +134,7 @@ export const ExerciseThumbnail: React.FC<ExerciseThumbnailProps> = ({
       </Svg>
     </View>
   );
-};
+});
 
 const styles = StyleSheet.create({
   container: {

@@ -1,11 +1,10 @@
 import React, { useState } from 'react';
-import { View, Text, Modal, ScrollView, Pressable, StyleSheet } from 'react-native';
+import { View, Text, Modal, ScrollView, Pressable, StyleSheet, Image } from 'react-native';
 import { useTheme } from '../../theme/tokens';
-import { calculateAge } from '../../lib/calc';
 import { localDb, generateId } from '../../db/localDb';
 import { User, ConsentRecord } from '../../types';
 import { Dialog } from '../../components/ui/Modals';
-import { Button, Input, SegmentedControl } from '../../components/ui/BasicComponents';
+import { Button, Input } from '../../components/ui/BasicComponents';
 import { ShieldAlert, CheckSquare, Square } from 'lucide-react-native';
 import { signInWithEmail, signUpWithEmail, toLocalUser, syncProfileToCloud, AuthError } from './authService';
 import { syncEngine } from '../../sync/syncEngine';
@@ -22,8 +21,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [dob, setDob] = useState('2000-01-01');
-  const [sex, setSex] = useState<'male' | 'female'>('male');
+  // Profile defaults collected later in Athlete Profile (no DOB/sex step on signup).
+  const dob = '2000-01-01';
+  const sex: 'male' | 'female' = 'male';
   const [heightCm, setHeightCm] = useState('178');
   const [weightKg, setWeightKg] = useState('80');
 
@@ -51,11 +51,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
       }
       if (password.length < 8) {
         setError('Password must be at least 8 characters.');
-        return;
-      }
-      const age = calculateAge(dob);
-      if (age < 13) {
-        setError('Minimum age is 13.');
         return;
       }
       if (!consentTerms || !consentDataProcessing) {
@@ -126,47 +121,54 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
 
   return (
     <Modal visible={isOpen} transparent animationType="slide" onRequestClose={onClose}>
-      <View className="flex-1 justify-center p-4">
+      <View className="flex-1 justify-center items-center p-4">
         <Pressable className="absolute inset-0 bg-black/60" onPress={onClose} />
-        <View className="bg-white rounded-[32px] p-6 max-h-[90%]" style={{ backgroundColor: tokens.surface }}>
-          <ScrollView showsVerticalScrollIndicator={false}>
+        <View
+          className="bg-white rounded-[32px] max-h-[90%] w-full"
+          style={{
+            backgroundColor: tokens.surface,
+            width: '100%',
+            maxWidth: 448,
+            alignSelf: 'center',
+            padding: 20,
+            overflow: 'hidden',
+          }}
+        >
+          <ScrollView
+            showsVerticalScrollIndicator={false}
+            style={{ width: '100%' }}
+            contentContainerStyle={{ flexGrow: 0, paddingBottom: 8 }}
+          >
             <View className="items-center mb-6">
-              <Text className="text-2xl font-black mb-1" style={{ color: tokens.textPrimary }}>
+              <Image
+                source={require('../../../assets/splash.png')}
+                style={{ width: 72, height: 72, borderRadius: 18, marginBottom: 12 }}
+                resizeMode="contain"
+                accessibilityLabel="REPLOOP logo"
+              />
+              <Text className="font-black mb-1 text-center" style={{ color: tokens.textPrimary, fontSize: 28, lineHeight: 32 }}>
                 {mode === 'signup' ? 'Create Account' : 'Welcome Back'}
               </Text>
-              <Text className="text-xs text-center" style={{ color: tokens.textSecondary }}>
+              <Text className="text-sm text-center" style={{ color: tokens.textSecondary }}>
                 {mode === 'signup' ? 'Start your elite training journey.' : 'Sign in to your dashboard.'}
               </Text>
             </View>
 
             {error && (
               <View className="p-3 rounded-xl mb-4 border" style={{ backgroundColor: tokens.surfaceElevated, borderColor: tokens.destructive }}>
-                <Text className="text-xs font-bold" style={{ color: tokens.destructive }}>{error}</Text>
+                <Text className="font-bold" style={{ color: tokens.destructive, fontSize: 13 }}>{error}</Text>
               </View>
             )}
 
-            <View className="gap-4">
+            <View className="gap-4 w-full" style={{ width: '100%' }}>
               {mode === 'signup' && (
-                <View className="gap-4">
+                <View className="w-full" style={{ width: '100%' }}>
                   <Input label="Full Name" value={name} onChange={setName} placeholder="Alex Mercer" />
-                  <View className="flex-row gap-2">
-                    <View className="flex-1">
-                      <Input label="Date of Birth" value={dob} onChange={setDob} placeholder="YYYY-MM-DD" />
-                    </View>
-                    <View className="flex-1">
-                      <Text className="text-xs font-bold mb-2" style={{ color: tokens.textSecondary }}>Sex</Text>
-                      <SegmentedControl
-                        options={[{ value: 'male', label: 'M' }, { value: 'female', label: 'F' }]}
-                        value={sex}
-                        onChange={v => setSex(v as any)}
-                      />
-                    </View>
-                  </View>
                 </View>
               )}
 
               <Input label="Email" value={email} onChange={setEmail} placeholder="alex@example.com" />
-              <Input label="Password" value={password} onChange={setPassword} placeholder="••••••••" />
+              <Input label="Password" value={password} onChange={setPassword} placeholder="••••••••" secure />
 
               {mode === 'signup' && (
                 <View className="gap-3 mt-2">
@@ -188,16 +190,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
                 </View>
               )}
 
-              <Button onPress={handleSubmit} fullWidth className="mt-4">
+              <Button onPress={handleSubmit} fullWidth size="lg" className="mt-4">
                 {submitting ? 'Please wait…' : mode === 'signup' ? 'Sign Up' : 'Sign In'}
               </Button>
 
-              <Text className="text-[10px] text-center mt-2" style={{ color: tokens.textSecondary }}>
+              <Text className="text-xs text-center mt-2" style={{ color: tokens.textSecondary }}>
                 Sign in and sign up require an internet connection. After that, the app works fully offline and syncs when you're back online.
               </Text>
 
               <Pressable onPress={() => setMode(mode === 'signup' ? 'login' : 'signup')} className="mt-4 items-center">
-                <Text className="text-xs underline font-bold" style={{ color: tokens.textSecondary }}>
+                <Text className="text-sm underline font-bold" style={{ color: tokens.textSecondary }}>
                   {mode === 'signup' ? 'Already have an account? Sign in' : "Don't have an account? Sign up"}
                 </Text>
               </Pressable>
@@ -232,8 +234,8 @@ const ConsentRow: React.FC<{ checked: boolean; onToggle: () => void; label: stri
   const { tokens } = useTheme();
   return (
     <Pressable onPress={onToggle} className="flex-row items-start gap-2">
-      {checked ? <CheckSquare size={16} color={tokens.accent} /> : <Square size={16} color={tokens.border} />}
-      <Text className="text-[10px] flex-1" style={{ color: tokens.textSecondary }}>{label}</Text>
+      {checked ? <CheckSquare size={20} color={tokens.accent} /> : <Square size={20} color={tokens.border} />}
+      <Text className="flex-1" style={{ color: tokens.textSecondary, fontSize: 13, lineHeight: 18 }}>{label}</Text>
     </Pressable>
   );
 };

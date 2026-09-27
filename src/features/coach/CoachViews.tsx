@@ -6,7 +6,6 @@ import {
   Image,
   Pressable,
   TextInput,
-  Modal,
   Dimensions,
   StyleSheet,
   ActivityIndicator,
@@ -20,6 +19,7 @@ import {
   X,
   ShieldCheck,
   Search,
+  ChevronLeft,
 } from 'lucide-react-native';
 import { useTheme } from '../../theme/tokens';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -274,14 +274,13 @@ const CoachDetailModal: React.FC<{
   const { tokens } = useTheme();
 
   return (
-    <Modal visible transparent animationType="slide" onRequestClose={onClose}>
-      <View className="flex-1 justify-end">
-        <Pressable className="absolute inset-0 bg-black/70" onPress={onClose} />
-        <View
-          className="w-full rounded-t-[32px] overflow-hidden"
-          style={{ backgroundColor: tokens.surface, height: '85%' }}
-        >
-          <View className="p-5 flex-row items-center justify-between border-b" style={{ borderColor: tokens.border }}>
+    <BottomSheet
+      isOpen
+      onClose={onClose}
+      maxHeight={Math.round(Dimensions.get('window').height * 0.85)}
+      scroll={false}
+      header={
+          <View className="px-5 py-4 flex-row items-center justify-between border-b" style={{ borderColor: tokens.border }}>
             <View className="flex-row items-center">
               <ShieldCheck size={18} color={tokens.accent} />
               <Text className="ml-2 font-bold" style={{ color: tokens.textPrimary }}>Verified Profile</Text>
@@ -290,8 +289,10 @@ const CoachDetailModal: React.FC<{
               <X size={16} color={tokens.textSecondary} />
             </Pressable>
           </View>
+      }
+    >
 
-          <ScrollView className="p-5" showsVerticalScrollIndicator={false}>
+          <ScrollView className="p-5 flex-1" showsVerticalScrollIndicator={false}>
             <View className="flex-row mb-6">
               <Image
                 source={{ uri: coach.avatar }}
@@ -356,23 +357,18 @@ const CoachDetailModal: React.FC<{
               </Text>
             </Pressable>
           </View>
-        </View>
-      </View>
-    </Modal>
+    </BottomSheet>
   );
 };
 
-export const AiChatModal: React.FC<{
-  isOpen: boolean;
-  onClose: () => void;
-}> = ({ isOpen, onClose }) => {
-  const { tokens } = useTheme();
-  const [messages, setMessages] = useState<{ role: 'user' | 'assistant'; content: string }[]>([
-    { role: 'assistant', content: 'Hello! I am your Reploop AI Coach. How can I help you today?' },
+type ChatMessage = { role: 'user' | 'assistant'; content: string };
+
+const useAiChat = () => {
+  const [messages, setMessages] = useState<ChatMessage[]>([
+    { role: 'assistant', content: 'Hello! I am your REPLOOP AI Coach. How can I help you today?' },
   ]);
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
-  const scrollRef = useRef<ScrollView>(null);
 
   const handleSend = async () => {
     if (!input.trim() || isLoading) return;
@@ -401,60 +397,161 @@ export const AiChatModal: React.FC<{
     }
   };
 
+  return { messages, input, setInput, isLoading, handleSend };
+};
+
+const AiChatThread: React.FC<ReturnType<typeof useAiChat>> = ({
+  messages,
+  input,
+  setInput,
+  isLoading,
+  handleSend,
+}) => {
+  const { tokens } = useTheme();
+  const scrollRef = useRef<ScrollView>(null);
+
+  return (
+    <View style={{ flex: 1 }}>
+      <ScrollView
+        ref={scrollRef}
+        onContentSizeChange={() => scrollRef.current?.scrollToEnd({ animated: true })}
+        className="flex-1"
+        showsVerticalScrollIndicator={false}
+      >
+        {messages.map((m, i) => (
+          <View key={i} className={`mb-4 flex-row ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+            <View
+              className={`max-w-[80%] px-4 py-3 rounded-2xl ${
+                m.role === 'user' ? 'rounded-tr-none' : 'rounded-tl-none border'
+              }`}
+              style={{
+                backgroundColor: m.role === 'user' ? tokens.accent : tokens.surfaceElevated,
+                borderColor: m.role === 'user' ? undefined : tokens.border,
+              }}
+            >
+              <Text style={{ color: m.role === 'user' ? tokens.onAccent : tokens.textPrimary }} className="text-sm leading-relaxed">
+                {m.content}
+              </Text>
+            </View>
+          </View>
+        ))}
+        {isLoading && (
+          <View className="flex-row justify-start mb-4">
+            <View className="px-4 py-3 rounded-2xl rounded-tl-none border" style={{ backgroundColor: tokens.surfaceElevated, borderColor: tokens.border }}>
+              <ActivityIndicator size="small" color={tokens.textSecondary} />
+            </View>
+          </View>
+        )}
+      </ScrollView>
+
+      <View className="flex-row items-center gap-2 pt-4 border-t" style={{ borderColor: tokens.border }}>
+        <TextInput
+          value={input}
+          onChangeText={setInput}
+          placeholder="Ask anything..."
+          placeholderTextColor={tokens.textDisabled}
+          className="flex-1 p-3 rounded-xl border"
+          style={{ backgroundColor: tokens.surfaceElevated, borderColor: tokens.border, color: tokens.textPrimary }}
+        />
+        <Pressable
+          onPress={handleSend}
+          disabled={!input.trim() || isLoading}
+          className="w-12 h-12 rounded-xl items-center justify-center opacity-90"
+          style={{ backgroundColor: '#000000' }}
+        >
+          <Image
+            source={require('../../../assets/splash.png')}
+            style={{ width: 26, height: 26, borderRadius: 7 }}
+            resizeMode="contain"
+            accessibilityLabel="Send message"
+          />
+        </Pressable>
+      </View>
+    </View>
+  );
+};
+
+export const AiChatModal: React.FC<{
+  isOpen: boolean;
+  onClose: () => void;
+}> = ({ isOpen, onClose }) => {
+  const chat = useAiChat();
+
   return (
     <BottomSheet isOpen={isOpen} onClose={onClose} title="AI Coach Assistant">
       <View style={{ height: Dimensions.get('window').height * 0.6 }}>
-        <ScrollView
-          ref={scrollRef}
-          onContentSizeChange={() => scrollRef.current?.scrollToEnd({ animated: true })}
-          className="flex-1"
-          showsVerticalScrollIndicator={false}
-        >
-          {messages.map((m, i) => (
-            <View key={i} className={`mb-4 flex-row ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-              <View
-                className={`max-w-[80%] px-4 py-3 rounded-2xl ${
-                  m.role === 'user' ? 'rounded-tr-none' : 'rounded-tl-none border'
-                }`}
-                style={{
-                  backgroundColor: m.role === 'user' ? tokens.accent : tokens.surfaceElevated,
-                  borderColor: m.role === 'user' ? undefined : tokens.border,
-                }}
-              >
-                <Text style={{ color: m.role === 'user' ? tokens.onAccent : tokens.textPrimary }} className="text-xs leading-relaxed">
-                  {m.content}
-                </Text>
-              </View>
-            </View>
-          ))}
-          {isLoading && (
-            <View className="flex-row justify-start mb-4">
-              <View className="px-4 py-3 rounded-2xl rounded-tl-none border" style={{ backgroundColor: tokens.surfaceElevated, borderColor: tokens.border }}>
-                <ActivityIndicator size="small" color={tokens.textSecondary} />
-              </View>
-            </View>
-          )}
-        </ScrollView>
-
-        <View className="flex-row items-center gap-2 pt-4 border-t" style={{ borderColor: tokens.border }}>
-          <TextInput
-            value={input}
-            onChangeText={setInput}
-            placeholder="Ask anything..."
-            placeholderTextColor={tokens.textDisabled}
-            className="flex-1 p-3 rounded-xl border"
-            style={{ backgroundColor: tokens.surfaceElevated, borderColor: tokens.border, color: tokens.textPrimary }}
-          />
-          <Pressable
-            onPress={handleSend}
-            disabled={!input.trim() || isLoading}
-            className="w-12 h-12 rounded-xl items-center justify-center opacity-90"
-            style={{ backgroundColor: tokens.accent }}
-          >
-            <MessageCircle size={20} color={tokens.onAccent} />
-          </Pressable>
-        </View>
+        <AiChatThread {...chat} />
       </View>
     </BottomSheet>
+  );
+};
+
+export const AiChatScreen: React.FC<{
+  onBack: () => void;
+}> = ({ onBack }) => {
+  const { tokens } = useTheme();
+  const insets = useSafeAreaInsets();
+  const chat = useAiChat();
+
+  return (
+    <View style={{ flex: 1, backgroundColor: tokens.bg }}>
+      {/* Header */}
+      <View
+        style={{
+          flexDirection: 'row',
+          alignItems: 'center',
+          paddingHorizontal: 16,
+          // Parent SafeAreaView already applies the notch inset — no extra top padding here.
+          paddingTop: 4,
+          paddingBottom: 10,
+          borderBottomWidth: 1,
+          borderBottomColor: tokens.border,
+          gap: 12,
+        }}
+      >
+        <Pressable
+          onPress={onBack}
+          accessibilityLabel="Back"
+          style={{
+            width: 40,
+            height: 40,
+            borderRadius: 20,
+            alignItems: 'center',
+            justifyContent: 'center',
+            backgroundColor: tokens.surfaceElevated,
+            borderWidth: 1,
+            borderColor: tokens.border,
+          }}
+        >
+          <ChevronLeft size={20} color={tokens.textPrimary} />
+        </Pressable>
+        <Image
+          source={require('../../../assets/splash.png')}
+          style={{ width: 36, height: 36, borderRadius: 10 }}
+          resizeMode="contain"
+          accessibilityLabel="REPLOOP logo"
+        />
+        <View style={{ flex: 1 }}>
+          <Text style={{ fontSize: 17, fontWeight: '800', color: tokens.textPrimary }}>
+            REPLOOP AI
+          </Text>
+          <Text style={{ fontSize: 12, color: tokens.textSecondary }}>
+            Your personal training assistant
+          </Text>
+        </View>
+      </View>
+
+      {/* Chat */}
+      <View
+        style={{
+          flex: 1,
+          paddingHorizontal: 16,
+          paddingTop: 16,
+          paddingBottom: Math.max(insets.bottom, 12) + 8,
+        }}
+      >
+        <AiChatThread {...chat} />
+      </View>
+    </View>
   );
 };

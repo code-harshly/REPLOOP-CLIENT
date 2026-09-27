@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { View, Text, ScrollView, StyleSheet } from 'react-native';
+import { View, Text, StyleSheet } from 'react-native';
 import { useTheme } from '../../theme/tokens';
 import { Recipe, CustomFood } from '../../types';
 import { localDb, generateId } from '../../db/localDb';
@@ -126,7 +126,7 @@ export const RecipeBuilderModal: React.FC<RecipeBuilderModalProps> = ({ isOpen, 
             </Button>
           </Card>
         ) : (
-          <ScrollView style={styles.list}>
+          <View style={styles.list}>
             {recipes.length === 0 ? (
               <View style={styles.emptyContainer}>
                 <Text style={[styles.emptyText, { color: tokens.textSecondary }]}>
@@ -165,7 +165,7 @@ export const RecipeBuilderModal: React.FC<RecipeBuilderModalProps> = ({ isOpen, 
                 </View>
               ))
             )}
-          </ScrollView>
+          </View>
         )}
       </View>
     </BottomSheet>
@@ -210,7 +210,7 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
   list: {
-    maxHeight: 400,
+    gap: 8,
   },
   emptyContainer: {
     paddingVertical: 40,

@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
-import { View, Text, Modal, StyleSheet, Pressable, ScrollView, Dimensions } from 'react-native';
+import { View, Text, StyleSheet, Pressable, ScrollView, Dimensions } from 'react-native';
 import { useTheme } from '../../theme/tokens';
+import { BottomSheet } from '../../components/ui/Modals';
 import { WorkoutTemplate, Exercise } from '../../types';
 import { EXERCISE_LIBRARY } from '../../data/exercises';
 import { MuscleAnatomyIcon } from './MuscleAnatomyIcon';
@@ -202,13 +203,13 @@ export const WorkoutPreviewModal: React.FC<WorkoutPreviewModalProps> = ({
   };
 
   return (
-    <Modal visible={isOpen} animationType="slide" transparent>
-      <View style={styles.modalBackdrop}>
-        <View style={[styles.modalContent, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
-          <View style={styles.dragHandleContainer}>
-            <View style={[styles.dragHandle, { backgroundColor: tokens.border }]} />
-          </View>
-
+    <>
+      <BottomSheet
+        isOpen={isOpen}
+        onClose={onClose}
+        maxHeight={Math.round(SCREEN_HEIGHT * 0.92)}
+        scroll={false}
+        header={
           <View style={styles.header}>
             <View style={styles.headerLeft}>
               <Text style={[styles.headerTitle, { color: tokens.textPrimary }]}>Today's workout</Text>
@@ -252,6 +253,8 @@ export const WorkoutPreviewModal: React.FC<WorkoutPreviewModalProps> = ({
               <X size={20} color={tokens.textSecondary} />
             </Pressable>
           </View>
+        }
+      >
 
           <View style={styles.routineMeta}>
             <Text style={[styles.routineName, { color: tokens.textPrimary }]}>
@@ -276,12 +279,19 @@ export const WorkoutPreviewModal: React.FC<WorkoutPreviewModalProps> = ({
                     style={[styles.muscleCard, { backgroundColor: tokens.surfaceElevated, borderColor: tokens.border }]}
                   >
                     <View style={styles.anatomyContainer}>
-                      <MuscleAnatomyIcon
-                        muscle={tm.muscle}
-                        size={56}
-                        highlightColor={tokens.textPrimary}
-                        baseColor={tokens.border}
-                      />
+                      <View
+                        style={[
+                          styles.anatomyDisc,
+                          { backgroundColor: tokens.surface, borderColor: tokens.border },
+                        ]}
+                      >
+                        <MuscleAnatomyIcon
+                          muscle={tm.muscle}
+                          size={60}
+                          highlightColor={tokens.textPrimary}
+                          baseColor={tokens.border}
+                        />
+                      </View>
                     </View>
 
                     <Text style={[styles.muscleName, { color: tokens.textPrimary }]}>{tm.name}</Text>
@@ -379,7 +389,7 @@ export const WorkoutPreviewModal: React.FC<WorkoutPreviewModalProps> = ({
               <Text style={[styles.startBtnText, { color: tokens.surface }]}>Start workout</Text>
             </Pressable>
           </View>
-        </View>
+      </BottomSheet>
 
         <ExercisePickerModal
           isOpen={isExercisePickerOpen}
@@ -388,33 +398,11 @@ export const WorkoutPreviewModal: React.FC<WorkoutPreviewModalProps> = ({
           selectedExerciseIds={activeTemplate?.exercises.map((te) => te.exerciseId) || []}
           onSelectExercise={handleAddExercise}
         />
-      </View>
-    </Modal>
+    </>
   );
 };
 
 const styles = StyleSheet.create({
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.7)',
-    justifyContent: 'flex-end',
-  },
-  modalContent: {
-    height: SCREEN_HEIGHT * 0.9,
-    borderTopLeftRadius: 32,
-    borderTopRightRadius: 32,
-    borderTopWidth: 1,
-  },
-  dragHandleContainer: {
-    alignItems: 'center',
-    paddingTop: 12,
-    paddingBottom: 4,
-  },
-  dragHandle: {
-    width: 48,
-    height: 6,
-    borderRadius: 3,
-  },
   header: {
     flexDirection: 'row',
     alignItems: 'flex-start',
@@ -518,6 +506,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 8,
+  },
+  anatomyDisc: {
+    width: 76,
+    height: 76,
+    borderRadius: 38,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   muscleName: {
     fontSize: 14,

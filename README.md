@@ -27,6 +27,28 @@ npm run expo:ios
 npm run expo:web
 ```
 
+### Splash screen testing notes
+
+- The production splash is configured dark (`backgroundColor: #000000`,
+  `userInterfaceStyle: "dark"`, `assets/splash.png` is a white logo on a
+  pure-black canvas).
+- **Expo Go caveat:** when opening the project in the Expo Go client, the
+  first thing you see is Expo Go's own Metro bundle-download overlay
+  ("Loading from …:8081"), which renders the app icon/title on Expo Go's
+  native loading canvas. On phones with the system in Light Mode this
+  overlay appears **white** — that is Expo Go chrome, not our splash, and
+  it cannot be recolored from `app.json`.
+- To verify the true native dark splash, use a Development Build or a
+  standalone build instead of Expo Go:
+```bash
+# Local Android development build (device/emulator attached)
+npx expo run:android
+
+# Or a cloud development build
+eas build --profile development --platform android
+```
+  Then connect it with `npx expo start --dev-client`.
+
 ---
 
 ## Running the Web Application (Vite + Express)
