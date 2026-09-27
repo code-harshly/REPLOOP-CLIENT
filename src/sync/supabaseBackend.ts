@@ -149,6 +149,37 @@ export async function pushMutations(mutations: SyncMutation[]): Promise<BackendP
 }
 
 /**
+ * Erase this account's cloud data (GDPR Art.17 / App Store 5.1.1(v) / Play
+ * User Data Policy).
+ *
+ * RLS scopes every statement to the caller's own auth.uid(), so this can only
+ * ever delete the requesting athlete's rows. Order matters only in that the
+ * mutation ledger is cleared last.
+ *
+ * Note: this removes all *app* data. Removing the Supabase auth identity itself
+ * needs the service-role key and therefore a trusted server call — see
+ * docs/compliance.md. The schema cascades auth.users deletion into all three
+ * tables, so once the identity is gone nothing remains.
+ */
+export async function deleteCloudAccount(): Promise<{ ok: boolean; message: string }> {
+  const ctx = await ensureSupabaseSession();
+  if (!ctx) return { ok: false, message: 'Not signed in, so there is no cloud data to delete.' };
+  const db: any = ctx.client;
+  const uid: string = ctx.userId;
+
+  const tables = ['sync_records', 'processed_mutations', 'profiles'] as const;
+  for (const table of tables) {
+    // `profiles` is keyed by `id`; the sync tables by `user_id`.
+    const column = table === 'profiles' ? 'id' : 'user_id';
+    const { error } = await db.from(table).delete().eq(column, uid);
+    if (error) {
+      return { ok: false, message: `Could not delete ${table}: ${error.message}` };
+    }
+  }
+  return { ok: true, message: 'Cloud data deleted.' };
+}
+
+/**
  * Diagnose the cloud path on-device: session, tables, RLS, and how many
  * cloud rows exist for this user. Used by Settings → Test cloud.
  */

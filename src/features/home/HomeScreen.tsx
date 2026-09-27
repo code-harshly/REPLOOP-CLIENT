@@ -1,13 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import {
-  View,
-  Text,
-  ScrollView,
-  Pressable,
-  StyleSheet,
-  Dimensions,
-  Image,
-} from 'react-native';
+import { View, Text, ScrollView, Pressable, StyleSheet, Dimensions } from 'react-native';
+import { Image as ExpoImage } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../theme/tokens';
 import { User, LoggedSet, WorkoutSession, Exercise, WorkoutTemplate } from '../../types';
@@ -19,12 +12,11 @@ import { useWeeklySteps } from '../../lib/useWeeklySteps';
 import { useSleepLog, formatClockTime } from '../../lib/useSleepLog';
 import { AnchoredMenu, BottomSheet } from '../../components/ui/Modals';
 import { Card, SectionHeader, SegmentedControl, Button, NumberInput } from '../../components/ui/BasicComponents';
-import { PRLineChart, ChartPoint, ProgressRing } from '../../components/ui/DataVisuals';
-import { SPACING, BORDER_RADIUS, SHADOWS } from '../../theme/spacing';
+import { PRLineChart, ProgressRing } from '../../components/ui/DataVisuals';
+import { SPACING, BORDER_RADIUS } from '../../theme/spacing';
 import {
   Dumbbell,
   Trophy,
-  ArrowUpRight,
   TrendingUp,
   Play,
   ChevronRight,
@@ -67,6 +59,15 @@ interface TopLiftData {
 const getQuoteAndAuthor = parseQuoteText;
 
 // Quote-of-the-day storage: one pinned quote per calendar date.
+// Module-level cache: survives Home unmounts (mount-only-active tabs), so
+// returning to Home reuses today's quote synchronously with zero storage
+// reads and zero skeleton flash. Cold start fills it once.
+let quoteCache: {
+  date: string;
+  quote: string;
+  customs: string[];
+  selected: string;
+} | null = null;
 const getTodayKey = () => {
   const today = new Date();
   return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
@@ -100,14 +101,17 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     weightUnit === 'lb' ? Math.round(kgToLb(Math.abs(deltaKg))) : Math.abs(deltaKg);
   const avatarButtonRef = useRef<View>(null);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
-  const [quote, setQuote] = useState('');
+  // Seeded from module cache when available — remounts (tab returns) paint
+  // instantly with today's quote instead of skeleton → storage → setState.
+  const [quote, setQuote] = useState(() => quoteCache?.quote ?? '');
   // True once the launch effect has resolved the quote of the day.
   // Until then the card shows neutral skeleton bars instead of the
   // placeholder text, so no wrong quote ever flashes on screen.
-  const [quoteReady, setQuoteReady] = useState(false);
+  // Cached remounts start ready — no flash at all.
+  const [quoteReady, setQuoteReady] = useState(() => quoteCache !== null);
   const [isQuotesModalOpen, setIsQuotesModalOpen] = useState(false);
-  const [customQuotes, setCustomQuotes] = useState<string[]>([]);
-  const [selectedCustomQuote, setSelectedCustomQuote] = useState<string>('');
+  const [customQuotes, setCustomQuotes] = useState<string[]>(() => quoteCache?.customs ?? []);
+  const [selectedCustomQuote, setSelectedCustomQuote] = useState<string>(() => quoteCache?.selected ?? '');
 
   const { text: quoteTextDisplay, author: quoteAuthor } = useMemo(() => {
     return getQuoteAndAuthor(quote);
@@ -115,14 +119,19 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
   const insets = useSafeAreaInsets();
   const [activeSession, setActiveSession] = useState<WorkoutSession | null>(localDb.getActiveSession());
-  const [topLifts, setTopLifts] = useState<TopLiftData[]>([]);
   const [selectedLift, setSelectedLift] = useState<TopLiftData | null>(null);
   const [chartMetric, setChartMetric] = useState<'weight' | 'e1rm'>('weight');
-  const [completedCount, setCompletedCount] = useState(0);
-  const [sessions, setSessions] = useState<WorkoutSession[]>([]);
-  const [allSets, setAllSets] = useState<LoggedSet[]>([]);
+  // Seeded synchronously from the store. The app holds the boot gate until
+  // localDb.init() has resolved (app/index.tsx returns null while `isBooting`),
+  // so this data is already in memory — starting empty and filling it in an
+  // effect just forces a second full render of the whole tab on first paint.
+  const [completedCount, setCompletedCount] = useState(
+    () => localDb.getSessions().filter((s) => s.status === 'completed').length
+  );
+  const [sessions, setSessions] = useState<WorkoutSession[]>(() => localDb.getSessions());
+  const [allSets, setAllSets] = useState<LoggedSet[]>(() => localDb.getSets());
   const [isWorkoutPreviewOpen, setIsWorkoutPreviewOpen] = useState(false);
-  const [templates, setTemplates] = useState<WorkoutTemplate[]>([]);
+  const [templates, setTemplates] = useState<WorkoutTemplate[]>(() => localDb.getTemplates());
   const [isStepsModalOpen, setIsStepsModalOpen] = useState(false);
   const [isWorkoutHistoryOpen, setIsWorkoutHistoryOpen] = useState(false);
   const [isPrHistoryOpen, setIsPrHistoryOpen] = useState(false);
@@ -151,6 +160,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   // wipe out manual shuffle / pin actions.
   const applyQuote = (next: string) => {
     setQuote(next);
+    const today = getTodayKey();
+    quoteCache = {
+      date: today,
+      quote: next,
+      customs: quoteCache?.customs ?? customQuotes,
+      selected: quoteCache?.selected ?? selectedCustomQuote,
+    };
     void persistDailyQuote(next);
   };
 
@@ -180,34 +196,47 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
   // Load custom quotes, then show the quote of the day (fixed per date,
   // re-rolled once daily so it changes day-to-day, not every re-open).
+  // Cached remounts skip storage entirely — same quote, zero flash.
   useEffect(() => {
+    const todayKey = getTodayKey();
+    if (quoteCache && quoteCache.date === todayKey && quoteCache.quote) {
+      return;
+    }
+    let cancelled = false;
     const loadSettings = async () => {
       let loadedCustoms: string[] = [];
+      let loadedSelected = '';
 
       try {
         const savedCustomQuotes = await safeStorage.getItem('custom_motivation_quotes');
         if (savedCustomQuotes) {
           loadedCustoms = JSON.parse(savedCustomQuotes);
         }
+        if (cancelled) return;
         setCustomQuotes(loadedCustoms);
 
         const savedSelectedCustom = await safeStorage.getItem('selected_custom_quote');
         if (savedSelectedCustom) {
+          loadedSelected = savedSelectedCustom;
+          if (cancelled) return;
           setSelectedCustomQuote(savedSelectedCustom);
         } else if (loadedCustoms.length > 0) {
+          loadedSelected = loadedCustoms[0];
+          if (cancelled) return;
           setSelectedCustomQuote(loadedCustoms[0]);
         }
       } catch (e) {
         console.error('Home: Error loading settings', e);
       }
 
-      const todayKey = getTodayKey();
       try {
         const saved = await safeStorage.getItem('motivation_quote_of_day');
         if (saved) {
           const parsed = JSON.parse(saved);
           if (parsed.date === todayKey && typeof parsed.quote === 'string' && parsed.quote) {
+            if (cancelled) return;
             setQuote(parsed.quote);
+            quoteCache = { date: todayKey, quote: parsed.quote, customs: loadedCustoms, selected: loadedSelected };
             return;
           }
         }
@@ -217,17 +246,25 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
       const pool = [...MOTIVATIONAL_QUOTES, ...loadedCustoms];
       const fresh = pool[Math.floor(Math.random() * pool.length)] ?? getRandomQuoteObject().text;
+      if (cancelled) return;
       setQuote(fresh);
+      quoteCache = { date: todayKey, quote: fresh, customs: loadedCustoms, selected: loadedSelected };
       await persistDailyQuote(fresh);
     };
 
-    loadSettings().finally(() => setQuoteReady(true));
+    loadSettings().finally(() => {
+      if (!cancelled) setQuoteReady(true);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const handleAddCustomQuote = async (newQ: string) => {
     const updated = [newQ, ...customQuotes];
     setCustomQuotes(updated);
     setSelectedCustomQuote(newQ);
+    if (quoteCache) quoteCache = { ...quoteCache, customs: updated, selected: newQ };
     applyQuote(newQ);
     await safeStorage.setItem('custom_motivation_quotes', JSON.stringify(updated));
     await safeStorage.setItem('selected_custom_quote', newQ);
@@ -237,27 +274,32 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     const deletedQuote = customQuotes[index];
     const updated = customQuotes.filter((_, i) => i !== index);
     setCustomQuotes(updated);
+    if (quoteCache) quoteCache = { ...quoteCache, customs: updated };
     await safeStorage.setItem('custom_motivation_quotes', JSON.stringify(updated));
 
     if (deletedQuote === quote) {
       if (updated.length > 0) {
         setSelectedCustomQuote(updated[0]);
+        if (quoteCache) quoteCache = { ...quoteCache, selected: updated[0] };
         applyQuote(updated[0]);
         await safeStorage.setItem('selected_custom_quote', updated[0]);
       } else {
         setSelectedCustomQuote('');
+        if (quoteCache) quoteCache = { ...quoteCache, selected: '' };
         const pool = [...MOTIVATIONAL_QUOTES];
         const fresh = pool[Math.floor(Math.random() * pool.length)];
         applyQuote(fresh);
       }
     } else if (deletedQuote === selectedCustomQuote && updated.length > 0) {
       setSelectedCustomQuote(updated[0]);
+      if (quoteCache) quoteCache = { ...quoteCache, selected: updated[0] };
       await safeStorage.setItem('selected_custom_quote', updated[0]);
     }
   };
 
   const handleSelectCustomQuote = async (q: string) => {
     setSelectedCustomQuote(q);
+    if (quoteCache) quoteCache = { ...quoteCache, selected: q };
     applyQuote(q);
     await safeStorage.setItem('selected_custom_quote', q);
   };
@@ -272,121 +314,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
     const sets = localDb.getSets();
     setAllSets(sets);
-    const now = new Date().getTime();
-    const ninetyDaysAgo = now - 90 * 24 * 60 * 60 * 1000;
-
-    // Filter sets from last 90 days and working sets only
-    const sessionMap = new Map<string, WorkoutSession>();
-    sessions.forEach((s) => sessionMap.set(s.id, s));
-
-    const workingSets = sets.filter((st) => {
-      if (st.type === 'warmup') return false;
-      const s = sessionMap.get(st.sessionId);
-      if (!s) return false;
-      const sessionTime = new Date(s.startedAt).getTime();
-      return sessionTime >= ninetyDaysAgo;
-    });
-
-    // Group by exerciseId
-    const exerciseSessionMap = new Map<string, Set<string>>();
-    const exerciseSetsMap = new Map<string, LoggedSet[]>();
-
-    workingSets.forEach((st) => {
-      if (!exerciseSessionMap.has(st.exerciseId)) {
-        exerciseSessionMap.set(st.exerciseId, new Set());
-      }
-      exerciseSessionMap.get(st.exerciseId)!.add(st.sessionId);
-
-      if (!exerciseSetsMap.has(st.exerciseId)) {
-        exerciseSetsMap.set(st.exerciseId, []);
-      }
-      exerciseSetsMap.get(st.exerciseId)!.push(st);
-    });
-
-    // Rank exercises
-    const rankedList: TopLiftData[] = [];
-
-    exerciseSessionMap.forEach((sessionIds, exId) => {
-      const exercise = EXERCISE_LIBRARY.find((e) => e.id === exId);
-      if (!exercise) return;
-
-      const exSets = exerciseSetsMap.get(exId) || [];
-      let bestWeight = 0;
-      let bestE1rm = 0;
-      let prDate = '';
-
-      // Build session-by-session history for chart
-      const sessionHistoryMap = new Map<string, { date: string; maxWeight: number; maxE1rm: number }>();
-
-      exSets.forEach((st) => {
-        const s = sessionMap.get(st.sessionId);
-        const dateStr = s?.startedAt ? s.startedAt.slice(0, 10) : new Date().toISOString().slice(0, 10);
-
-        if (st.weightKg > bestWeight) {
-          bestWeight = st.weightKg;
-          prDate = dateStr;
-        }
-
-        const { e1rm, isLowConfidence } = calculateE1RM(st.weightKg, st.reps);
-        if (!isLowConfidence && e1rm > bestE1rm) {
-          bestE1rm = e1rm;
-        }
-
-        if (!sessionHistoryMap.has(st.sessionId)) {
-          sessionHistoryMap.set(st.sessionId, { date: dateStr, maxWeight: st.weightKg, maxE1rm: e1rm });
-        } else {
-          const prev = sessionHistoryMap.get(st.sessionId)!;
-          if (st.weightKg > prev.maxWeight) prev.maxWeight = st.weightKg;
-          if (e1rm > prev.maxE1rm) prev.maxE1rm = e1rm;
-        }
-      });
-
-      const history = Array.from(sessionHistoryMap.entries())
-        .map(([sessionId, data]) => ({
-          sessionId,
-          date: data.date,
-          bestWeightKg: data.maxWeight,
-          bestE1rm: data.maxE1rm,
-        }))
-        .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
-
-      // Deterministic rule-based text insight computed locally
-      let insight = 'First working sessions logged.';
-      if (history.length >= 2) {
-        const first = history[0];
-        const last = history[history.length - 1];
-        const delta = Math.round((last.bestWeightKg - first.bestWeightKg) * 10) / 10;
-        const weeks = Math.max(1, Math.round((new Date(last.date).getTime() - new Date(first.date).getTime()) / (7 * 24 * 3600 * 1000)));
-
-        if (delta > 0) {
-          insight = `Up ${displayDelta(delta)} ${weightUnit} over ${weeks} week${weeks === 1 ? '' : 's'} across ${history.length} sessions.`;
-        } else if (delta === 0) {
-          insight = `Consistent ${displayWeightValue(last.bestWeightKg)} ${weightUnit} load across ${history.length} logged sessions.`;
-        } else {
-          insight = `Volume prioritized; load adjusted by ${displayDelta(delta)} ${weightUnit} over ${history.length} sessions.`;
-        }
-      }
-
-      rankedList.push({
-        exercise,
-        workingSessionCount: sessionIds.size,
-        bestWeightKg: bestWeight,
-        bestE1rm,
-        prDate: prDate || 'Recently',
-        history,
-        insight,
-      });
-    });
-
-    // Sort by workingSessionCount DESC, ties broken by bestE1rm DESC
-    rankedList.sort((a, b) => {
-      if (b.workingSessionCount !== a.workingSessionCount) {
-        return b.workingSessionCount - a.workingSessionCount;
-      }
-      return b.bestE1rm - a.bestE1rm;
-    });
-
-    setTopLifts(rankedList.slice(0, 3));
   };
 
   useEffect(() => {
@@ -406,15 +333,28 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       { id: 'ex_bb_deadlift', label: 'DEADLIFT', displayName: 'Deadlift' },
     ];
     const workingSets = allSets.filter((s) => s.type !== 'warmup');
+    if (workingSets.length === 0) {
+      return bigThree.map((item) => ({
+        exerciseId: item.id,
+        exerciseName: item.displayName,
+        shortLabel: item.label,
+        muscle: EXERCISE_LIBRARY.find((e) => e.id === item.id)?.primaryMuscle || 'Strength',
+        maxWeightKg: 0,
+        maxReps: 0,
+        date: '—',
+      }));
+    }
+    // Indexed lookup: avoids O(n*m) sessions.find() inside the set loop.
+    const sessionDateById = new Map<string, string>();
+    sessions.forEach((s) => sessionDateById.set(s.id, s.startedAt ? s.startedAt.slice(0, 10) : 'Recent'));
+    const bigThreeIds = new Set(bigThree.map((b) => b.id));
 
     const prMap = new Map<string, { maxWeightKg: number; maxReps: number; date: string }>();
 
     workingSets.forEach((st) => {
-      const match = bigThree.find((b) => b.id === st.exerciseId);
-      if (!match) return;
+      if (!bigThreeIds.has(st.exerciseId)) return;
       const current = prMap.get(st.exerciseId) || { maxWeightKg: 0, maxReps: 0, date: '' };
-      const session = sessions.find((s) => s.id === st.sessionId);
-      const dateStr = session?.startedAt ? session.startedAt.slice(0, 10) : 'Recent';
+      const dateStr = sessionDateById.get(st.sessionId) ?? 'Recent';
 
       if (st.weightKg > current.maxWeightKg || (st.weightKg === current.maxWeightKg && st.reps > current.maxReps)) {
         prMap.set(st.exerciseId, {
@@ -530,13 +470,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       weight: sorted[0].maxWeightKg,
     };
   }, [personalRecords]);
-
-  const recentCompletedSessions = useMemo(() => {
-    return sessions
-      .filter((s) => s.status === 'completed')
-      .sort((a, b) => new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime())
-      .slice(0, 3);
-  }, [sessions]);
 
   const completedWorkoutsList = useMemo(() => {
     return sessions
@@ -656,18 +589,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     onNavigateToWorkout();
   };
 
-  const formatRelativeDate = (dateStr?: string) => {
-    if (!dateStr) return 'Recently';
-    const diffMs = Date.now() - new Date(dateStr).getTime();
-    const diffHours = Math.floor(diffMs / (1000 * 60 * 60));
-    const diffDays = Math.floor(diffHours / 24);
-    if (diffHours < 1) return 'Just now';
-    if (diffHours < 24) return `${diffHours}h ago`;
-    if (diffDays === 1) return 'Yesterday';
-    if (diffDays < 7) return `${diffDays}d ago`;
-    return new Date(dateStr).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-  };
-
   const getInitials = (name?: string) => {
     const first = name?.trim().split(' ')[0] || '';
     if (!first) return 'RP';
@@ -689,10 +610,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         {/* 1. Header with greeting and avatar */}
         <View style={styles.header}>
           <View style={[styles.headerInfo, { flexDirection: 'row', alignItems: 'center', gap: 10 }]}>
-            <Image
+            <ExpoImage
               source={require('../../../assets/splash.png')}
               style={{ width: 32, height: 32, borderRadius: 16 }}
-              resizeMode="contain"
+              contentFit="contain"
               accessibilityLabel="REPLOOP logo"
             />
             <Text style={[styles.brandText, { color: tokens.textPrimary }]}>
@@ -765,10 +686,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     justifyContent: 'center',
                   }}
                 >
-                  <Image
+                  <ExpoImage
                     source={require('../../../assets/splash.png')}
                     style={{ width: 28, height: 28, borderRadius: 14 }}
-                    resizeMode="contain"
+                    contentFit="contain"
                     accessibilityLabel="REPLOOP logo"
                   />
                 </View>

@@ -8,18 +8,16 @@ import { localDb } from '../../db/localDb';
 import { kgToLb } from '../../lib/calc';
 import { MuscleAnatomyIcon } from './MuscleAnatomyIcon';
 import { PRLineChart } from '../../components/ui/DataVisuals';
-import { Button, Card, SectionHeader, SegmentedControl } from '../../components/ui/BasicComponents';
+import { Button, Card, SegmentedControl } from '../../components/ui/BasicComponents';
 import {
   Heart,
   MessageCircle,
   Share2,
-  TrendingUp,
   Trophy,
   Clock,
   Flame,
   Dumbbell,
   X,
-  Award,
 } from 'lucide-react-native';
 
 interface WorkoutAnalysisModalProps {
@@ -76,10 +74,6 @@ export const WorkoutAnalysisModal: React.FC<WorkoutAnalysisModalProps> = ({
   });
 
   const primaryMuscles = Array.from(primaryMusclesSet);
-  const secondaryMuscles = Array.from(secondaryMusclesSet).filter(
-    (m) => !primaryMusclesSet.has(m)
-  );
-
   const dateFormatted = new Date(session.startedAt).toLocaleDateString(undefined, {
     weekday: 'long',
     month: 'short',

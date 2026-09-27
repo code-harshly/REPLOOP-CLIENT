@@ -49,11 +49,14 @@ export const DietScreen: React.FC<DietScreenProps> = ({ onOpenAddFood }) => {
   const [selectedDate, setSelectedDate] = useState(() => toLocalDateKey());
 
   // State
-  const [dietProfile, setDietProfile] = useState<DietProfile | null>(null);
-  const [foodLogs, setFoodLogs] = useState<FoodLog[]>([]);
-  const [waterTotalMl, setWaterTotalMl] = useState<number>(0);
-  const [customFoods, setCustomFoods] = useState<CustomFood[]>([]);
-  const [recipes, setRecipes] = useState<Recipe[]>([]);
+  // Seeded synchronously — see the note in HomeScreen. The store is already
+  // loaded by the time a tab mounts, so starting empty costs an extra render
+  // and a visible empty-then-populated flash.
+  const [dietProfile, setDietProfile] = useState<DietProfile | null>(() => localDb.getDietProfile());
+  const [foodLogs, setFoodLogs] = useState<FoodLog[]>(() => localDb.getFoodLogs(selectedDate));
+  const [waterTotalMl, setWaterTotalMl] = useState<number>(() => localDb.getWaterTotal(selectedDate));
+  const [customFoods, setCustomFoods] = useState<CustomFood[]>(() => localDb.getCustomFoods());
+  const [recipes, setRecipes] = useState<Recipe[]>(() => localDb.getRecipes());
 
   // Modals
   const [showOnboarding, setShowOnboarding] = useState(false);

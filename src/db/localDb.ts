@@ -1,3 +1,4 @@
+import { AppState } from 'react-native';
 import {
   User,
   WorkoutTemplate,
@@ -36,6 +37,16 @@ interface LocalDatabaseState {
 
 const STORAGE_KEY = 'reploop_local_db_v1';
 const ACTIVE_USER_KEY = 'reploop_active_user_v1';
+
+/**
+ * Pre-namespacing storage key. Retired: the live store is always keyed by
+ * user id. It is read exactly once (to adopt data written by old builds) and
+ * then deleted, so a wiped device can never resurrect another athlete's data.
+ */
+const LEGACY_STORAGE_KEY = STORAGE_KEY;
+
+/** Coalesce the burst of writes a single user action produces into one save. */
+const PERSIST_DEBOUNCE_MS = 300;
 
 function storageKeyFor(userId: string | null | undefined): string {
   return userId ? `${STORAGE_KEY}:${userId}` : STORAGE_KEY;
@@ -93,10 +104,24 @@ const DEFAULT_TEMPLATES: WorkoutTemplate[] = [
   },
 ];
 
-// No demo seed data: fresh users start with zero sessions and sets.
-// Workout templates above are starter structure only (no performed workouts).
+/**
+ * No demo seed data: fresh users start with zero sessions and sets.
+ * Workout templates above are starter structure only (no performed workouts).
+ */
 const DEFAULT_SESSIONS: WorkoutSession[] = [];
 const DEFAULT_SETS: LoggedSet[] = [];
+
+/**
+ * Fresh arrays for every store.
+ *
+ * The seeds above are module-level constants. Handing the same array to a store
+ * meant the first write mutated the constant in place — so after a wipe (or on
+ * a second account) the "empty" store still contained the previous athlete's
+ * rows, and one athlete's edits showed up in another's account.
+ */
+function cloneSeeds(): { sessions: WorkoutSession[]; sets: LoggedSet[] } {
+  return { sessions: [...DEFAULT_SESSIONS], sets: [...DEFAULT_SETS] };
+}
 
 // Legacy demo IDs from earlier builds — stripped on load so existing
 // devices also start clean.
@@ -111,10 +136,28 @@ function stripLegacyDemoData(sessions: WorkoutSession[], sets: LoggedSet[]): { s
   return { sessions: cleanSessions, sets: cleanSets };
 }
 
+/**
+ * Starter templates are a module-level constant, so every store that adopts
+ * them must get its own copy. Handing the shared array to a store meant an
+ * edit (rename, add exercise) mutated the constant in place — leaking the
+ * previous athlete's edits into the next account on the same device.
+ */
+function cloneDefaultTemplates(): WorkoutTemplate[] {
+  return DEFAULT_TEMPLATES.map((t) => ({ ...t, exercises: t.exercises.map((e) => ({ ...e })) }));
+}
+
+/** Starter templates ship with a placeholder owner; stamp the real user onto it. */
+function stampTemplateOwner(templates: WorkoutTemplate[], userId: string | null | undefined): WorkoutTemplate[] {
+  if (!userId) return templates;
+  return templates.map((t) => (t.userId === userId ? t : { ...t, userId }));
+}
+
 class LocalDatabase {
   private state: LocalDatabaseState;
   private listeners: Set<() => void> = new Set();
-  private isInitialized: boolean = false;
+  private initPromise: Promise<void> | null = null;
+  private persistTimer: ReturnType<typeof setTimeout> | null = null;
+  private bgSub: { remove: () => void } | null = null;
 
   constructor() {
     this.state = this.getEmptyState();
@@ -124,9 +167,8 @@ class LocalDatabase {
     return {
       user: null,
       consents: [],
-      templates: DEFAULT_TEMPLATES,
-      sessions: DEFAULT_SESSIONS,
-      sets: DEFAULT_SETS,
+      templates: cloneDefaultTemplates(),
+      ...cloneSeeds(),
       dietProfile: null,
       customFoods: [],
       recipes: [],
@@ -138,54 +180,170 @@ class LocalDatabase {
     };
   }
 
-  public async init() {
-    if (this.isInitialized) return;
+  /** Rebuild a full state object from a parsed blob, filling in any missing key. */
+  private hydrate(parsed: any): LocalDatabaseState {
+    const { sessions, sets } = stripLegacyDemoData(parsed?.sessions || [], parsed?.sets || []);
+    const userId = parsed?.user?.id ?? null;
+    const templates =
+      Array.isArray(parsed?.templates) && parsed.templates.length > 0 ? parsed.templates : cloneDefaultTemplates();
+    return {
+      ...this.getEmptyState(),
+      user: parsed?.user || null,
+      consents: parsed?.consents || [],
+      templates: stampTemplateOwner(templates, userId),
+      sessions,
+      sets,
+      dietProfile: parsed?.dietProfile || null,
+      customFoods: parsed?.customFoods || [],
+      recipes: parsed?.recipes || [],
+      foodLogs: parsed?.foodLogs || [],
+      waterLogs: parsed?.waterLogs || [],
+      outbox: parsed?.outbox || [],
+      lastSyncAt: parsed?.lastSyncAt || null,
+      serverCursor: parsed?.serverCursor || 0,
+    };
+  }
+
+  public init(): Promise<void> {
+    // app/_layout.tsx and app/index.tsx both call init() during boot. Memoize
+    // so a concurrent second call cannot read the store mid-write.
+    if (!this.initPromise) this.initPromise = this.doInit();
+    return this.initPromise;
+  }
+
+  private async doInit(): Promise<void> {
     try {
-      const raw = await safeStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        const { sessions: cleanSessions, sets: cleanSets } = stripLegacyDemoData(
-          parsed.sessions || [],
-          parsed.sets || []
-        );
-        this.state = {
-          user: parsed.user || null,
-          consents: parsed.consents || [],
-          templates: parsed.templates && parsed.templates.length > 0 ? parsed.templates : DEFAULT_TEMPLATES,
-          sessions: cleanSessions,
-          sets: cleanSets,
-          dietProfile: parsed.dietProfile || null,
-          customFoods: parsed.customFoods || [],
-          recipes: parsed.recipes || [],
-          foodLogs: parsed.foodLogs || [],
-          waterLogs: parsed.waterLogs || [],
-          outbox: parsed.outbox || [],
-          lastSyncAt: parsed.lastSyncAt || null,
-          serverCursor: parsed.serverCursor || 0,
-        };
+      const activeUserId = await safeStorage.getItem(ACTIVE_USER_KEY);
+      let raw = activeUserId ? await safeStorage.getItem(storageKeyFor(activeUserId)) : null;
+
+      if (!raw) {
+        // One-time adoption of the pre-namespacing global blob. This is the
+        // only time it is ever read; it is deleted immediately afterwards so
+        // it can never resurface another athlete's data on a wiped device.
+        const legacy = await safeStorage.getItem(LEGACY_STORAGE_KEY);
+        if (legacy) {
+          try {
+            const parsed = JSON.parse(legacy);
+            const ownerId = parsed?.user?.id;
+            if (ownerId) raw = (await safeStorage.getItem(storageKeyFor(ownerId))) ?? legacy;
+          } catch {
+            // Corrupt legacy blob — nothing worth adopting.
+          }
+        }
+        await safeStorage.removeItem(LEGACY_STORAGE_KEY);
       }
+
+      if (raw) this.replaceState(this.hydrate(JSON.parse(raw)));
     } catch (e) {
       console.error('Error loading local DB', e);
     }
-    this.isInitialized = true;
+    this.registerBackgroundFlush();
     this.notify();
   }
 
-  private async persist() {
+  /** Never lose the last few hundred ms of edits to a backgrounded app. */
+  private registerBackgroundFlush() {
+    if (this.bgSub) return;
     try {
-      const key = storageKeyFor(this.state.user?.id);
-      await safeStorage.setItem(key, JSON.stringify(this.state));
-      // Keep legacy key in sync for backwards-compat on this device.
-      if (key !== STORAGE_KEY) {
-        await safeStorage.setItem(STORAGE_KEY, JSON.stringify(this.state));
-      }
-      if (this.state.user?.id) {
-        await safeStorage.setItem(ACTIVE_USER_KEY, this.state.user.id);
-      }
-    } catch (e) {
-      console.error('Error persisting local DB', e);
+      this.bgSub = AppState.addEventListener('change', (status) => {
+        if (status !== 'active') void this.flush();
+      });
+    } catch {
+      // AppState unavailable (tests / non-RN host)
+    }
+  }
+
+  /**
+   * Notify listeners immediately (the UI must never wait on disk) but debounce
+   * the write. Every user action used to serialize the entire store — sessions,
+   * sets, food logs and the outbox — to JSON twice, which is O(n) per tap.
+   */
+  private persist() {
+    this.invalidateDerived();
+    if (!this.persistTimer) {
+      this.persistTimer = setTimeout(() => {
+        this.persistTimer = null;
+        void this.writeToDisk();
+      }, PERSIST_DEBOUNCE_MS);
     }
     this.notify();
+  }
+
+  /** Write any debounced save out now. No-op when nothing is pending. */
+  public flush(): Promise<void> {
+    if (this.persistTimer) {
+      clearTimeout(this.persistTimer);
+      this.persistTimer = null;
+    }
+    return this.writeToDisk();
+  }
+
+  /**
+   * Writes are serialized through this chain. Two problems otherwise: a save
+   * already in flight can land *after* a wipe and resurrect erased data, and
+   * two overlapping saves can interleave so the older snapshot wins.
+   */
+  private writeChain: Promise<void> = Promise.resolve();
+
+  /**
+   * Reference-stable derived reads.
+   *
+   * Every getter below used to `.filter(...)` and hand back a brand-new array
+   * on every call. Screens copy those into `useState`, so `Object.is` never
+   * matched and React re-rendered the whole tab on every local write — logging a
+   * single set re-rendered 170+ nodes for data that had not changed. Caching the
+   * result until the next write lets React bail out instead.
+   *
+   * Outputs are identical; only the array identity is reused.
+   *
+   * Contract: treat every getter result as READ-ONLY. The same array is handed
+   * to each caller until the next write, so an in-place `sort()`/`push()` would
+   * be visible to everyone and would survive until the cache is invalidated.
+   * Use `slice()` / `[...arr]` / `toSorted()` on a copy first.
+   * `src/db/localDb.readonly.test.ts` scans for violations.
+   */
+  private derivedCache = new Map<string, unknown>();
+
+  private memo<T>(key: string, compute: () => T): T {
+    if (this.derivedCache.has(key)) return this.derivedCache.get(key) as T;
+    const value = compute();
+    this.derivedCache.set(key, value);
+    return value;
+  }
+
+  /** Called from persist(), which every write path funnels through. */
+  private invalidateDerived() {
+    this.derivedCache.clear();
+  }
+
+  /**
+   * Single entry point for replacing the whole state document.
+   *
+   * Any wholesale swap (boot, user switch, wipe) must drop the derived cache,
+   * otherwise the getters keep serving the previous document's rows — which on
+   * wipe or logout means handing one athlete's history to the next.
+   */
+  private replaceState(next: LocalDatabaseState) {
+    this.state = next;
+    this.invalidateDerived();
+  }
+
+  private writeToDisk(): Promise<void> {
+    const userId = this.state.user?.id;
+    if (!userId) return this.writeChain;
+    const snapshot = JSON.stringify(this.state);
+    this.writeChain = this.writeChain
+      .then(() =>
+        Promise.all([
+          safeStorage.setItem(storageKeyFor(userId), snapshot),
+          safeStorage.setItem(ACTIVE_USER_KEY, userId),
+        ])
+      )
+      .then(() => undefined)
+      .catch((e) => {
+        console.error('Error persisting local DB', e);
+      });
+    return this.writeChain;
   }
 
   /** Switch to another user's namespaced store (fresh state if none saved). */
@@ -193,44 +351,22 @@ class LocalDatabase {
     try {
       const raw = await safeStorage.getItem(storageKeyFor(userId));
       if (raw) {
-        const parsed = JSON.parse(raw);
-        const { sessions: cleanSessions, sets: cleanSets } = stripLegacyDemoData(
-          parsed.sessions || [],
-          parsed.sets || []
-        );
-        this.state = {
-          ...this.getEmptyState(),
-          ...parsed,
-          sessions: cleanSessions,
-          sets: cleanSets,
-        };
+        this.replaceState(this.hydrate(JSON.parse(raw)));
       } else {
-        this.state = this.getEmptyState();
+        // No saved store for this account — hand it the starter templates,
+        // already owned by them.
+        this.replaceState({ ...this.getEmptyState(), templates: stampTemplateOwner(cloneDefaultTemplates(), userId) });
       }
-      await safeStorage.setItem(ACTIVE_USER_KEY, userId);
     } catch (e) {
       console.error('Error switching user DB', e);
-      this.state = this.getEmptyState();
+      this.replaceState(this.getEmptyState());
+    }
+    try {
+      await safeStorage.setItem(ACTIVE_USER_KEY, userId);
+    } catch {
+      // ignore
     }
     this.notify();
-  }
-
-  public async loadActiveUserStore() {
-    try {
-      const activeUserId = await safeStorage.getItem(ACTIVE_USER_KEY);
-      if (activeUserId) {
-        const raw = await safeStorage.getItem(storageKeyFor(activeUserId));
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          const { sessions: cleanSessions, sets: cleanSets } = stripLegacyDemoData(
-            parsed.sessions || [],
-            parsed.sets || []
-          );
-          this.state = { ...this.getEmptyState(), ...parsed, sessions: cleanSessions, sets: cleanSets };
-          this.notify();
-        }
-      }
-    } catch { /* ignore */ }
   }
 
   public subscribe(listener: () => void): () => void {
@@ -252,51 +388,65 @@ class LocalDatabase {
   }
 
   public getTemplates(): WorkoutTemplate[] {
-    return this.state.templates.filter((t) => !t.deletedAt);
+    return this.memo('templates', () => this.state.templates.filter((t) => !t.deletedAt));
   }
 
   public getSessions(): WorkoutSession[] {
-    return this.state.sessions.filter((s) => !s.deletedAt);
+    return this.memo('sessions', () => this.state.sessions.filter((s) => !s.deletedAt));
   }
 
   public getActiveSession(): WorkoutSession | null {
-    return this.state.sessions.find((s) => s.status === 'in_progress' && !s.deletedAt) || null;
+    return this.memo('activeSession', () => {
+      return this.state.sessions.find((s) => s.status === 'in_progress' && !s.deletedAt) || null;
+    });
   }
 
   public getSets(sessionId?: string): LoggedSet[] {
-    const activeSets = this.state.sets.filter((s) => !s.deletedAt);
     if (sessionId) {
-      return activeSets.filter((s) => s.sessionId === sessionId);
+      return this.memo(`sets:${sessionId}`, () =>
+        this.state.sets.filter((s) => !s.deletedAt && s.sessionId === sessionId)
+      );
     }
-    return activeSets;
+    return this.memo('sets', () => this.state.sets.filter((s) => !s.deletedAt));
   }
 
   public getCustomFoods(): CustomFood[] {
-    return this.state.customFoods.filter((f) => !f.deletedAt);
+    return this.memo('customFoods', () => this.state.customFoods.filter((f) => !f.deletedAt));
   }
 
   public getRecipes(): Recipe[] {
-    return this.state.recipes.filter((r) => !r.deletedAt);
+    return this.memo('recipes', () => this.state.recipes.filter((r) => !r.deletedAt));
   }
 
   public getFoodLogs(date?: string): FoodLog[] {
-    const active = this.state.foodLogs.filter((f) => !f.deletedAt);
     if (date) {
-      return active.filter((f) => f.date === date);
+      return this.memo(`foodLogs:${date}`, () =>
+        this.state.foodLogs.filter((f) => !f.deletedAt && f.date === date)
+      );
     }
-    return active;
+    return this.memo('foodLogs', () => this.state.foodLogs.filter((f) => !f.deletedAt));
   }
 
   public getWaterLogs(date?: string): WaterLog[] {
-    const active = this.state.waterLogs.filter((w) => !w.deletedAt);
     if (date) {
-      return active.filter((w) => w.date === date);
+      return this.memo(`waterLogs:${date}`, () =>
+        this.state.waterLogs.filter((w) => !w.deletedAt && w.date === date)
+      );
     }
-    return active;
+    return this.memo('waterLogs', () => this.state.waterLogs.filter((w) => !w.deletedAt));
   }
 
   public getWaterTotal(date: string): number {
-    return this.getWaterLogs(date).reduce((sum, item) => sum + item.amountMl, 0);
+    return this.memo(`waterTotal:${date}`, () =>
+      this.getWaterLogs(date).reduce((sum, item) => sum + item.amountMl, 0)
+    );
+  }
+
+  /** Consent accepted by this account, oldest first. Compliance evidence. */
+  public getConsents(): ConsentRecord[] {
+    return this.memo('consents', () =>
+      [...this.state.consents].sort((a, b) => a.acceptedAt.localeCompare(b.acceptedAt))
+    );
   }
 
   public getOutbox(): SyncMutation[] {
@@ -322,8 +472,18 @@ class LocalDatabase {
     this.notify();
   }
 
+  /**
+   * Consent is compliance evidence, so it has to outlive the device — losing or
+   * reinstalling the app must not erase the record of what was agreed to.
+   */
   public addConsent(consent: ConsentRecord) {
-    this.state.consents.push(consent);
+    const idx = this.state.consents.findIndex((c) => c.id === consent.id);
+    if (idx >= 0) {
+      this.state.consents[idx] = consent;
+    } else {
+      this.state.consents.push(consent);
+    }
+    this.enqueueMutation('consent', consent.id, 'upsert', consent);
     this.persist();
   }
 
@@ -522,6 +682,22 @@ class LocalDatabase {
       attempts: 0,
     };
     this.state.outbox.push(mutation);
+    // Cheap: the outbox is bounded by the athlete's distinct rows, so this
+    // rebuild stays small and gives a hard bound rather than a soft one.
+    this.compactOutbox();
+  }
+
+  /**
+   * The server upserts a single row per (entity, entityId) and keeps only the
+   * newest version, so any mutation superseded by a later one for the same row
+   * is dead weight: we would keep re-sending it, re-serializing it into every
+   * save, and holding it for as long as the device stays offline. Collapse to
+   * the newest mutation per row.
+   */
+  private compactOutbox() {
+    const newest = new Map<string, SyncMutation>();
+    for (const m of this.state.outbox) newest.set(`${m.entity}:${m.entityId}`, m);
+    this.state.outbox = [...newest.values()];
   }
 
   public removeAckedMutations(mutationIds: string[]) {
@@ -661,6 +837,18 @@ class LocalDatabase {
             }
             break;
           }
+          case 'consent': {
+            if (!id) break;
+            const idx = this.state.consents.findIndex((c) => c.id === id);
+            if (deletedAt) {
+              if (idx >= 0) this.state.consents.splice(idx, 1);
+            } else if (idx >= 0) {
+              this.state.consents[idx] = { ...this.state.consents[idx], ...data };
+            } else {
+              this.state.consents.push(data);
+            }
+            break;
+          }
           case 'user': {
             if (!deletedAt && id && this.state.user && this.state.user.id === id) {
               this.state.user = { ...this.state.user, ...data };
@@ -675,39 +863,32 @@ class LocalDatabase {
     this.persist();
   }
 
-  // Full database wipe (on account deletion or logout)
-  public wipe() {
+  /**
+   * Full database wipe (account deletion or logout). Async because the
+   * underlying storage is: callers must await this or the next account can
+   * start writing before the removals land, and a crash mid-logout would
+   * leave the previous athlete's data on disk.
+   */
+  public async wipe(): Promise<void> {
+    if (this.persistTimer) {
+      clearTimeout(this.persistTimer);
+      this.persistTimer = null;
+    }
     const userId = this.state.user?.id;
-    this.state = {
-      user: null,
-      consents: [],
-      templates: DEFAULT_TEMPLATES,
-      sessions: [],
-      sets: [],
-      dietProfile: null,
-      customFoods: [],
-      recipes: [],
-      foodLogs: [],
-      waterLogs: [],
-      outbox: [],
-      lastSyncAt: null,
-      serverCursor: 0,
-    };
-    try {
-      safeStorage.removeItem(STORAGE_KEY);
-      if (userId) safeStorage.removeItem(storageKeyFor(userId));
-      safeStorage.removeItem(ACTIVE_USER_KEY);
-    } catch {
-      // ignore
-    }
-    try {
-      // Clear stale native session (dynamic to avoid import cycles)
-      const { appStorage } = require('../storage/mmkv') as typeof import('../storage/mmkv');
-      appStorage.clearActiveGymSession();
-    } catch {
-      // ignore (SSR/tests)
-    }
+    this.replaceState(this.getEmptyState());
     this.notify();
+    try {
+      // Let any queued save land first, otherwise it would write the old
+      // snapshot back over the keys we are about to remove.
+      await this.writeChain;
+      await Promise.all([
+        safeStorage.removeItem(LEGACY_STORAGE_KEY),
+        safeStorage.removeItem(ACTIVE_USER_KEY),
+        userId ? safeStorage.removeItem(storageKeyFor(userId)) : Promise.resolve(),
+      ]);
+    } catch (e) {
+      console.error('Error wiping local DB', e);
+    }
   }
 }
 

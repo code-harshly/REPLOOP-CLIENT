@@ -1,41 +1,95 @@
-# REPLOOP — ARCHITECTURE SPECIFICATION
+# REPLOOP — ARCHITECTURE
 
 ## Overview
-Reploop is an offline-first fitness and nutrition tracking platform engineered for high-performance lifters. The local database on the client is the single source of truth for all UI interactions. Network operations occur asynchronously in the background.
+
+REPLOOP is an offline-first fitness and nutrition tracker for serious lifters.
+The on-device store is the single source of truth for every UI interaction;
+the network is never in the read or write path.
 
 ```
-+-------------------------------------------------------------+
-|                      Client Device                          |
-|                                                             |
-|  [ User Interface (React 19 / React Native) ]               |
-|                         |                                   |
-|                         v                                   |
-|  [ Local DB (SQLite / IndexedDB) ] <---- Single Source of   |
-|         |                                Truth              |
-|         v                                                   |
-|  [ Outbox Queue (Mutations) ]                               |
-|         |                                                   |
-|         v                                                   |
-|  [ Sync Engine (Exponential Backoff + Jitter) ]              |
-+---------|---------------------------------------------------+
-          | HTTPS POST /v1/sync/push & GET /v1/sync/pull
-          v
-+-------------------------------------------------------------+
-|                       Backend API                           |
-|                                                             |
-|  [ Reverse Proxy / Load Balancer ]                          |
-|         |                                                   |
-|         v                                                   |
-|  [ Express.js REST API (/v1) ]                              |
-|         |                                                   |
-|         +---> [ Idempotency Ledger (Processed Mutation IDs) ]|
-|         +---> [ Monotonic Sequence Counter ]                |
-|         +---> [ PostgreSQL / Database Persistence ]         |
-|         +---> [ Redis Cache (USDA Foods, Rate Limits) ]     |
-+-------------------------------------------------------------+
++---------------------------------------------------------------+
+|                      Client Device                             |
+|                                                               |
+|  app/  (expo-router -> one route hosting the tab shell)       |
+|    |                                                          |
+|    v                                                          |
+|  src/features/  screens (home / workout / diet / coach)       |
+|    |                                                          |
+|    v                                                          |
+|  src/db/localDb.ts   <--- Single source of truth              |
+|    |        JSON document in AsyncStorage, namespaced per user |
+|    |        + outbox of unsynced mutations                    |
+|    v                                                          |
+|  src/sync/syncEngine.ts   debounce -> backoff+jitter          |
+|    |                                                          |
+|    |  supabase-js (auth + PostgREST + RLS)                    |
+|    v                                                          |
++---------------------------------------------------------------+
+|  Supabase                                                     |
+|    auth.users                                                |
+|    public.profiles                                           |
+|    public.sync_records        (one row per user+entity+id)   |
+|    public.processed_mutations (idempotency ledger)           |
++---------------------------------------------------------------+
+
+  Separately, and only for the AI Coach:
+
+  src/features/coach  --POST /v1/chat-->  server.ts  -->  Gemini
+                        (EXPO_PUBLIC_API_URL)   (holds GEMINI_API_KEY)
 ```
 
-## Core Principles
-1. **Local-First Speed:** Every read and write targets the local device database first. The UI never waits on an HTTP response to log a set, start a timer, or record a meal.
-2. **Strict Monochrome Design System:** No color hues. Information is conveyed purely via layout, typography weight, stroke thickness, and tabular numeric figures.
-3. **Deterministic Derived Computations:** Personal records (PRs), top compound lifts, and calorie targets are calculated using mathematical formulas (Epley, Mifflin-St Jeor), without denormalized cache drift.
+## Why there are two backends
+
+They do different jobs and neither can replace the other:
+
+- **Supabase** owns identity and durable sync. The device talks to it directly
+  with the athlete's own JWT; row-level security scopes every query to
+  `auth.uid()`. There is no application server in this path.
+- **`server.ts`** exists for exactly one reason: `GEMINI_API_KEY` cannot ship
+  inside a mobile bundle, so the Coach prompt has to be proxied. It holds no
+  user data, serves no sync routes, and needs no database.
+
+## Core principles
+
+1. **Local-first speed.** Logging a set, starting a rest timer, or recording a
+   meal never awaits the network. Writes land in the local store synchronously
+   and are persisted on a short debounce.
+2. **Strict monochrome.** No colour hues. Information is carried by layout,
+   type weight, stroke thickness, and tabular figures.
+3. **Deterministic derived values.** PRs (Epley), calorie and macro targets
+   (Mifflin-St Jeor), and unit conversions are computed from source data at
+   read time, so there is no denormalised cache to drift out of sync.
+
+## The local store
+
+`src/db/localDb.ts` is a single observable class wrapping one JSON document
+per user, stored under `reploop_local_db_v1:<userId>` in AsyncStorage.
+
+- **Namespaced per account.** `reploop_active_user_v1` records who is signed in.
+  Seed arrays and starter templates are copied per store — sharing them let one
+  athlete's edits leak into the next account on the same device.
+- **Debounced writes.** Listeners are notified synchronously (the UI never waits
+  on disk) while the JSON write is coalesced over 300 ms and flushed when the
+  app backgrounds.
+- **Serialised writes.** All saves go through a promise chain, so a save already
+  in flight cannot land after a `wipe()` and resurrect erased data.
+- **Outbox compaction.** Every write appends `{ mutationId, entity, entityId,
+  op, payload, createdAt, attempts }`. The server keeps one row per
+  `(user, entity, entityId)`, so superseded mutations are dropped as they are
+  enqueued — the outbox stays bounded by the athlete's actual row count rather
+  than growing for as long as the device is offline.
+
+See [sync.md](sync.md) for the transport and conflict rules.
+
+## Testing
+
+`npm test` covers the parts where a silent regression would corrupt training or
+nutrition history: the metabolic and e1RM formulas and their safety floors, the
+local-calendar date helpers, and the local store's merge rules, per-account
+isolation, and erasure. Nothing renders React Native.
+
+```
+npm run typecheck   # tsc --noEmit, with noUnusedLocals/Parameters + noImplicitReturns
+npm run lint        # eslint (correctness rules; `any` is a warning)
+npm test            # jest
+```

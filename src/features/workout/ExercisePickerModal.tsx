@@ -180,7 +180,7 @@ export const ExercisePickerModal: React.FC<ExercisePickerModalProps> = ({
                     ]}
                   >
                     <View style={styles.exerciseInfo}>
-                      <ExerciseThumbnail name={ex.name} category={ex.category} size={44} />
+                      <ExerciseThumbnail name={ex.name} size={44} />
                       <View style={styles.exerciseText}>
                         <Text style={[styles.exerciseName, { color: tokens.textPrimary }]}>{ex.name}</Text>
                         <Text style={[styles.exerciseSub, { color: tokens.textSecondary }]}>

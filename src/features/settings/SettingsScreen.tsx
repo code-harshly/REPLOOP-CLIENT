@@ -41,6 +41,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   // Modals
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
   const [showLegalModal, setShowLegalModal] = useState<'disclaimer' | 'privacy' | 'terms' | 'licenses' | null>(null);
   const [showTargetsModal, setShowTargetsModal] = useState(false);
 
@@ -94,43 +96,93 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
     syncEngine.setAirplaneMode(next);
   };
 
-  const handleExportCSV = () => {
-    // GDPR / CCPA portability: build a CSV of workouts + food logs locally.
+  const handleExportCSV = async () => {
+    // GDPR / CCPA portability. Built and shared entirely on-device so it works
+    // offline and the data never transits a server we control.
+    setIsExporting(true);
     try {
       const sessions = localDb.getSessions();
       const sets = localDb.getSets();
       const foods = localDb.getFoodLogs();
-      const lines = ['type,id,date,detail'];
-      sessions.forEach((s) => lines.push(`session,${s.id},${s.startedAt},"${(s.name || '').replace(/"/g, '""')}"`));
-      sets.forEach((st) => lines.push(`set,${st.id},${st.performedAt},${st.exerciseId} ${st.weightKg}kg x ${st.reps}`));
-      foods.forEach((f) => lines.push(`foodLog,${f.id},${f.date},${f.name} ${f.grams || f.kcal}kcal`));
-      console.log('CSV Export rows:', lines.length, '\n' + lines.slice(0, 20).join('\n'));
-      setSyncMessage(`Export ready (${lines.length - 1} rows). Connect sharing to save the file.`);
-    } catch {
-      setSyncMessage('Export failed.');
+      const water = localDb.getWaterLogs();
+      const templates = localDb.getTemplates();
+      const customFoods = localDb.getCustomFoods();
+      const recipes = localDb.getRecipes();
+
+      const cell = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      const lines: string[] = ['type,id,date,detail'];
+
+      sessions.forEach((s) =>
+        lines.push(['session', cell(s.id), cell(s.startedAt), cell(`${s.name} (${s.status})`)].join(','))
+      );
+      sets.forEach((st) =>
+        lines.push(['set', cell(st.id), cell(st.performedAt), cell(`${st.exerciseId} ${st.weightKg}kg x ${st.reps} (${st.type})`)].join(','))
+      );
+      templates.forEach((t) =>
+        lines.push(['template', cell(t.id), cell(t.updatedAt), cell(`${t.name} — ${t.exercises.length} exercises`)].join(','))
+      );
+      foods.forEach((f) =>
+        lines.push(['foodLog', cell(f.id), cell(f.date), cell(`${f.name} ${f.grams}g ${f.kcal}kcal P${f.proteinG} C${f.carbsG} F${f.fatG} (${f.mealSlot})`)].join(','))
+      );
+      water.forEach((w) => lines.push(['waterLog', cell(w.id), cell(w.date), cell(`${w.amountMl} ml`)].join(',')));
+      customFoods.forEach((f) =>
+        lines.push(['customFood', cell(f.id), cell(f.updatedAt), cell(`${f.name} ${f.kcalPer100g}kcal/100g`)].join(','))
+      );
+      recipes.forEach((r) =>
+        lines.push(['recipe', cell(r.id), cell(r.updatedAt), cell(`${r.name} — ${r.totalKcal}kcal, ${r.items.length} items`)].join(','))
+      );
+
+      const csv = lines.join('\n');
+      const stamp = new Date().toISOString().slice(0, 10);
+      const filename = `reploop-export-${stamp}.csv`;
+
+      const FS = require('expo-file-system/legacy') as typeof import('expo-file-system/legacy');
+      const uri = `${FS.cacheDirectory}${filename}`;
+      await FS.writeAsStringAsync(uri, csv, { encoding: 'utf8' });
+
+      const Sharing = require('expo-sharing') as typeof import('expo-sharing');
+      if (!(await Sharing.isAvailableAsync())) {
+        setSyncMessage(`Export ready (${lines.length - 1} rows), but sharing is unavailable on this device.`);
+      } else {
+        await Sharing.shareAsync(uri, {
+          mimeType: 'text/csv',
+          dialogTitle: 'Export REPLOOP data',
+          UTI: 'public.comma-separated-values-text',
+        });
+        setSyncMessage(`Exported ${lines.length - 1} rows.`);
+      }
+    } catch (e: any) {
+      setSyncMessage(`Export failed: ${e?.message || 'unknown error'}`);
+    } finally {
+      setIsExporting(false);
+      setTimeout(() => setSyncMessage(null), 5000);
     }
-    setTimeout(() => setSyncMessage(null), 4000);
   };
 
   const handleDeleteAccount = async () => {
     if (deleteConfirmText.toLowerCase() !== 'delete') return;
-    // Best-effort server erasure (GDPR Art.17 / store review). Requires internet;
-    // local wipe always runs so the device never retains data.
+    setIsDeleting(true);
+    // Erase cloud data first (RLS scopes it to the signed-in athlete), then
+    // wipe the device. Both are best-effort so a flaky connection can never
+    // strand the local copy.
+    let cloudMessage = '';
     try {
-      const { apiUrl, authHeaders, isSyncConfigured } = await import('../../lib/apiConfig');
-      if (isSyncConfigured()) {
-        await fetch(apiUrl('/v1/me'), { method: 'DELETE', headers: authHeaders() });
-      }
-    } catch {
-      // offline — local wipe still proceeds; server delete retries on next login is out of scope for v1
+      const { deleteCloudAccount } = await import('../../sync/supabaseBackend');
+      const result = await deleteCloudAccount();
+      if (!result.ok) cloudMessage = ` Cloud deletion incomplete: ${result.message}`;
+    } catch (e: any) {
+      cloudMessage = ' Cloud deletion failed (you appear to be offline).';
     }
     try {
       const { signOut } = await import('../auth/authService');
       await signOut();
     } catch { /* ignore */ }
-    localDb.wipe();
+    await localDb.wipe();
+    setIsDeleting(false);
     setShowDeleteModal(false);
-    onLogout();
+    setDeleteConfirmText('');
+    setSyncMessage(`Account deleted.${cloudMessage}`);
+    setTimeout(() => setSyncMessage(null), 6000);
   };
 
   const handleSaveTargets = () => {
@@ -153,7 +205,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   };
 
   return (
-    <Screen hasFloatingNav={false} style={{ paddingTop: 4 }}>
+    <Screen style={{ paddingTop: 4 }}>
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: SPACING.sectionGap, paddingBottom: 60, paddingTop: SPACING.md }}>
         {/* Header */}
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingBottom: SPACING.xs }}>
@@ -231,7 +283,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           <SectionHeader title="Account" />
           <ListRow title="Athlete Profile" onPress={onOpenProfile} />
           <ListRow title="Nutrition Targets" onPress={() => setShowTargetsModal(true)} />
-          <ListRow title="Export Data" onPress={handleExportCSV} borderBottom={false} />
+          <ListRow
+            title={isExporting ? 'Preparing export…' : 'Export Data'}
+            onPress={handleExportCSV}
+            borderBottom={false}
+          />
         </Card>
 
         {/* Legal */}
@@ -260,13 +316,17 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         isOpen={showDeleteModal}
         onClose={() => setShowDeleteModal(false)}
         title="Delete Account?"
-        description="This action is irreversible. All data will be wiped."
-        confirmText="Confirm"
+        description="This action is irreversible. Your cloud data and this device's copy are both erased."
+        confirmText={isDeleting ? 'Deleting…' : 'Confirm'}
         confirmVariant="destructive"
         onConfirm={handleDeleteAccount}
       >
         <View style={{ marginTop: SPACING.lg }}>
-          <Input placeholder="Type DELETE to confirm" value={deleteConfirmText} onChange={setDeleteConfirmText} />
+          <Input
+            placeholder="Type DELETE to confirm"
+            value={deleteConfirmText}
+            onChange={setDeleteConfirmText}
+          />
         </View>
       </Dialog>
 

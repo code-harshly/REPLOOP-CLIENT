@@ -19,6 +19,11 @@ export interface ThemeTokens {
   accent: string;
   onAccent: string;
   glass: string;
+  /**
+   * Modal/menu scrim. Must stay translucent — an opaque fill hides the screen
+   * behind the overlay entirely instead of dimming it.
+   */
+  scrim: string;
   ringTrack: string;
   destructive: string;
   success: string;
@@ -221,7 +226,17 @@ export interface WaterLog {
 
 export interface SyncMutation {
   mutationId: string;
-  entity: 'session' | 'set' | 'template' | 'dietProfile' | 'customFood' | 'recipe' | 'foodLog' | 'waterLog' | 'user';
+  entity:
+    | 'session'
+    | 'set'
+    | 'template'
+    | 'dietProfile'
+    | 'customFood'
+    | 'recipe'
+    | 'foodLog'
+    | 'waterLog'
+    | 'consent'
+    | 'user';
   entityId: string;
   op: 'upsert' | 'delete';
   payload: any;

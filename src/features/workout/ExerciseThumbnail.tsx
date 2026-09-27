@@ -4,16 +4,12 @@ import Svg, { Line, Rect, Circle, Path } from 'react-native-svg';
 import { useTheme } from '../../theme/tokens';
 
 interface ExerciseThumbnailProps {
-  category?: string;
   name: string;
   size?: number;
 }
 
-export const ExerciseThumbnail = React.memo(({
-  category = 'barbell',
-  name,
-  size = 40,
-}: ExerciseThumbnailProps) => {
+/** The pictogram is chosen from the exercise name; `category` is not needed. */
+export const ExerciseThumbnail = React.memo(({ name, size = 40 }: ExerciseThumbnailProps) => {
   const { tokens } = useTheme();
   const lower = name.toLowerCase();
 

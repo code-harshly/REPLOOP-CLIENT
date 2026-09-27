@@ -1,15 +1,8 @@
-import React, { useState, useEffect, useRef } from 'react';
-import {
-  View,
-  Text,
-  ScrollView,
-  Image,
-  Pressable,
-  TextInput,
-  Dimensions,
-  StyleSheet,
-  ActivityIndicator,
-} from 'react-native';
+import React, { useState, useRef, useMemo } from 'react';
+import { View, Text, ScrollView, Pressable, TextInput, Dimensions, ActivityIndicator } from 'react-native';
+import { Image as ExpoImage } from 'expo-image';
+import { localDb } from '../../db/localDb';
+import { toLocalDateKey } from '../../lib/dates';
 import {
   Star,
   CheckCircle2,
@@ -24,9 +17,6 @@ import {
 import { useTheme } from '../../theme/tokens';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BottomSheet } from '../../components/ui/Modals';
-import { Button } from '../../components/ui/BasicComponents';
-import { localDb } from '../../db/localDb';
-import { WorkoutSession } from '../../types';
 
 export interface Coach {
   id: string;
@@ -121,13 +111,17 @@ export const CoachScreen: React.FC = () => {
     }));
   };
 
-  const filteredCoaches = EXPERT_COACHES.filter(
-    (coach) =>
-      coach.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      coach.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      coach.specialties.some((s) => s.toLowerCase().includes(searchQuery.toLowerCase())) ||
-      coach.location.toLowerCase().includes(searchQuery.toLowerCase())
-  );
+  const filteredCoaches = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return EXPERT_COACHES;
+    return EXPERT_COACHES.filter(
+      (coach) =>
+        coach.name.toLowerCase().includes(q) ||
+        coach.title.toLowerCase().includes(q) ||
+        coach.specialties.some((s) => s.toLowerCase().includes(q)) ||
+        coach.location.toLowerCase().includes(q)
+    );
+  }, [searchQuery]);
 
   return (
     <View style={{ flex: 1, backgroundColor: tokens.bg }}>
@@ -207,7 +201,7 @@ const CoachCard: React.FC<{
   isConnected: boolean;
   onPress: () => void;
   onToggleConnect: () => void;
-}> = ({ coach, isConnected, onPress, onToggleConnect }) => {
+}> = React.memo(({ coach, isConnected, onPress, onToggleConnect }) => {
   const { tokens } = useTheme();
   const screenWidth = Dimensions.get('window').width;
   const cardWidth = (screenWidth - 48) / 2;
@@ -223,10 +217,13 @@ const CoachCard: React.FC<{
       }}
     >
       <View className="aspect-[3/4] w-full relative">
-        <Image
+        <ExpoImage
           source={{ uri: coach.avatar }}
           className="w-full h-full"
-          resizeMode="cover"
+          contentFit="cover"
+          cachePolicy="disk"
+          priority="low"
+          recyclingKey={coach.id}
         />
         <View className="absolute inset-0 bg-black/30" />
         <View className="absolute top-3 right-3 bg-black/60 px-2 py-1 rounded-full flex-row items-center">
@@ -263,7 +260,7 @@ const CoachCard: React.FC<{
       </View>
     </Pressable>
   );
-};
+});
 
 const CoachDetailModal: React.FC<{
   coach: Coach;
@@ -294,10 +291,10 @@ const CoachDetailModal: React.FC<{
 
           <ScrollView className="p-5 flex-1" showsVerticalScrollIndicator={false}>
             <View className="flex-row mb-6">
-              <Image
+              <ExpoImage
                 source={{ uri: coach.avatar }}
                 className="w-24 h-32 rounded-2xl"
-                resizeMode="cover"
+                contentFit="cover"
               />
               <View className="flex-1 ml-4">
                 <View className="flex-row items-center mb-1">
@@ -363,6 +360,66 @@ const CoachDetailModal: React.FC<{
 
 type ChatMessage = { role: 'user' | 'assistant'; content: string };
 
+/** Generous enough for a cold Gemini call, short enough to not hang the UI. */
+const CHAT_TIMEOUT_MS = 30000;
+
+/**
+ * A compact snapshot of the athlete's own data, sent alongside the chat so the
+ * Coach can answer from their logs instead of generic advice. The server
+ * injects this into the system prompt. Keep it small — it is token spend on
+ * every turn — and prefer derived totals over raw rows.
+ */
+function buildCoachContext() {
+  const today = toLocalDateKey(new Date());
+
+  const sessions = localDb.getSessions();
+  const completed = sessions
+    .filter((s) => s.status === 'completed')
+    .sort((a, b) => new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime());
+
+  const recent = completed.slice(0, 5).map((s) => {
+    const sets = localDb.getSets(s.id).filter((st) => st.type !== 'warmup');
+    const volumeKg = sets.reduce((sum, st) => sum + st.weightKg * st.reps, 0);
+    const topSet = sets.reduce(
+      (best, st) => (st.weightKg > best.weightKg ? { weightKg: st.weightKg, reps: st.reps } : best),
+      { weightKg: 0, reps: 0 }
+    );
+    return {
+      date: s.startedAt.slice(0, 10),
+      name: s.name || 'Workout',
+      workingSets: sets.length,
+      volumeKg: Math.round(volumeKg),
+      topSet,
+    };
+  });
+
+  const foodLogs = localDb.getFoodLogs(today);
+  const kcal = foodLogs.reduce((sum, f) => sum + (f.kcal || 0), 0);
+  const protein = foodLogs.reduce((sum, f) => sum + (f.proteinG || 0), 0);
+  const waterMl = localDb.getWaterTotal(today);
+
+  const user = localDb.getUser();
+  const diet = localDb.getDietProfile();
+
+  return {
+    today,
+    athlete: user
+      ? {
+          heightCm: user.heightCm,
+          weightKg: user.weightKg,
+          sex: user.sex,
+          age: user.dob ? Math.floor((Date.now() - new Date(user.dob).getTime()) / 31557600000) : undefined,
+        }
+      : undefined,
+    targets: diet
+      ? { goal: diet.goal, kcal: diet.calorieTarget, proteinG: diet.proteinG, carbsG: diet.carbsG, fatG: diet.fatG }
+      : undefined,
+    todayIntake: { kcal: Math.round(kcal), proteinG: Math.round(protein), waterMl },
+    recentWorkouts: recent,
+    totals: { completedSessions: completed.length },
+  };
+}
+
 const useAiChat = () => {
   const [messages, setMessages] = useState<ChatMessage[]>([
     { role: 'assistant', content: 'Hello! I am your REPLOOP AI Coach. How can I help you today?' },
@@ -373,26 +430,52 @@ const useAiChat = () => {
   const handleSend = async () => {
     if (!input.trim() || isLoading) return;
     const userMsg = input.trim();
+    const nextMessages: ChatMessage[] = [...messages, { role: 'user', content: userMsg }];
     setInput('');
-    setMessages(prev => [...prev, { role: 'user', content: userMsg }]);
+    setMessages(nextMessages);
     setIsLoading(true);
 
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), CHAT_TIMEOUT_MS);
+
     try {
-      const { apiUrl, authHeaders, isSyncConfigured } = await import('../../lib/apiConfig');
-      if (!isSyncConfigured()) {
-        setMessages(prev => [...prev, { role: 'assistant', content: 'AI Coach needs an internet connection and a configured API URL (EXPO_PUBLIC_API_URL). Your message is not lost — try again once configured.' }]);
+      const { apiUrl, authHeaders, isApiConfigured } = await import('../../lib/apiConfig');
+      if (!isApiConfigured()) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            role: 'assistant',
+            content:
+              'AI Coach needs a configured API URL (EXPO_PUBLIC_API_URL) and a running Coach server. Your message is not lost — try again once configured.',
+          },
+        ]);
         return;
       }
       const response = await fetch(apiUrl('/v1/chat'), {
         method: 'POST',
         headers: authHeaders(),
-        body: JSON.stringify({ messages: [...messages, { role: 'user', content: userMsg }] }),
+        signal: controller.signal,
+        body: JSON.stringify({ messages: nextMessages, context: buildCoachContext() }),
       });
       const data = await response.json();
-      setMessages(prev => [...prev, { role: 'assistant', content: data.content || data.error?.message || 'Error fetching response' }]);
-    } catch (err) {
-      setMessages(prev => [...prev, { role: 'assistant', content: 'Connection error. Please try again.' }]);
+      setMessages((prev) => [
+        ...prev,
+        {
+          role: 'assistant',
+          content: data.content || data.error?.message || 'Error fetching response',
+        },
+      ]);
+    } catch (err: any) {
+      const timedOut = err?.name === 'AbortError';
+      setMessages((prev) => [
+        ...prev,
+        {
+          role: 'assistant',
+          content: timedOut ? 'The AI Coach took too long to respond. Please try again.' : 'Connection error. Please try again.',
+        },
+      ]);
     } finally {
+      clearTimeout(timer);
       setIsLoading(false);
     }
   };
@@ -459,10 +542,10 @@ const AiChatThread: React.FC<ReturnType<typeof useAiChat>> = ({
           className="w-12 h-12 rounded-xl items-center justify-center opacity-90"
           style={{ backgroundColor: '#000000' }}
         >
-          <Image
+          <ExpoImage
             source={require('../../../assets/splash.png')}
             style={{ width: 26, height: 26, borderRadius: 7 }}
-            resizeMode="contain"
+            contentFit="contain"
             accessibilityLabel="Send message"
           />
         </Pressable>
@@ -525,10 +608,10 @@ export const AiChatScreen: React.FC<{
         >
           <ChevronLeft size={20} color={tokens.textPrimary} />
         </Pressable>
-        <Image
+        <ExpoImage
           source={require('../../../assets/splash.png')}
           style={{ width: 36, height: 36, borderRadius: 10 }}
-          resizeMode="contain"
+          contentFit="contain"
           accessibilityLabel="REPLOOP logo"
         />
         <View style={{ flex: 1 }}>

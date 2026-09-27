@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { View, Text, ScrollView, StyleSheet, Pressable, TextInput, Dimensions } from 'react-native';
+import { View, Text, ScrollView, StyleSheet, Pressable, TextInput } from 'react-native';
 import { useTheme } from '../../theme/tokens';
 import { BottomSheet, Dialog } from '../../components/ui/Modals';
 import {
@@ -19,14 +19,11 @@ import {
   Clock,
   MoreVertical,
   Plus,
-  Trash2,
   ArrowLeftRight,
   Check,
   Dumbbell,
   Trophy,
 } from 'lucide-react-native';
-
-const { width } = Dimensions.get('window');
 
 interface ActiveWorkoutViewProps {
   session: WorkoutSession;
@@ -46,7 +43,6 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
   templates,
   onFinishSession,
   onDiscardSession,
-  onMinimize,
   elapsedSeconds,
 }) => {
   const { tokens } = useTheme();
@@ -324,7 +320,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
             onPress={() => setShowFinishSummary(true)}
             style={[styles.finishButton, { backgroundColor: tokens.accent }]}
           >
-            <Text style={styles.finishButtonText}>Finish</Text>
+            <Text style={[styles.finishButtonText, { color: tokens.onAccent }]}>Finish</Text>
           </Pressable>
         </View>
       </View>
@@ -360,8 +356,8 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
               onPress={() => setIsExercisePickerOpen(true)}
               style={[styles.addExButton, { backgroundColor: tokens.accent }]}
             >
-              <Plus size={20} color="#FFFFFF" />
-              <Text style={styles.addExButtonText}>Add Exercise</Text>
+              <Plus size={20} color={tokens.onAccent} />
+              <Text style={[styles.addExButtonText, { color: tokens.onAccent }]}>Add Exercise</Text>
             </Pressable>
           </View>
         ) : (
@@ -382,7 +378,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                 {/* Exercise Header */}
                 <View style={styles.exHeader}>
                   <View style={styles.exInfo}>
-                    <ExerciseThumbnail name={exercise.name} category={exercise.category} size={40} />
+                    <ExerciseThumbnail name={exercise.name} size={40} />
                     <Pressable onPress={() => setIsExercisePickerOpen(true)}>
                       <Text style={[styles.exName, { color: tokens.accent }]}>{exercise.name}</Text>
                     </Pressable>
@@ -558,7 +554,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
               </Pressable>
 
               <Pressable onPress={skipRestTimer} style={[styles.restSkip, { backgroundColor: tokens.accent }]}>
-                <Text style={styles.restSkipText}>Skip</Text>
+                <Text style={[styles.restSkipText, { color: tokens.onAccent }]}>Skip</Text>
               </Pressable>
             </View>
 

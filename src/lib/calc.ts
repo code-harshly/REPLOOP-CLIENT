@@ -13,6 +13,76 @@ export function calculateAge(dobString: string, referenceDate: Date = new Date()
   return age;
 }
 
+/** REPLOOP is a 13+ app: Google Play's Families Policy and the calorie-safety
+ *  floors both assume the athlete is at least a teenager. */
+export const MINIMUM_APP_AGE = 13;
+
+/** Plausible bounds for a self-reported body, used to catch typos (cm/kg). */
+export const MIN_HEIGHT_CM = 100;
+export const MAX_HEIGHT_CM = 250;
+export const MIN_WEIGHT_KG = 25;
+export const MAX_WEIGHT_KG = 300;
+
+const DOB_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Validate a self-reported date of birth.
+ *
+ * Returns a user-facing message, or null when the value is acceptable. Kept
+ * pure so the age gate is testable without mounting the auth modal.
+ */
+export function validateDob(
+  dob: string,
+  referenceDate: Date = new Date()
+): { ok: true; age: number } | { ok: false; error: string } {
+  const value = dob.trim();
+  if (!value) {
+    return { ok: false, error: 'Please enter your date of birth.' };
+  }
+  if (!DOB_PATTERN.test(value)) {
+    return { ok: false, error: 'Please enter your date of birth as YYYY-MM-DD.' };
+  }
+  const [y, m, d] = value.split('-').map(Number);
+  const birth = new Date(y, m - 1, d);
+  // Reject dates that parse but do not exist, e.g. 2020-02-31 -> Mar 2.
+  if (birth.getFullYear() !== y || birth.getMonth() !== m - 1 || birth.getDate() !== d) {
+    return { ok: false, error: 'That date does not exist. Please check and re-enter it.' };
+  }
+  if (birth.getTime() > referenceDate.getTime()) {
+    return { ok: false, error: 'Date of birth cannot be in the future.' };
+  }
+  const age = calculateAge(value, referenceDate);
+  if (age < MINIMUM_APP_AGE) {
+    return {
+      ok: false,
+      error: `REPLOOP is for athletes aged ${MINIMUM_APP_AGE} and over.`,
+    };
+  }
+  if (age > 120) {
+    return { ok: false, error: 'Please check the year in your date of birth.' };
+  }
+  return { ok: true, age };
+}
+
+export type BodyMetricsResult =
+  | { ok: true; heightCm: number; weightKg: number }
+  | { ok: false; error: string };
+
+/** Validate self-reported height and weight, which drive BMR and macro splits. */
+export function validateBodyMetrics(
+  heightCmRaw: number,
+  weightKgRaw: number
+): BodyMetricsResult {
+  if (!Number.isFinite(heightCmRaw) || heightCmRaw < MIN_HEIGHT_CM || heightCmRaw > MAX_HEIGHT_CM) {
+    return { ok: false, error: `Please enter a height between ${MIN_HEIGHT_CM} and ${MAX_HEIGHT_CM} cm.` };
+  }
+  if (!Number.isFinite(weightKgRaw) || weightKgRaw < MIN_WEIGHT_KG || weightKgRaw > MAX_WEIGHT_KG) {
+    return { ok: false, error: `Please enter a weight between ${MIN_WEIGHT_KG} and ${MAX_WEIGHT_KG} kg.` };
+  }
+  return { ok: true, heightCm: heightCmRaw, weightKg: weightKgRaw };
+}
+
+
 /**
  * Mifflin-St Jeor BMR calculation
  */

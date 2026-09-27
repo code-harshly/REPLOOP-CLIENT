@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   View,
   Text,
@@ -7,21 +7,22 @@ import {
   StyleSheet,
   StyleProp,
   ViewStyle,
-  TextStyle,
 } from 'react-native';
 import { useTheme } from '../../theme/tokens';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { SPACING, BORDER_RADIUS, SHADOWS } from '../../theme/spacing';
+import { SPACING, BORDER_RADIUS } from '../../theme/spacing';
+import { useFrostedSurface } from './FrostedOverlay';
 
 export const Screen: React.FC<{
   children: React.ReactNode;
-  hasFloatingNav?: boolean;
   style?: StyleProp<ViewStyle>;
-  className?: string;
   safeTop?: boolean;
-}> = ({ children, hasFloatingNav = true, style, className, safeTop = false }) => {
+}> = ({ children, style, safeTop = false }) => {
   const { tokens } = useTheme();
   const insets = useSafeAreaInsets();
+  // Inside a FrostedOverlay the blur is the background, so an opaque fill here
+  // would hide it.
+  const frosted = useFrostedSurface();
 
   return (
     <View
@@ -29,7 +30,7 @@ export const Screen: React.FC<{
         {
           flex: 1,
           width: '100%',
-          backgroundColor: tokens.bg,
+          backgroundColor: frosted ? 'transparent' : tokens.bg,
           paddingTop: safeTop ? insets.top : 0,
         },
         style,
@@ -53,7 +54,6 @@ export const SectionHeader: React.FC<{
   action?: React.ReactNode;
   subtitle?: string;
   style?: StyleProp<ViewStyle>;
-  className?: string;
 }> = ({ title, action, subtitle, style }) => {
   const { tokens } = useTheme();
 
@@ -84,10 +84,27 @@ export const Card: React.FC<{
   className?: string;
   id?: string;
 }> = ({ children, onPress, elevated = false, border = true, compact = false, style, className }) => {
-  const { tokens } = useTheme();
+  const { tokens, resolvedMode } = useTheme();
+  const frosted = useFrostedSurface();
+
+  // On a frosted overlay the page behind is a dark scrim, and an opaque card in
+  // the same near-black would disappear into it. A translucent white lift keeps
+  // the card reading as a separate, raised surface. In light mode the scrim is
+  // already near-white, so cards keep their solid fill and rely on the border —
+  // the same way they separate on a normal light screen.
+  const frostedFill = resolvedMode === 'dark' ? 'rgba(255,255,255,0.07)' : undefined;
+
+  // See the note on Button: a `style={({ pressed }) => ...}` function is
+  // flattened to null by NativeWind whenever the element also carries a
+  // className, which strips the card's background, border and padding.
+  const [isPressed, setIsPressed] = useState(false);
 
   const cardStyle: ViewStyle = {
-    backgroundColor: elevated ? tokens.surfaceElevated : tokens.surface,
+    backgroundColor: frosted
+      ? (frostedFill ?? tokens.surface)
+      : elevated
+        ? tokens.surfaceElevated
+        : tokens.surface,
     borderColor: border ? tokens.border : 'transparent',
     borderWidth: border ? 1 : 0,
     borderRadius: BORDER_RADIUS.lg,           // 16px — consistent everywhere
@@ -100,7 +117,9 @@ export const Card: React.FC<{
       <Pressable
         className={className}
         onPress={onPress}
-        style={({ pressed }) => [cardStyle, { opacity: pressed ? 0.85 : 1 }, style]}
+        onPressIn={() => setIsPressed(true)}
+        onPressOut={() => setIsPressed(false)}
+        style={[cardStyle, { opacity: isPressed ? 0.85 : 1 }, style]}
       >
         {children}
       </Pressable>
@@ -135,6 +154,7 @@ export const Button: React.FC<{
   disabled = false,
   icon,
   style,
+  className,
   textColor,
 }) => {
   const { tokens } = useTheme();
@@ -161,10 +181,20 @@ export const Button: React.FC<{
   const paddingHorizontal = size === 'sm' ? SPACING.lg : size === 'lg' ? SPACING.xxl : SPACING.xl;
   const fontSize = size === 'sm' ? 12 : size === 'lg' ? 16 : 14;
 
+  // Pressed state is tracked here rather than in a `style={({pressed}) => ...}`
+  // function. NativeWind wraps any component given a `className`, and its
+  // StyledComponent cannot read a function-form style — it flattens the result
+  // to null, so the button loses its height, background and layout entirely and
+  // disappears. An array style is merged correctly alongside className.
+  const [isPressed, setIsPressed] = useState(false);
+
   return (
     <Pressable
       onPress={disabled ? undefined : onPress}
-      style={({ pressed }) => [
+      onPressIn={disabled ? undefined : () => setIsPressed(true)}
+      onPressOut={disabled ? undefined : () => setIsPressed(false)}
+      className={className}
+      style={[
         styles.button,
         {
           height,
@@ -173,7 +203,7 @@ export const Button: React.FC<{
           borderColor,
           borderWidth: 1,
           width: fullWidth ? '100%' : undefined,
-          opacity: disabled ? 0.4 : pressed ? 0.85 : 1,
+          opacity: disabled ? 0.4 : isPressed ? 0.85 : 1,
         },
         style,
       ]}
@@ -200,7 +230,6 @@ export const IconButton: React.FC<{
   label: string;
   disabled?: boolean;
   style?: StyleProp<ViewStyle>;
-  className?: string;
 }> = ({
   icon,
   onPress,
@@ -244,8 +273,8 @@ export const Chip: React.FC<{
   selected?: boolean;
   onPress?: () => void;
   count?: number;
-  className?: string;
-}> = ({ label, selected = false, onPress, count }) => {
+  style?: StyleProp<ViewStyle>;
+}> = ({ label, selected = false, onPress, count, style }) => {
   const { tokens } = useTheme();
 
   return (
@@ -257,6 +286,7 @@ export const Chip: React.FC<{
           backgroundColor: selected ? tokens.accent : tokens.surfaceElevated,
           borderColor: selected ? tokens.accent : tokens.border,
         },
+        style,
       ]}
     >
       <Text
@@ -309,11 +339,12 @@ export const Input: React.FC<{
   error,
   autoFocus = false,
   style,
+  className,
 }) => {
   const { tokens } = useTheme();
 
   return (
-    <View style={[styles.inputContainer, style]}>
+    <View className={className} style={[styles.inputContainer, style]}>
       {label ? (
         <Text style={[styles.inputLabel, { color: tokens.textSecondary }]}>
           {label}
@@ -358,7 +389,6 @@ export const NumberInput: React.FC<{
   max?: number;
   unit?: string;
   style?: StyleProp<ViewStyle>;
-  className?: string;
 }> = ({ label, value, onChange, step = 1, min = 0, max = 9999, unit, style }) => {
   const { tokens } = useTheme();
 
@@ -423,13 +453,11 @@ export const SegmentedControl = <T extends string | number>({
   value,
   onChange,
   style,
-  className,
 }: {
   options: { value: T; label: string }[];
   value: T;
   onChange: (val: T) => void;
   style?: StyleProp<ViewStyle>;
-  className?: string;
 }) => {
   const { tokens } = useTheme();
 
@@ -482,7 +510,6 @@ export const ListRow: React.FC<{
   onPress?: () => void;
   borderBottom?: boolean;
   style?: StyleProp<ViewStyle>;
-  className?: string;
 }> = ({ title, subtitle, value, onPress, borderBottom = true, style }) => {
   const { tokens } = useTheme();
 
@@ -608,8 +635,6 @@ const styles = StyleSheet.create({
     borderRadius: BORDER_RADIUS.md,
     borderWidth: 1,
     fontSize: 16,
-    // @ts-ignore - react-native-web only: include padding/border in width so the field never overflows its container
-    boxSizing: 'border-box',
   },
   inputError: {
     fontSize: 11,

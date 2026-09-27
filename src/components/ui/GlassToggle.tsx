@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, Pressable, StyleSheet, Animated } from 'react-native';
+import { Text, Pressable, StyleSheet, Animated } from 'react-native';
 import { BlurView } from 'expo-blur';
 import { useTheme } from '../../theme/tokens';
 

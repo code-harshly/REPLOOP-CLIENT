@@ -14,6 +14,8 @@ export const LIGHT_THEME: ThemeTokens = {
   accent: '#0A0A0A',          // Black accent
   onAccent: '#FFFFFF',        // White text on accent
   glass: '#FFFFFF',           // Solid opaque surface
+  // Dims the dashboard to mid-grey so a white sheet/menu separates from it.
+  scrim: 'rgba(0, 0, 0, 0.45)',
   ringTrack: '#E5E7EB',
   destructive: '#EF4444',
   success: '#10B981',
@@ -34,6 +36,10 @@ export const DARK_THEME: ThemeTokens = {
   accent: '#FFFFFF',          // White accent (inverted from black)
   onAccent: '#000000',        // Dark text on white accent
   glass: '#000000',           // Solid opaque surface (no glassmorphism/transparency)
+  // The background here is already #000, so a black scrim cannot darken it
+  // further. What it does is pull the white content behind down to grey, which
+  // lets the pure-black sheet read as a cutout.
+  scrim: 'rgba(0, 0, 0, 0.55)',
   ringTrack: '#2E2E34',
   destructive: '#F87171',
   success: '#34D399',

@@ -88,6 +88,10 @@ export const AddFoodForm: React.FC<AddFoodFormProps> = ({
     recipeProtein?: number;
     recipeCarbs?: number;
     recipeFat?: number;
+    /** 'raw' = weigh before cooking. Absent = ready-to-eat. */
+    state?: 'raw' | 'cooked';
+    /** Portion presets, e.g. { label: '1 roti', grams: 40 }. */
+    servings?: { label: string; grams: number }[];
   } | null>(null);
 
   // Portion weight for search item (Issue 1: manual input + presets)
@@ -273,9 +277,10 @@ export const AddFoodForm: React.FC<AddFoodFormProps> = ({
       }
     });
 
+    const usdaMatches: typeof results = [];
     USDA_CACHED_FOODS.forEach((uf) => {
       if (!q || uf.name.toLowerCase().includes(q) || uf.category.toLowerCase().includes(q)) {
-        results.push({
+        usdaMatches.push({
           id: `usda_${uf.fdcId}`,
           name: uf.name,
           kcalPer100g: uf.kcalPer100g,
@@ -285,11 +290,21 @@ export const AddFoodForm: React.FC<AddFoodFormProps> = ({
           sourceType: 'usda',
           sourceRef: String(uf.fdcId),
           displayCategory: uf.category,
+          state: uf.state,
+          servings: uf.servings,
         });
       }
     });
+    // Raw first, always: the user logs raw weights, so raw rows stay pinned
+    // to the top of the results. Cooked rows follow below. Stable sort keeps
+    // database order within groups.
+    usdaMatches.sort((a, b) =>
+      (a.state === 'raw' ? 0 : 1) - (b.state === 'raw' ? 0 : 1)
+    );
+    results.push(...usdaMatches);
 
-    return results;
+    // Cap so an empty query doesn't mount the whole 150-row database at once.
+    return results.slice(0, q ? 80 : 50);
   }, [search, customFoods, recipes]);
 
   // Live macros for selected item in Search Mode
@@ -377,11 +392,15 @@ export const AddFoodForm: React.FC<AddFoodFormProps> = ({
           proteinPer100g: uf.proteinPer100g,
           carbsPer100g: uf.carbsPer100g,
           fatPer100g: uf.fatPer100g,
-          source: 'USDA Database',
+          source: uf.state === 'raw' ? 'USDA Database • RAW' : 'USDA Database',
         });
       }
     });
 
+    // Raw first — same raw-on-top rule as the main search.
+    list.sort((a, b) =>
+      (a.source.includes('RAW') ? 0 : 1) - (b.source.includes('RAW') ? 0 : 1)
+    );
     return list.slice(0, 5);
   }, [ingredientSearchQuery, customFoods]);
 
@@ -906,6 +925,11 @@ export const AddFoodForm: React.FC<AddFoodFormProps> = ({
                       <Text style={[styles.selectionMeta, { color: tokens.textSecondary }]}>
                         Per 100g: {selectedItem.kcalPer100g} kcal (P: {selectedItem.proteinPer100g}g, C: {selectedItem.carbsPer100g}g, F: {selectedItem.fatPer100g}g)
                       </Text>
+                      {selectedItem.state === 'raw' && (
+                        <Text style={[styles.selectionMeta, { color: tokens.destructive, fontWeight: '700' }]}>
+                          RAW — weigh before cooking, not after.
+                        </Text>
+                      )}
                     </View>
                     <Button size="sm" variant="ghost" onPress={() => setSelectedItem(null)}>
                       Change
@@ -987,14 +1011,18 @@ export const AddFoodForm: React.FC<AddFoodFormProps> = ({
                         </Pressable>
                       </View>
 
-                      {/* Quick preset buttons */}
+                      {/* Quick preset buttons — food-specific servings when known
+                          (e.g. 1 roti, 1 katori), else generic gram steps. */}
                       <View style={styles.presetsRow}>
-                        {[50, 100, 150, 200].map((preset) => {
-                          const isSelected = grams === preset;
+                        {(selectedItem.servings && selectedItem.servings.length > 0
+                          ? selectedItem.servings
+                          : [50, 100, 150, 200].map((g) => ({ label: `${g}g`, grams: g }))
+                        ).map((preset) => {
+                          const isSelected = grams === preset.grams;
                           return (
                             <Pressable
-                              key={preset}
-                              onPress={() => setGrams(preset)}
+                              key={preset.label}
+                              onPress={() => setGrams(preset.grams)}
                               style={({ pressed }) => [
                                 styles.presetButton,
                                 {
@@ -1010,7 +1038,7 @@ export const AddFoodForm: React.FC<AddFoodFormProps> = ({
                                   { color: isSelected ? tokens.onAccent : tokens.textSecondary },
                                 ]}
                               >
-                                {preset}g
+                                {preset.label}
                               </Text>
                             </Pressable>
                           );
@@ -1042,7 +1070,12 @@ export const AddFoodForm: React.FC<AddFoodFormProps> = ({
                   {searchResults.map((item) => (
                     <Pressable
                       key={item.id}
-                      onPress={() => setSelectedItem(item)}
+                      onPress={() => {
+                        setSelectedItem(item);
+                        // Jump straight to the food's natural portion (1 roti,
+                        // 1 katori...) instead of the generic 150g default.
+                        setGrams(item.servings?.[0]?.grams ?? 150);
+                      }}
                       style={({ pressed }) => [
                         styles.itemRow,
                         {
@@ -1057,6 +1090,9 @@ export const AddFoodForm: React.FC<AddFoodFormProps> = ({
                         </Text>
                         <Text style={[styles.itemMeta, { color: tokens.textSecondary }]}>
                           {item.displayCategory} • {item.kcalPer100g} kcal / 100g
+                          {item.state === 'raw' && (
+                            <Text style={{ color: tokens.destructive, fontWeight: '800' }}> • RAW</Text>
+                          )}
                         </Text>
                       </View>
                       <View style={styles.itemActions}>

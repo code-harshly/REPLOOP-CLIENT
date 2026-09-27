@@ -1,0 +1,477 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import type { LoggedSet, User, WorkoutSession } from '../types';
+
+/**
+ * The local store is the source of truth for an athlete's history, so these
+ * tests focus on the three ways it can silently lose or leak data: the sync
+ * merge rules, per-account isolation, and erasure.
+ */
+
+const STORAGE_KEY = 'reploop_local_db_v1';
+const ACTIVE_USER_KEY = 'reploop_active_user_v1';
+const keyFor = (userId: string) => `${STORAGE_KEY}:${userId}`;
+
+function makeUser(id: string, name: string): User {
+  const now = new Date().toISOString();
+  return {
+    id,
+    email: `${id}@example.com`,
+    name,
+    dob: '1995-04-01',
+    sex: 'male',
+    heightCm: 180,
+    weightKg: 80,
+    unitPrefs: { weight: 'kg', height: 'cm', water: 'ml' },
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+function makeSession(id: string, userId: string, overrides: Partial<WorkoutSession> = {}): WorkoutSession {
+  const now = new Date().toISOString();
+  return {
+    id,
+    userId,
+    name: 'Push A',
+    startedAt: now,
+    durationSeconds: 3600,
+    status: 'completed',
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  } as WorkoutSession;
+}
+
+function makeSet(id: string, sessionId: string, overrides: Partial<LoggedSet> = {}): LoggedSet {
+  const now = new Date().toISOString();
+  return {
+    id,
+    sessionId,
+    exerciseId: 'ex_bb_bench',
+    weightKg: 100,
+    reps: 5,
+    type: 'working',
+    performedAt: now,
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  } as LoggedSet;
+}
+
+/** Read the raw persisted blob for a user, bypassing the in-memory store. */
+async function readPersisted(userId: string): Promise<any | null> {
+  const raw = await AsyncStorage.getItem(keyFor(userId));
+  return raw ? JSON.parse(raw) : null;
+}
+
+/**
+ * localDb is a module singleton and init() memoizes its promise (correct in the
+ * app — it boots once — but it means a test can never re-read storage). So each
+ * test gets a freshly required module.
+ */
+let localDb: typeof import('./localDb').localDb;
+
+beforeEach(async () => {
+  jest.resetModules();
+  await AsyncStorage.clear();
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  localDb = require('./localDb').localDb;
+});
+
+describe('outbox', () => {
+  it('enqueues a mutation for every write', () => {
+    localDb.setUser(makeUser('u1', 'Alex'));
+    localDb.upsertSession(makeSession('s1', 'u1'));
+    localDb.upsertSet(makeSet('set1', 's1'));
+
+    const entities = localDb.getOutbox().map((m) => `${m.op}:${m.entity}`);
+    expect(entities).toEqual(expect.arrayContaining(['upsert:user', 'upsert:session', 'upsert:set']));
+  });
+
+  it('assigns a unique id to each mutation', () => {
+    localDb.setUser(makeUser('u1', 'Alex'));
+    localDb.upsertSession(makeSession('s1', 'u1'));
+    localDb.upsertSession(makeSession('s2', 'u1'));
+    const ids = localDb.getOutbox().map((m) => m.mutationId);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it('removes only the acked mutations', () => {
+    localDb.setUser(makeUser('u1', 'Alex'));
+    localDb.upsertSession(makeSession('s1', 'u1'));
+    localDb.upsertSession(makeSession('s2', 'u1'));
+    const [first, second] = localDb.getOutbox().map((m) => m.mutationId);
+
+    localDb.removeAckedMutations([first]);
+
+    const remaining = localDb.getOutbox().map((m) => m.mutationId);
+    expect(remaining).not.toContain(first);
+    expect(remaining).toContain(second);
+  });
+
+  // A long offline stretch used to grow the outbox without bound, and every
+  // write re-serialized all of it. The server keeps one row per entity, so
+  // superseded mutations can be dropped.
+  it('collapses superseded mutations for the same row', () => {
+    localDb.setUser(makeUser('u1', 'Alex'));
+    for (let i = 0; i < 60; i++) {
+      localDb.upsertSet(makeSet('set1', 's1', { weightKg: 100 + i }));
+    }
+    const forSet1 = localDb.getOutbox().filter((m) => m.entityId === 'set1');
+    expect(forSet1).toHaveLength(1);
+    expect(forSet1[0].payload.weightKg).toBe(100 + 59);
+  });
+
+  it('keeps distinct rows intact when compacting', () => {
+    localDb.setUser(makeUser('u1', 'Alex'));
+    for (let i = 0; i < 40; i++) {
+      localDb.upsertSet(makeSet(`set${i}`, 's1', { weightKg: 100 + i }));
+      localDb.upsertSet(makeSet('set1', 's1', { weightKg: 100 + i }));
+    }
+    const distinct = new Set(localDb.getOutbox().map((m) => m.entityId));
+    expect(distinct.size).toBe(localDb.getOutbox().length);
+  });
+
+  it('lets a delete supersede an earlier upsert of the same row', () => {
+    localDb.setUser(makeUser('u1', 'Alex'));
+    localDb.upsertSession(makeSession('s1', 'u1'));
+    localDb.deleteSession('s1');
+    const forSession = localDb.getOutbox().filter((m) => m.entityId === 's1');
+    expect(forSession).toHaveLength(1);
+    expect(forSession[0].op).toBe('delete');
+  });
+});
+
+describe('applyPullRows merge rules', () => {
+  it('inserts a row it has never seen', () => {
+    localDb.applyPullRows([
+      { entity: 'session', data: makeSession('s9', 'u1'), serverSeq: 1, deletedAt: null },
+    ]);
+    expect(localDb.getSessions().map((s) => s.id)).toContain('s9');
+  });
+
+  it('applies a newer version', () => {
+    localDb.upsertSession(makeSession('s1', 'u1', { name: 'Old' }));
+    localDb.applyPullRows([
+      {
+        entity: 'session',
+        data: makeSession('s1', 'u1', { name: 'New', updatedAt: '2099-01-01T00:00:00.000Z' }),
+        serverSeq: 2,
+        deletedAt: null,
+      },
+    ]);
+    expect(localDb.getSessions().find((s) => s.id === 's1')?.name).toBe('New');
+  });
+
+  // Last-write-wins: a stale pull must not clobber newer local work.
+  it('ignores a stale version', () => {
+    localDb.upsertSession(makeSession('s1', 'u1', { name: 'Newer', updatedAt: '2099-01-01T00:00:00.000Z' }));
+    localDb.applyPullRows([
+      {
+        entity: 'session',
+        data: makeSession('s1', 'u1', { name: 'Older', updatedAt: '2000-01-01T00:00:00.000Z' }),
+        serverSeq: 2,
+        deletedAt: null,
+      },
+    ]);
+    expect(localDb.getSessions().find((s) => s.id === 's1')?.name).toBe('Newer');
+  });
+
+  it('soft-deletes and hides the row from getters', () => {
+    localDb.upsertSession(makeSession('s1', 'u1'));
+    localDb.applyPullRows([
+      {
+        entity: 'session',
+        data: { id: 's1', deletedAt: '2026-01-01T00:00:00.000Z' },
+        serverSeq: 2,
+        deletedAt: '2026-01-01T00:00:00.000Z',
+      },
+    ]);
+    expect(localDb.getSessions()).toHaveLength(0);
+  });
+
+  // Deleting a session remotely must take its sets with it, or the sets screen
+  // shows orphans from a workout the athlete no longer has.
+  it('cascades a session delete to its sets', () => {
+    localDb.upsertSession(makeSession('s1', 'u1'));
+    localDb.upsertSet(makeSet('set1', 's1'));
+    localDb.upsertSet(makeSet('set2', 's1'));
+    expect(localDb.getSets('s1')).toHaveLength(2);
+
+    localDb.applyPullRows([
+      {
+        entity: 'session',
+        data: { id: 's1', deletedAt: '2026-01-01T00:00:00.000Z' },
+        serverSeq: 2,
+        deletedAt: '2026-01-01T00:00:00.000Z',
+      },
+    ]);
+
+    expect(localDb.getSets('s1')).toHaveLength(0);
+  });
+
+  it('leaves sets of other sessions alone when cascading', () => {
+    localDb.upsertSession(makeSession('s1', 'u1'));
+    localDb.upsertSession(makeSession('s2', 'u1'));
+    localDb.upsertSet(makeSet('set1', 's1'));
+    localDb.upsertSet(makeSet('set2', 's2'));
+
+    localDb.applyPullRows([
+      {
+        entity: 'session',
+        data: { id: 's1', deletedAt: '2026-01-01T00:00:00.000Z' },
+        serverSeq: 2,
+        deletedAt: '2026-01-01T00:00:00.000Z',
+      },
+    ]);
+
+    expect(localDb.getSets('s2')).toHaveLength(1);
+  });
+
+  it('ignores a row with no id rather than corrupting state', () => {
+    expect(() =>
+      localDb.applyPullRows([{ entity: 'session', data: { name: 'no id' }, serverSeq: 1, deletedAt: null }])
+    ).not.toThrow();
+  });
+
+  it('ignores an unknown entity', () => {
+    expect(() =>
+      localDb.applyPullRows([{ entity: 'not_a_thing', data: { id: 'x' }, serverSeq: 1, deletedAt: null }])
+    ).not.toThrow();
+  });
+
+  it('merges a diet profile', () => {
+    localDb.applyPullRows([
+      {
+        entity: 'dietProfile',
+        data: { id: 'dp1', userId: 'u1', goal: 'fat_loss', calorieTarget: 2200, proteinG: 176, carbsG: 220, fatG: 70 },
+        serverSeq: 1,
+        deletedAt: null,
+      },
+    ]);
+    expect(localDb.getDietProfile()?.calorieTarget).toBe(2200);
+  });
+
+  // Consent is compliance evidence. It used to be device-only with no getter,
+  // so losing or reinstalling the app erased the record of what was agreed to.
+  it('restores a consent record pulled from the cloud', () => {
+    localDb.applyPullRows([
+      {
+        entity: 'consent',
+        data: {
+          id: 'c1',
+          userId: 'u1',
+          type: 'terms',
+          documentVersion: '2026-01',
+          acceptedAt: '2026-01-01T00:00:00.000Z',
+        },
+        serverSeq: 1,
+        deletedAt: null,
+      },
+    ]);
+    expect(localDb.getConsents()).toHaveLength(1);
+    expect(localDb.getConsents()[0].type).toBe('terms');
+  });
+
+  it('does not duplicate a consent record that already exists', () => {
+    const consent = {
+      id: 'c1',
+      userId: 'u1',
+      type: 'privacy' as const,
+      documentVersion: '2026-01',
+      acceptedAt: '2026-01-01T00:00:00.000Z',
+    };
+    localDb.addConsent(consent);
+    localDb.addConsent(consent);
+    expect(localDb.getConsents()).toHaveLength(1);
+  });
+
+  it('enqueues consent so it reaches the cloud', () => {
+    localDb.addConsent({
+      id: 'c1',
+      userId: 'u1',
+      type: 'terms',
+      documentVersion: '2026-01',
+      acceptedAt: '2026-01-01T00:00:00.000Z',
+    });
+    expect(localDb.getOutbox().some((m) => m.entity === 'consent' && m.entityId === 'c1')).toBe(true);
+  });
+});
+
+describe('per-account isolation', () => {
+  it('namespaces the persisted store by user id', async () => {
+    localDb.setUser(makeUser('u1', 'Alex'));
+    localDb.upsertSession(makeSession('s1', 'u1'));
+    await localDb.flush();
+
+    const persisted = await readPersisted('u1');
+    expect(persisted.user.id).toBe('u1');
+    expect(persisted.sessions).toHaveLength(1);
+  });
+
+  // The old code mirrored every user's state into one global key, so a second
+  // account on the same device could load and display the first one's history.
+  it('never writes the previous account to the shared legacy key', async () => {
+    localDb.setUser(makeUser('u1', 'Alex'));
+    localDb.upsertSession(makeSession('s1', 'u1'));
+    await localDb.flush();
+
+    expect(await AsyncStorage.getItem(STORAGE_KEY)).toBeNull();
+  });
+
+  it('gives a second account its own empty store', async () => {
+    localDb.setUser(makeUser('u1', 'Alex'));
+    localDb.upsertSession(makeSession('s1', 'u1'));
+    await localDb.flush();
+
+    await localDb.switchUser('u2');
+
+    expect(localDb.getSessions()).toHaveLength(0);
+    expect(localDb.getUser()).toBeNull();
+  });
+
+  it('stamps starter templates with the account that owns them', async () => {
+    await localDb.switchUser('u2');
+    localDb.setUser(makeUser('u2', 'Sam'));
+    await localDb.flush();
+    // Templates are the one thing a fresh account does start with.
+    const persisted = await readPersisted('u2');
+    expect(persisted.templates.length).toBeGreaterThan(0);
+    for (const t of persisted.templates) {
+      expect(t.userId).toBe('u2');
+    }
+  });
+
+  // Editing a starter template used to mutate the shared module-level constant,
+  // so the next account on the same process inherited the previous edits.
+  it('does not let one account edit another account starter templates', async () => {
+    await localDb.switchUser('u1');
+    localDb.setUser(makeUser('u1', 'Alex'));
+    const template = localDb.getTemplates()[0];
+    localDb.upsertTemplate({ ...template, name: "Alex's Custom Split" });
+    await localDb.flush();
+
+    await localDb.switchUser('u2');
+    expect(localDb.getTemplates().map((t) => t.name)).not.toContain("Alex's Custom Split");
+  });
+});
+
+describe('wipe', () => {
+  it('clears in-memory state', async () => {
+    localDb.setUser(makeUser('u1', 'Alex'));
+    localDb.upsertSession(makeSession('s1', 'u1'));
+    await localDb.wipe();
+
+    expect(localDb.getUser()).toBeNull();
+    expect(localDb.getSessions()).toHaveLength(0);
+    expect(localDb.getOutbox()).toHaveLength(0);
+  });
+
+  // Erasure is awaited by the caller; these assert the writes actually land.
+  it('erases the account from disk', async () => {
+    localDb.setUser(makeUser('u1', 'Alex'));
+    localDb.upsertSession(makeSession('s1', 'u1'));
+    await localDb.flush();
+    expect(await readPersisted('u1')).not.toBeNull();
+
+    await localDb.wipe();
+
+    expect(await AsyncStorage.getItem(keyFor('u1'))).toBeNull();
+    expect(await AsyncStorage.getItem(ACTIVE_USER_KEY)).toBeNull();
+  });
+
+  it('leaves no other account readable through the shared key', async () => {
+    localDb.setUser(makeUser('u1', 'Alex'));
+    localDb.upsertSession(makeSession('s1', 'u1'));
+    await localDb.wipe();
+
+    // A reinstall reads whatever is under the legacy key; it must be empty.
+    expect(await AsyncStorage.getItem(STORAGE_KEY)).toBeNull();
+  });
+
+  // A save already in flight used to land *after* the removals and put the
+  // athlete's data straight back on disk, so logging out did not actually
+  // erase anything.
+  it('is not undone by a save that was already in flight', async () => {
+    localDb.setUser(makeUser('u1', 'Alex'));
+    localDb.upsertSession(makeSession('s1', 'u1'));
+
+    // Do NOT await: this is the race.
+    const inFlight = localDb.flush();
+    const wipe = localDb.wipe();
+    await Promise.all([inFlight, wipe]);
+
+    expect(await AsyncStorage.getItem(keyFor('u1'))).toBeNull();
+    expect(await AsyncStorage.getItem(ACTIVE_USER_KEY)).toBeNull();
+
+    // And a fresh boot must come up empty.
+    jest.resetModules();
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const rebooted = require('./localDb').localDb as typeof import('./localDb').localDb;
+    await rebooted.init();
+    expect(rebooted.getUser()).toBeNull();
+    expect(rebooted.getSessions()).toHaveLength(0);
+  });
+});
+
+describe('init', () => {
+  it('is safe to call concurrently', async () => {
+    localDb.setUser(makeUser('u1', 'Alex'));
+    localDb.upsertSession(makeSession('s1', 'u1'));
+    await localDb.flush();
+
+    await Promise.all([localDb.init(), localDb.init(), localDb.init()]);
+
+    expect(localDb.getUser()?.id).toBe('u1');
+    expect(localDb.getSessions()).toHaveLength(1);
+  });
+
+  // Pre-namespacing builds wrote to one global key. It is adopted once so an
+  // upgrade does not lose history, then deleted.
+  it('adopts legacy pre-namespacing data once, then removes it', async () => {
+    const now = new Date().toISOString();
+    await AsyncStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        user: makeUser('u9', 'Legacy'),
+        sessions: [makeSession('legacy1', 'u9')],
+        sets: [],
+        outbox: [],
+      })
+    );
+
+    await localDb.init();
+
+    expect(localDb.getUser()?.id).toBe('u9');
+    expect(localDb.getSessions().map((s) => s.id)).toContain('legacy1');
+    expect(await AsyncStorage.getItem(STORAGE_KEY)).toBeNull();
+    expect(now).toBeTruthy();
+  });
+
+  it('starts empty for a genuinely fresh install', async () => {
+    await localDb.init();
+    expect(localDb.getUser()).toBeNull();
+    expect(localDb.getSessions()).toHaveLength(0);
+  });
+});
+
+describe('water logging', () => {
+  it('replaces the day total rather than accumulating', () => {
+    localDb.setWaterTotalForDay('2026-03-10', 1000);
+    localDb.setWaterTotalForDay('2026-03-10', 2500);
+    expect(localDb.getWaterTotal('2026-03-10')).toBe(2500);
+  });
+
+  it('keeps days independent', () => {
+    localDb.setWaterTotalForDay('2026-03-10', 1000);
+    localDb.setWaterTotalForDay('2026-03-11', 2000);
+    expect(localDb.getWaterTotal('2026-03-10')).toBe(1000);
+    expect(localDb.getWaterTotal('2026-03-11')).toBe(2000);
+  });
+
+  it('setting zero clears the day', () => {
+    localDb.setWaterTotalForDay('2026-03-10', 1000);
+    localDb.setWaterTotalForDay('2026-03-10', 0);
+    expect(localDb.getWaterTotal('2026-03-10')).toBe(0);
+  });
+});

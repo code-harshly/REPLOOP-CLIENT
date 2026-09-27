@@ -1,15 +1,13 @@
 import React, { useState } from 'react';
-import { View, Text, ScrollView, Pressable, TextInput, StyleSheet } from 'react-native';
+import { View, Text, ScrollView, Pressable, TextInput } from 'react-native';
 import { useTheme } from '../../theme/tokens';
 import { Button } from '../../components/ui/BasicComponents';
 import { BottomSheet } from '../../components/ui/Modals';
 import { parseQuoteText } from '../../data/quotes';
 import {
-  X,
   Quote,
   Plus,
   Trash2,
-  Sparkles,
 } from 'lucide-react-native';
 
 interface MotivationQuotesModalProps {
@@ -33,8 +31,9 @@ export const MotivationQuotesModal: React.FC<MotivationQuotesModalProps> = ({
   onSelectCustomQuote,
   onNextQuote,
 }) => {
-  const { tokens, resolvedMode } = useTheme();
+  const { tokens } = useTheme();
   const [newQuoteInput, setNewQuoteInput] = useState('');
+  const [isPressed, setIsPressed] = useState(false);
   const preview = parseQuoteText(currentQuote);
 
   if (!isOpen) return null;
@@ -46,19 +45,22 @@ export const MotivationQuotesModal: React.FC<MotivationQuotesModalProps> = ({
     setNewQuoteInput('');
   };
 
-  const isLight = resolvedMode === 'light';
-
   return (
     <BottomSheet isOpen={isOpen} onClose={onClose} title="Motivational Quotes" size="lg" scroll={false}>
           <ScrollView className="flex-1" showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
             {/* Current Preview — tap anywhere to shuffle */}
+            {/* Array style, not style={({ pressed }) => ...}: NativeWind drops
+                a function-form style on any element that also has a className,
+                which would strip both the fill and the className padding. */}
             <Pressable
               onPress={onNextQuote}
               className="p-4 rounded-2xl border mb-6"
-              style={({ pressed }) => ([
+              onPressIn={() => setIsPressed(true)}
+              onPressOut={() => setIsPressed(false)}
+              style={[
                 { backgroundColor: tokens.surfaceElevated, borderColor: tokens.border },
-                { opacity: pressed ? 0.75 : 1 },
-              ])}
+                { opacity: isPressed ? 0.75 : 1 },
+              ]}
             >
               <View className="flex-row items-center gap-1.5 mb-2">
                 <Quote size={12} color={tokens.accent} />

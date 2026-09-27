@@ -1,5 +1,6 @@
-import React, { useState, useEffect } from 'react';
-import { View, StyleSheet, Text, Image } from 'react-native';
+import { useState, useEffect } from 'react';
+import { View, StyleSheet, Text } from 'react-native';
+import { Image as ExpoImage } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '../src/theme/tokens';
 import { FloatingNav, TabId } from '../src/components/nav/FloatingNav';
@@ -31,17 +32,15 @@ export default function MainApp() {
   const [isBooting, setIsBooting] = useState(true);
   const [activeSession, setActiveSession] = useState<WorkoutSession | null>(localDb.getActiveSession());
 
-  // Keep visited tabs mounted so switching tabs is an instant visibility
-  // swap instead of a full unmount/remount (which caused the visible
-  // data-pop flicker when returning to Home).
-  const [visitedTabs, setVisitedTabs] = useState<Set<TabId>>(new Set<TabId>(['home']));
+  // Mount-only-active: only the selected tab is mounted. This keeps tab
+  // switches fast on low-end Android (Expo Go) — hidden tabs unmount so
+  // their subscriptions, timers and sensors stop instead of piling up.
   const handleSelectTab = (tab: TabId) => {
     setIsSettingsOpen(false);
     setIsMuscleAnalysisOpen(false);
     setIsAiChatOpen(false);
     setIsProfileOpen(false);
     setAddFoodCtx(null);
-    setVisitedTabs((prev) => (prev.has(tab) ? prev : new Set(prev).add(tab)));
     setCurrentTab(tab);
   };
 
@@ -63,7 +62,6 @@ export default function MainApp() {
     (async () => {
       try {
         await localDb.init();
-        await localDb.loadActiveUserStore();
         const session = await getStoredSession();
         const localUser = localDb.getUser();
         if (session && localUser && localUser.id === session.supabaseUserId) {
@@ -92,11 +90,16 @@ export default function MainApp() {
       await syncEngine.triggerSync('pre_logout');
     } catch { /* ignore */ }
     await signOut();
-    localDb.wipe();
+    // Awaited: storage removal is async, and racing it would let the next
+    // account's writes land before the previous athlete's data is erased.
+    await localDb.wipe();
+    setUser(null);
     setIsAuthOpen(true);
   };
 
   const isOverlayOpen = isSettingsOpen || isMuscleAnalysisOpen || isAiChatOpen || isProfileOpen || isAddFoodOpen;
+
+  const dimsBackground = isOverlayOpen;
 
   // While booting, render nothing — the native splash covers the app
   // until the session restore finishes. No separate JS loading screen.
@@ -107,10 +110,10 @@ export default function MainApp() {
     return (
       <SafeAreaView style={[styles.root, { backgroundColor: '#000000' }]} edges={['top', 'left', 'right']}>
         <View style={styles.bootWrap}>
-          <Image
+          <ExpoImage
             source={require('../assets/splash.png')}
             style={{ width: 96, height: 96, borderRadius: 22, marginBottom: 16 }}
-            resizeMode="contain"
+            contentFit="contain"
             accessibilityLabel="REPLOOP logo"
           />
           <Text style={[styles.bootTitle, { color: '#FFFFFF' }]}>Welcome to REPLOOP</Text>
@@ -127,16 +130,12 @@ export default function MainApp() {
     <SafeAreaView style={[styles.root, { backgroundColor: tokens.bg }]} edges={['top', 'left', 'right']}>
       <View style={styles.container}>
 
-        {/* Tab Screens — visited tabs stay mounted; inactive ones are
-            hidden (opacity 0 + no touches) so state, scroll and loaded
-            data survive tab switches with zero rebuild flicker. */}
-        <View style={[styles.screen, isOverlayOpen && styles.hidden]}
+        {/* Tab Screens — mount-only-active for speed. Inactive tabs unmount
+            so their store subscriptions, timers and pedometer listeners stop
+            instead of re-rendering in the background during the transition. */}
+        <View style={[styles.screen, dimsBackground && styles.hidden]}
               pointerEvents={isOverlayOpen ? 'none' : 'auto'}>
-          {visitedTabs.has('home') && (
-            <View
-              style={[styles.tabPage, currentTab !== 'home' && styles.tabHidden]}
-              pointerEvents={currentTab === 'home' ? 'auto' : 'none'}
-            >
+          {currentTab === 'home' && (
               <HomeScreen
                 user={user}
                 onOpenProfile={() => setIsProfileOpen(true)}
@@ -145,31 +144,15 @@ export default function MainApp() {
                 onNavigateToWorkout={() => handleSelectTab('workout')}
                 onOpenMuscleAnalysis={() => setIsMuscleAnalysisOpen(true)}
               />
-            </View>
           )}
-          {visitedTabs.has('workout') && (
-            <View
-              style={[styles.tabPage, currentTab !== 'workout' && styles.tabHidden]}
-              pointerEvents={currentTab === 'workout' ? 'auto' : 'none'}
-            >
+          {currentTab === 'workout' && (
               <WorkoutScreen />
-            </View>
           )}
-          {visitedTabs.has('diet') && (
-            <View
-              style={[styles.tabPage, currentTab !== 'diet' && styles.tabHidden]}
-              pointerEvents={currentTab === 'diet' ? 'auto' : 'none'}
-            >
+          {currentTab === 'diet' && (
               <DietScreen onOpenAddFood={handleOpenAddFood} />
-            </View>
           )}
-          {visitedTabs.has('coach') && (
-            <View
-              style={[styles.tabPage, currentTab !== 'coach' && styles.tabHidden]}
-              pointerEvents={currentTab === 'coach' ? 'auto' : 'none'}
-            >
+          {currentTab === 'coach' && (
               <CoachScreen />
-            </View>
           )}
         </View>
 
@@ -242,14 +225,6 @@ const styles = StyleSheet.create({
   },
   screen: {
     flex: 1,
-  },
-  tabPage: {
-    flex: 1,
-  },
-  // Inactive tabs skip layout entirely (no space taken) but stay mounted,
-  // so state, scroll position and loaded data survive tab switches.
-  tabHidden: {
-    display: 'none',
   },
   hidden: {
     opacity: 0,

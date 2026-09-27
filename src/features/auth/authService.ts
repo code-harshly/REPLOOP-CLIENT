@@ -3,6 +3,7 @@ import NetInfo from '@react-native-community/netinfo';
 import { getSupabase, isSupabaseConfigured, assertSupabaseUrlValid, supabaseUrl } from '../../lib/supabase';
 import { setAccessToken } from '../../lib/apiConfig';
 import { safeStorage } from '../../storage/storageAdapter';
+import { validateDob } from '../../lib/calc';
 import type { User } from '../../types';
 
 const SESSION_KEY = 'reploop_auth_session_v1';
@@ -15,7 +16,13 @@ export interface AuthSession {
   expiresAt: number; // epoch ms
 }
 
-export type AuthErrorCode = 'OFFLINE' | 'NOT_CONFIGURED' | 'INVALID_CREDENTIALS' | 'EMAIL_IN_USE' | 'UNKNOWN';
+export type AuthErrorCode =
+  | 'OFFLINE'
+  | 'NOT_CONFIGURED'
+  | 'INVALID_CREDENTIALS'
+  | 'EMAIL_IN_USE'
+  | 'UNDER_AGE'
+  | 'UNKNOWN';
 
 export class AuthError extends Error {
   code: AuthErrorCode;
@@ -184,15 +191,26 @@ export async function syncProfileToCloud(user: User): Promise<void> {
   }
 }
 
-export async function signUpWithEmail(email: string, password: string, name: string): Promise<AuthSession> {
+export async function signUpWithEmail(
+  email: string,
+  password: string,
+  name: string,
+  dob: string
+): Promise<AuthSession> {
   if (!(await isOnline())) throw new AuthError('OFFLINE', 'Internet connection is required to create an account. Please go online and try again.');
+  // Enforced here as well as in the sign-up form: the age gate is a compliance
+  // control, so it must not depend on a single caller validating correctly.
+  const dobCheck = validateDob(dob);
+  if (!dobCheck.ok) throw new AuthError('UNDER_AGE', dobCheck.error);
   const client = requireSupabase();
   let data;
   try {
     const res = await client.auth.signUp({
       email: email.trim().toLowerCase(),
       password,
-      options: { data: { name: name.trim() } },
+      // DOB travels in user metadata too, so a server-side check or an
+      // audit has it without reading the app's local store.
+      options: { data: { name: name.trim(), dob: dob.trim() } },
     });
     if (res.error) {
       if (/already|registered|exists/i.test(res.error.message)) throw new AuthError('EMAIL_IN_USE', 'An account with this email already exists. Try signing in.');
@@ -274,6 +292,3 @@ export function toLocalUser(session: AuthSession, extras: Partial<User> & { name
   };
 }
 
-export async function checkOnline(): Promise<boolean> {
-  return isOnline();
-}

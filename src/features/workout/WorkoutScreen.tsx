@@ -1,13 +1,11 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   ScrollView,
-  FlatList,
   Pressable,
   TextInput,
-  ActivityIndicator,
 } from 'react-native';
 import { useTheme } from '../../theme/tokens';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -16,19 +14,16 @@ import {
   WorkoutSession,
   LoggedSet,
   Exercise,
-  SetType,
   TemplateExercise,
 } from '../../types';
 import { localDb, generateId } from '../../db/localDb';
 import { EXERCISE_LIBRARY } from '../../data/exercises';
-import { calculateE1RM, kgToLb } from '../../lib/calc';
+import { kgToLb } from '../../lib/calc';
 import {
   Button,
   IconButton,
   Card,
-  Chip,
   Input,
-  NumberInput,
   Screen,
 } from '../../components/ui/BasicComponents';
 import { GlassToggle } from '../../components/ui/GlassToggle';
@@ -44,43 +39,10 @@ import {
   Dumbbell,
   ChevronRight,
   BarChart2,
-  Award,
 } from 'lucide-react-native';
 import { ActiveWorkoutView } from './ActiveWorkoutView';
 import { ExercisePickerModal } from './ExercisePickerModal';
 import { ExerciseThumbnail } from './ExerciseThumbnail';
-
-// Fixed library row height (card 72 + 8 gap) so FlatList can skip
-// measurement entirely during scroll.
-const LIBRARY_ROW_HEIGHT = 80;
-
-// Memoized so search keystrokes only re-render rows whose props changed.
-const LibraryRow = React.memo(
-  ({ exercise, onPress }: { exercise: Exercise; onPress: (ex: Exercise) => void }) => {
-    const { tokens } = useTheme();
-    return (
-      <View style={{ height: LIBRARY_ROW_HEIGHT, paddingBottom: 8 }}>
-        <Card
-          onPress={() => onPress(exercise)}
-          style={[styles.libraryCard, { flex: 1 }]}
-        >
-          <View style={styles.libraryCardContent}>
-            <ExerciseThumbnail name={exercise.name} category={exercise.category} size={40} />
-            <View style={styles.libraryCardText}>
-              <Text style={[styles.libraryExName, { color: tokens.textPrimary }]}>
-                {exercise.name}
-              </Text>
-              <Text style={[styles.libraryExMeta, { color: tokens.textSecondary }]}>
-                {exercise.primaryMuscle} • {exercise.equipment}
-              </Text>
-            </View>
-          </View>
-          <ChevronRight size={16} color={tokens.textSecondary} />
-        </Card>
-      </View>
-    );
-  }
-);
 
 export const WorkoutScreen: React.FC = () => {
   const { tokens } = useTheme();
@@ -91,41 +53,17 @@ export const WorkoutScreen: React.FC = () => {
   const displayLoad = (kg: number) =>
     weightUnit === 'lb' ? `${Math.round(kgToLb(kg))} lb` : `${kg} kg`;
 
-  // Top Section: 'templates' | 'history' | 'library'
-  const [activeTab, setActiveTab] = useState<'templates' | 'history' | 'library'>('templates');
-
-  // Library rows mount only after the tab-switch animation completes, so the
-  // toggle animation never competes with SVG row mounting on the JS thread.
-  const [libraryReady, setLibraryReady] = useState(false);
-  useEffect(() => {
-    if (activeTab !== 'library') {
-      setLibraryReady(false);
-      return;
-    }
-    let cancelled = false;
-    let idleId: number | undefined;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const markReady = () => {
-      if (!cancelled) setLibraryReady(true);
-    };
-    if (typeof requestIdleCallback === 'function') {
-      idleId = requestIdleCallback(markReady, { timeout: 500 });
-    } else {
-      timer = setTimeout(markReady, 60);
-    }
-    return () => {
-      cancelled = true;
-      if (idleId !== undefined && typeof cancelIdleCallback === 'function') {
-        cancelIdleCallback(idleId);
-      }
-      if (timer !== undefined) clearTimeout(timer);
-    };
-  }, [activeTab]);
+  // Top Section: 'templates' | 'history'
+  // (Library tab removed — exercise search lives in the ExercisePickerModal
+  // used by template editing, preview and active sessions.)
+  const [activeTab, setActiveTab] = useState<'templates' | 'history'>('templates');
 
   // Database states
-  const [templates, setTemplates] = useState<WorkoutTemplate[]>([]);
-  const [sessions, setSessions] = useState<WorkoutSession[]>([]);
-  const [allSets, setAllSets] = useState<LoggedSet[]>([]);
+  // Seeded synchronously — see the note in HomeScreen. The store is already
+  // loaded by the time a tab mounts, so starting empty costs an extra render.
+  const [templates, setTemplates] = useState<WorkoutTemplate[]>(() => localDb.getTemplates());
+  const [sessions, setSessions] = useState<WorkoutSession[]>(() => localDb.getSessions());
+  const [allSets, setAllSets] = useState<LoggedSet[]>(() => localDb.getSets());
   const [activeSession, setActiveSession] = useState<WorkoutSession | null>(null);
 
   // Active Session Timer
@@ -134,7 +72,6 @@ export const WorkoutScreen: React.FC = () => {
   // Modals & Editors
   const [isTemplateEditorOpen, setIsTemplateEditorOpen] = useState(false);
   const [editingTemplate, setEditingTemplate] = useState<WorkoutTemplate | null>(null);
-  const [selectedExerciseForLibrary, setSelectedExerciseForLibrary] = useState<Exercise | null>(null);
   const [viewingHistorySession, setViewingHistorySession] = useState<WorkoutSession | null>(null);
   const [analyzingSession, setAnalyzingSession] = useState<WorkoutSession | null>(null);
   const [exercisePickerOpen, setExercisePickerOpen] = useState(false);
@@ -145,11 +82,6 @@ export const WorkoutScreen: React.FC = () => {
     setPreviewTemplate(template || null);
     setIsWorkoutPreviewOpen(true);
   };
-
-  // Library filters
-  const [searchQuery, setSearchQuery] = useState('');
-  const [selectedMuscle, setSelectedMuscle] = useState<string>('All');
-  const [selectedEquipment, setSelectedEquipment] = useState<string>('All');
 
   // Reload data from localDb
   const reloadData = () => {
@@ -248,73 +180,6 @@ export const WorkoutScreen: React.FC = () => {
     });
   };
 
-  // --- FILTERED EXERCISES FOR LIBRARY & PICKER ---
-  const filteredExercises = useMemo(() => {
-    return EXERCISE_LIBRARY.filter((ex) => {
-      const matchSearch =
-        !searchQuery ||
-        ex.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        ex.primaryMuscle.toLowerCase().includes(searchQuery.toLowerCase());
-      const matchMuscle =
-        selectedMuscle === 'All' ||
-        ex.primaryMuscle.toLowerCase() === selectedMuscle.toLowerCase() ||
-        ex.secondaryMuscles.some((m) => m.toLowerCase() === selectedMuscle.toLowerCase());
-      const matchEquipment =
-        selectedEquipment === 'All' ||
-        ex.equipment.toLowerCase() === selectedEquipment.toLowerCase();
-      return matchSearch && matchMuscle && matchEquipment;
-    });
-  }, [searchQuery, selectedMuscle, selectedEquipment]);
-
-  // Virtualized library list: only visible rows mount.
-  const renderLibraryRow = useCallback(
-    ({ item }: { item: Exercise }) => (
-      <LibraryRow exercise={item} onPress={setSelectedExerciseForLibrary} />
-    ),
-    []
-  );
-
-  const renderLibraryHeader = useCallback(
-    () => (
-      <View style={styles.section}>
-        <Input
-          placeholder="Search exercises or muscles..."
-          value={searchQuery}
-          onChange={setSearchQuery}
-        />
-
-        {/* Muscle filter chips */}
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterRow}>
-          {['All', 'Chest', 'Back', 'Shoulders', 'Quads', 'Hamstrings', 'Glutes', 'Biceps', 'Triceps', 'Core'].map((m) => (
-            <Chip
-              key={m}
-              label={m}
-              selected={selectedMuscle === m}
-              onPress={() => setSelectedMuscle(m)}
-            />
-          ))}
-        </ScrollView>
-
-        {/* Equipment filter chips */}
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterRow}>
-          {['All', 'Barbell', 'Dumbbell', 'Cable', 'Machine', 'Bodyweight'].map((eq) => (
-            <Chip
-              key={eq}
-              label={eq}
-              selected={selectedEquipment === eq}
-              onPress={() => setSelectedEquipment(eq)}
-            />
-          ))}
-        </ScrollView>
-
-        <Text style={[styles.sectionLabel, { color: tokens.textSecondary, marginBottom: 12 }]}>
-          {filteredExercises.length} EXERCISES AVAILABLE
-        </Text>
-      </View>
-    ),
-    [searchQuery, selectedMuscle, selectedEquipment, filteredExercises.length, tokens]
-  );
-
   // ==========================================
   // VIEW: FULL SCREEN ACTIVE SESSION LOGGING
   // ==========================================
@@ -334,7 +199,7 @@ export const WorkoutScreen: React.FC = () => {
   }
 
   // ==========================================
-  // VIEW: MAIN WORKOUT HUB (Templates / History / Library)
+  // VIEW: MAIN WORKOUT HUB (Templates / History)
   // ==========================================
   return (
     <Screen style={styles.container}>
@@ -345,7 +210,7 @@ export const WorkoutScreen: React.FC = () => {
             Workout
           </Text>
           <Text style={[styles.headerSubtitle, { color: tokens.textSecondary }]}>
-            Templates, lifting history & exercise index
+            Templates & lifting history
           </Text>
         </View>
 
@@ -360,57 +225,18 @@ export const WorkoutScreen: React.FC = () => {
         </Button>
       </View>
 
-      {/* Main Mode Toggle: Templates | History | Library */}
+      {/* Main Mode Toggle: Templates | History */}
       <View style={styles.tabContainer}>
-        <GlassToggle<'templates' | 'history' | 'library'>
+        <GlassToggle<'templates' | 'history'>
           options={[
             { value: 'templates', label: `Templates (${templates.length})` },
             { value: 'history', label: `History (${sessions.filter((s) => s.status === 'completed').length})` },
-            { value: 'library', label: 'Library' },
           ]}
           value={activeTab}
           onChange={setActiveTab}
         />
       </View>
 
-      {/* Library gets its own virtualized list so opening the tab mounts
-          ~12 rows instead of the full index. Other tabs keep the ScrollView. */}
-      {activeTab === 'library' ? (
-        <FlatList
-          data={libraryReady ? filteredExercises : []}
-          keyExtractor={(ex) => ex.id}
-          renderItem={renderLibraryRow}
-          getItemLayout={(_, index) => ({
-            length: LIBRARY_ROW_HEIGHT,
-            offset: LIBRARY_ROW_HEIGHT * index,
-            index,
-          })}
-          initialNumToRender={10}
-          maxToRenderPerBatch={8}
-          windowSize={3}
-          removeClippedSubviews
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 12) + 96 }}
-          ListHeaderComponent={renderLibraryHeader}
-          ListEmptyComponent={
-            <View style={{ alignItems: 'center', paddingVertical: 32 }}>
-              {libraryReady ? (
-                <>
-                  <Text style={{ fontSize: 14, fontWeight: '700', color: tokens.textPrimary }}>
-                    No exercises match
-                  </Text>
-                  <Text style={{ fontSize: 12, marginTop: 4, color: tokens.textSecondary }}>
-                    Try a different search or filter.
-                  </Text>
-                </>
-              ) : (
-                <ActivityIndicator size="small" color={tokens.textSecondary} />
-              )}
-            </View>
-          }
-        />
-      ) : (
       <ScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={[
@@ -594,10 +420,7 @@ export const WorkoutScreen: React.FC = () => {
             )}
           </View>
         )}
-
-        {/* SECTION 3: EXERCISE LIBRARY (virtualized above) */}
       </ScrollView>
-      )}
 
       {/* Template Editor Modal */}
       {editingTemplate && (
@@ -673,7 +496,7 @@ export const WorkoutScreen: React.FC = () => {
                         ]}
                       >
                         <View style={styles.editorExInfo}>
-                          <ExerciseThumbnail name={ex?.name || 'Exercise'} category={ex?.category} size={34} />
+                          <ExerciseThumbnail name={ex?.name || 'Exercise'} size={34} />
                           <View style={styles.editorExText}>
                             <Text numberOfLines={1} style={[styles.editorExName, { color: tokens.textPrimary }]}>
                               {ex?.name || 'Exercise'}
@@ -811,66 +634,6 @@ export const WorkoutScreen: React.FC = () => {
         </BottomSheet>
       )}
 
-      {/* Exercise Detail in Library */}
-      {selectedExerciseForLibrary && (
-        <BottomSheet
-          isOpen={!!selectedExerciseForLibrary}
-          onClose={() => setSelectedExerciseForLibrary(null)}
-          title={selectedExerciseForLibrary.name}
-          size="md"
-        >
-          <View style={styles.modalContent}>
-            <View style={styles.exDetailGrid}>
-              <Card elevated style={styles.exDetailCard}>
-                <Text style={[styles.exDetailLabel, { color: tokens.textSecondary }]}>
-                  PRIMARY MUSCLE
-                </Text>
-                <Text style={[styles.exDetailValue, { color: tokens.textPrimary }]}>
-                  {selectedExerciseForLibrary.primaryMuscle}
-                </Text>
-              </Card>
-              <Card elevated style={styles.exDetailCard}>
-                <Text style={[styles.exDetailLabel, { color: tokens.textSecondary }]}>
-                  EQUIPMENT
-                </Text>
-                <Text style={[styles.exDetailValue, { color: tokens.textPrimary }]}>
-                  {selectedExerciseForLibrary.equipment}
-                </Text>
-              </Card>
-            </View>
-
-            {selectedExerciseForLibrary.secondaryMuscles.length > 0 && (
-              <Card elevated style={styles.exDetailSecondaryCard}>
-                <Text style={[styles.exDetailLabel, { color: tokens.textSecondary, marginBottom: 8 }]}>
-                  SECONDARY MUSCLES
-                </Text>
-                <View style={styles.tagList}>
-                  {selectedExerciseForLibrary.secondaryMuscles.map((m) => (
-                    <View key={m} style={[styles.tag, { backgroundColor: tokens.border }]}>
-                      <Text style={[styles.tagText, { color: tokens.textPrimary }]}>{m}</Text>
-                    </View>
-                  ))}
-                </View>
-              </Card>
-            )}
-
-            <Button
-              fullWidth
-              onPress={() => {
-                const ex = selectedExerciseForLibrary;
-                setSelectedExerciseForLibrary(null);
-                handleStartSession();
-              }}
-              icon={<Play size={14} color="#000000" />}
-              style={{ backgroundColor: '#22C55E', borderColor: '#22C55E' }}
-              textColor="#000000"
-            >
-              Start Workout With Exercise
-            </Button>
-          </View>
-        </BottomSheet>
-      )}
-
       {/* Exercise Picker Modal for Template Creation / Editing */}
       <ExercisePickerModal
         isOpen={exercisePickerOpen}
@@ -923,8 +686,7 @@ const styles = StyleSheet.create({
   tabContainer: {
     marginBottom: SPACING.lg,
   },
-  scrollContent: {
-  },
+  scrollContent: {},
   section: {
     flex: 1,
   },

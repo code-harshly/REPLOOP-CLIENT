@@ -1,10 +1,17 @@
 import { AppState, type AppStateStatus } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
 import { localDb } from '../db/localDb';
-import { apiUrl, authHeaders, isSyncConfigured } from '../lib/apiConfig';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { pushMutations, pullChanges } from './supabaseBackend';
-import type { SyncPushResponse, SyncPullResponse } from '../types';
+
+/** Hard ceiling on any single sync network call. */
+const SYNC_TIMEOUT_MS = 30000;
+/** Rows fetched per pull page. */
+const PULL_PAGE_SIZE = 500;
+/** Cap on pages per sync pass, so one sync cannot run unbounded. */
+const MAX_PULL_PAGES = 5;
+/** Mutations sent per push. */
+const PUSH_BATCH_SIZE = 200;
 
 export interface SyncStatus {
   isSyncing: boolean;
@@ -21,7 +28,6 @@ class SyncEngine {
   private retryTimer: any = null;
   private retryCount = 0;
   private lastError: string | null = null;
-  private netUnsub: (() => void) | null = null;
   private listeners: Set<(status: SyncStatus) => void> = new Set();
   private hasInitialized = false;
 
@@ -44,7 +50,7 @@ class SyncEngine {
 
     // Native connectivity changes (iOS/Android)
     try {
-      this.netUnsub = NetInfo.addEventListener((state) => {
+      NetInfo.addEventListener((state) => {
         if (state.isConnected) {
           this.triggerSync('netinfo_reconnected');
         } else {
@@ -183,12 +189,17 @@ class SyncEngine {
   }
 
   public async triggerSync(reason: string = 'manual'): Promise<{ success: boolean; syncedCount: number; message?: string }> {
-    // Cloud sync needs either Supabase (works on native + web, no extra URL)
-    // or the Express API base (web same-origin, or native with EXPO_PUBLIC_API_URL).
-    const useCloud = isSupabaseConfigured();
-    if (!useCloud && !isSyncConfigured()) {
+    // Supabase is the only sync backend (see src/sync/supabaseBackend.ts). The
+    // Express process holds the Gemini key for the AI Coach and serves no
+    // sync routes.
+    if (!isSupabaseConfigured()) {
       this.notify();
-      return { success: false, syncedCount: 0, message: 'Sync server not configured on this device. Set EXPO_PUBLIC_API_URL to your API (e.g. http://<laptop-LAN-IP>:3000) and restart. Data stays saved locally.' };
+      return {
+        success: false,
+        syncedCount: 0,
+        message:
+          'Cloud sync is not configured on this device. Set EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY, then restart. Your data stays saved locally.',
+      };
     }
 
     if (await this.checkOffline()) {
@@ -207,7 +218,6 @@ class SyncEngine {
       return { success: false, syncedCount: 0, message: 'Sync already in progress.' };
     }
 
-    // Nothing to do — still pull to catch remote changes
     this.isSyncing++;
     this.notify();
 
@@ -218,98 +228,53 @@ class SyncEngine {
       if (outbox.length > 0) {
         const batch = [...outbox]
           .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime())
-          .slice(0, 200);
-        if (useCloud) {
-          // Persistent cloud ledger (Supabase Postgres) — survives across
-          // logins, devices and days.
-          try {
-            const backendResults = await this.withTimeout(pushMutations(batch), 30000, 'push');
-            ackedIds = backendResults
-              .filter((r) => r.status === 'applied' || r.status === 'already_processed')
-              .map((r) => r.mutationId);
-            localDb.removeAckedMutations(ackedIds);
-            this.retryCount = 0;
-          } catch (e: any) {
-            if (e?.message === 'NO_SESSION') {
-              this.lastError = 'Session expired. Please sign in again.';
-              console.log('[sync] cloud push skipped: no live session');
-              return { success: false, syncedCount: 0, message: 'Session expired. Please sign in again.' };
-            }
-            this.lastError = String(e?.message || '').startsWith('TIMEOUT')
-              ? 'Sync timed out (poor connection). Will retry automatically.'
-              : e?.message || 'Cloud push failed.';
-            console.log('[sync] cloud push failed:', this.lastError);
-            localDb.noteSyncFailure();
-            this.retryCount++;
-            this.scheduleRetry(reason);
-          }
-        } else {
-          const res = await fetch(apiUrl('/v1/sync/push'), {
-            method: 'POST',
-            headers: authHeaders(),
-            body: JSON.stringify({ mutations: batch }),
-          });
-
-          if (res.status === 401) {
+          .slice(0, PUSH_BATCH_SIZE);
+        try {
+          const backendResults = await this.withTimeout(pushMutations(batch), SYNC_TIMEOUT_MS, 'push');
+          ackedIds = backendResults
+            .filter((r) => r.status === 'applied' || r.status === 'already_processed')
+            .map((r) => r.mutationId);
+          localDb.removeAckedMutations(ackedIds);
+          this.retryCount = 0;
+        } catch (e: any) {
+          if (e?.message === 'NO_SESSION') {
+            this.lastError = 'Session expired. Please sign in again.';
+            console.log('[sync] push skipped: no live session');
             return { success: false, syncedCount: 0, message: 'Session expired. Please sign in again.' };
           }
-
-          if (res.ok) {
-            const pushData: SyncPushResponse = await res.json();
-            ackedIds = pushData.results
-              .filter((r) => r.status === 'applied' || r.status === 'already_processed')
-              .map((r) => r.mutationId);
-            localDb.removeAckedMutations(ackedIds);
-            this.retryCount = 0;
-          } else {
-            localDb.noteSyncFailure();
-            this.retryCount++;
-            this.scheduleRetry(reason);
-          }
+          this.lastError = String(e?.message || '').startsWith('TIMEOUT')
+            ? 'Sync timed out (poor connection). Will retry automatically.'
+            : e?.message || 'Cloud push failed.';
+          console.log('[sync] push failed:', this.lastError);
+          localDb.noteSyncFailure();
+          this.retryCount++;
+          this.scheduleRetry(reason);
         }
       }
 
-      // 2. PULL SERVER CHANGES (paginated)
+      // 2. PULL SERVER CHANGES (paginated, 5 pages max)
       let nextCursor = cursor;
-      for (let page = 0; page < 5; page++) {
-        if (useCloud) {
-          try {
-            const pull = await this.withTimeout(pullChanges(nextCursor, 500), 30000, 'pull');
-            if (pull.rows.length > 0) {
-              localDb.applyPullRows(pull.rows);
-            }
-            nextCursor = pull.nextCursor;
-            localDb.setSyncResult(new Date().toISOString(), nextCursor);
-            if (!pull.hasMore) break;
-          } catch (e: any) {
-            if (e?.message === 'NO_SESSION') {
-              this.lastError = 'Session expired. Please sign in again.';
-              console.log('[sync] cloud pull skipped: no live session');
-              return { success: false, syncedCount: ackedIds.length, message: 'Session expired. Please sign in again.' };
-            }
-            this.lastError = String(e?.message || '').startsWith('TIMEOUT')
-              ? 'Sync timed out (poor connection). Will retry automatically.'
-              : e?.message || 'Cloud pull failed.';
-            console.log('[sync] cloud pull failed:', this.lastError);
-            break;
+      for (let page = 0; page < MAX_PULL_PAGES; page++) {
+        try {
+          const pull = await this.withTimeout(pullChanges(nextCursor, PULL_PAGE_SIZE), SYNC_TIMEOUT_MS, 'pull');
+          if (pull.rows.length > 0) {
+            localDb.applyPullRows(pull.rows);
           }
-          continue;
+          nextCursor = pull.nextCursor;
+          localDb.setSyncResult(new Date().toISOString(), nextCursor);
+          if (!pull.hasMore) break;
+        } catch (e: any) {
+          if (e?.message === 'NO_SESSION') {
+            this.lastError = 'Session expired. Please sign in again.';
+            console.log('[sync] pull skipped: no live session');
+            return { success: false, syncedCount: ackedIds.length, message: 'Session expired. Please sign in again.' };
+          }
+          this.lastError = String(e?.message || '').startsWith('TIMEOUT')
+            ? 'Sync timed out (poor connection). Will retry automatically.'
+            : e?.message || 'Cloud pull failed.';
+          console.log('[sync] pull failed:', this.lastError);
+          break;
         }
-        const pullRes = await fetch(apiUrl(`/v1/sync/pull?cursor=${nextCursor}&limit=500`), {
-          headers: authHeaders(),
-        });
-        if (pullRes.status === 401) {
-          return { success: false, syncedCount: ackedIds.length, message: 'Session expired. Please sign in again.' };
-        }
-        if (!pullRes.ok) break;
-        const pullData: SyncPullResponse = await pullRes.json();
-        if (pullData.rows && pullData.rows.length > 0) {
-          localDb.applyPullRows(pullData.rows);
-        }
-        nextCursor = pullData.nextCursor;
-        const now = new Date().toISOString();
-        localDb.setSyncResult(now, nextCursor);
-        if (!pullData.hasMore) break;
       }
 
       this.lastError = null;

@@ -100,6 +100,33 @@ export const DietOnboardingModal: React.FC<DietOnboardingModalProps> = ({ isOpen
           </View>
         </View>
 
+        {/* Sex and age both feed the Mifflin-St Jeor BMR term, so they have to
+            be adjustable here — otherwise the targets are always computed from
+            whatever the profile happened to default to. */}
+        <View style={styles.grid}>
+          <View style={styles.gridItem}>
+            <NumberInput
+              label="Age"
+              value={age}
+              onChange={setAge}
+              step={1}
+              min={13}
+              max={100}
+            />
+          </View>
+          <View style={styles.gridItem}>
+            <Text style={[styles.label, { color: tokens.textSecondary }]}>Sex</Text>
+            <SegmentedControl
+              options={[
+                { value: 'male', label: 'Male' },
+                { value: 'female', label: 'Female' },
+              ]}
+              value={sex}
+              onChange={setSex}
+            />
+          </View>
+        </View>
+
         <View style={styles.section}>
           <Text style={[styles.label, { color: tokens.textSecondary }]}>Activity Level</Text>
           <SegmentedControl

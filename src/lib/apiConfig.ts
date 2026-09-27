@@ -1,5 +1,11 @@
 import { Platform } from 'react-native';
 
+/**
+ * Config for the REPLOOP API server (the AI Coach proxy — see server.ts).
+ * Cloud sync does NOT use this; it talks to Supabase directly
+ * (src/sync/supabaseBackend.ts).
+ */
+
 let cachedToken: string | null = null;
 
 export function setAccessToken(token: string | null) {
@@ -10,9 +16,9 @@ export function getAccessToken(): string | null {
   return cachedToken;
 }
 
+/** Trailing slashes stripped so callers can always join with a leading '/'. */
 export function apiBase(): string {
-  const base = (process.env.EXPO_PUBLIC_API_URL || '').replace(/\/$/, '');
-  return base; // '' means same-origin (web dev): fetch('/v1/...')
+  return (process.env.EXPO_PUBLIC_API_URL || '').trim().replace(/\/$/, '');
 }
 
 export function apiUrl(path: string): string {
@@ -21,11 +27,14 @@ export function apiUrl(path: string): string {
 }
 
 /**
- * Relative '/v1/...' URLs only work on web (same-origin).
- * On native (Expo Go / builds) a configured EXPO_PUBLIC_API_URL is required —
- * otherwise any fetch would throw "invalid path specified in request URL".
+ * Whether the Coach endpoint is reachable.
+ *
+ * A relative '/v1/...' URL only resolves same-origin, which is never true in a
+ * native build — there, an absolute EXPO_PUBLIC_API_URL is required or fetch
+ * throws "invalid path specified in request URL". Web falls back to same-origin
+ * so `npm run api` + `expo start --web` works with no env var.
  */
-export function isSyncConfigured(): boolean {
+export function isApiConfigured(): boolean {
   if (apiBase()) return true;
   return Platform.OS === 'web';
 }

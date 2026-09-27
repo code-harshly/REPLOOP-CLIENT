@@ -5,7 +5,7 @@ import { User, Sex, FitnessGoal, ActivityLevel } from '../../types';
 import { localDb } from '../../db/localDb';
 import { syncEngine } from '../../sync/syncEngine';
 import { syncProfileToCloud } from '../auth/authService';
-import { calculateAge, kgToLb, lbToKg } from '../../lib/calc';
+import { calculateAge, kgToLb, lbToKg, validateDob } from '../../lib/calc';
 import {
   Screen,
   Card,
@@ -80,7 +80,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({ onBack }) => {
 
   if (!user) {
     return (
-      <Screen hasFloatingNav={false} style={{ paddingTop: 4 }}>
+      <Screen style={{ paddingTop: 4 }}>
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32 }}>
           <Text style={{ fontSize: 14, color: tokens.textSecondary }}>No profile found.</Text>
           <Button variant="secondary" onPress={onBack} style={{ marginTop: 16 }}>
@@ -145,7 +145,7 @@ const ProfileOverview: React.FC<{
   };
 
   return (
-    <Screen hasFloatingNav={false} style={{ paddingTop: 4 }}>
+    <Screen style={{ paddingTop: 4 }}>
       <ScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{ gap: SPACING.sectionGap, paddingBottom: 60, paddingTop: SPACING.md }}
@@ -465,13 +465,12 @@ const CompleteProfileForm: React.FC<{
       setError('Please enter your name.');
       return;
     }
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(dob.trim()) || isNaN(new Date(dob.trim()).getTime())) {
-      setError('Date of birth must be YYYY-MM-DD.');
-      return;
-    }
-    const age = calculateAge(dob.trim());
-    if (age < 13 || age > 120) {
-      setError('Age must be between 13 and 120.');
+    // Same validator as sign-up, so the age gate cannot be bypassed by editing
+    // the profile instead. It also rejects dates that parse but do not exist
+    // (e.g. 2020-02-31), which a bare regex would wave through.
+    const dobCheck = validateDob(dob);
+    if (!dobCheck.ok) {
+      setError(dobCheck.error);
       return;
     }
     if (!fitnessGoal) {
@@ -499,7 +498,7 @@ const CompleteProfileForm: React.FC<{
   };
 
   return (
-    <Screen hasFloatingNav={false} style={{ paddingTop: 4 }}>
+    <Screen style={{ paddingTop: 4 }}>
       <ScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{ gap: SPACING.sectionGap, paddingBottom: 60, paddingTop: SPACING.md }}

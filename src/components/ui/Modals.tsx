@@ -7,8 +7,7 @@ import {
   ScrollView,
   StyleSheet,
   Dimensions,
-  StyleProp,
-  ViewStyle,
+  useWindowDimensions,
   DimensionValue,
   Animated,
   PanResponder,
@@ -23,7 +22,6 @@ const ENTRY_SPRING = { damping: 28, stiffness: 260, useNativeDriver: true };
 const EXIT_DURATION = 220;
 const DISMISS_DISTANCE = 120;
 const DISMISS_VELOCITY = 800;
-const BACKDROP_OPACITY = 0.6;
 
 export const BottomSheet: React.FC<{
   isOpen: boolean;
@@ -131,9 +129,11 @@ export const BottomSheet: React.FC<{
     })
   ).current;
 
+  // Animates the scrim token's own alpha (1 -> 0). Previously this multiplied a
+  // separate constant against an opaque fill, which double-counted the alpha.
   const backdropOpacity = translateY.interpolate({
     inputRange: [0, targetHeight],
-    outputRange: [BACKDROP_OPACITY, 0],
+    outputRange: [1, 0],
     extrapolate: 'clamp',
   });
 
@@ -147,7 +147,9 @@ export const BottomSheet: React.FC<{
       onRequestClose={requestClose}
     >
       <View style={styles.overlay}>
-        <Animated.View style={[styles.backdrop, { opacity: backdropOpacity }]}>
+        <Animated.View
+          style={[styles.backdrop, { backgroundColor: tokens.scrim, opacity: backdropOpacity }]}
+        >
           <Pressable
             style={StyleSheet.absoluteFill}
             onPress={requestClose}
@@ -258,7 +260,7 @@ export const Dialog: React.FC<{
       onRequestClose={onClose}
     >
       <View style={styles.overlayCentered}>
-        <Pressable style={styles.backdrop} onPress={onClose} />
+        <Pressable style={[styles.backdrop, { backgroundColor: tokens.scrim }]} onPress={onClose} />
         <View
           style={[
             styles.dialogContainer,
@@ -332,15 +334,48 @@ export const Dialog: React.FC<{
 export const AnchoredMenu: React.FC<{
   isOpen: boolean;
   onClose: () => void;
-  anchorRef?: any;
+  anchorRef?: React.RefObject<any>;
   items: {
     label: string;
     icon?: React.ReactNode;
     onPress: () => void;
     destructive?: boolean;
   }[];
-}> = ({ isOpen, onClose, items }) => {
+}> = ({ isOpen, onClose, items, anchorRef }) => {
   const { tokens } = useTheme();
+  const { width: windowWidth } = useWindowDimensions();
+
+  // anchorRef was accepted but never read, so the menu ignored its trigger and
+  // always appeared at the same hardcoded spot regardless of where it was
+  // opened from.
+  //
+  // Coordinates here are `measureInWindow` values: measured from the window's
+  // top-left. The `top` style is also measured from the top, so anchorBottom
+  // maps across directly. `right` is NOT — it is an inset from the parent's
+  // right edge, so it has to be converted.
+  const [anchor, setAnchor] = useState<{ right: number; bottom: number } | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setAnchor(null);
+      return;
+    }
+    const node = anchorRef?.current;
+    if (!node?.measureInWindow) return;
+    node.measureInWindow((x: number, y: number, w: number, h: number) => {
+      setAnchor({ right: x + w, bottom: y + h });
+    });
+  }, [isOpen, anchorRef]);
+
+  // Fall back to the top-right corner if the anchor cannot be measured.
+  const MENU_W = 192;
+  const GAP = 8;
+  // Convert the anchor's right edge (from the left) into an inset from the right,
+  // then keep the menu on screen.
+  const right = anchor
+    ? Math.max(GAP, Math.min(windowWidth - anchor.right, windowWidth - MENU_W - GAP))
+    : windowWidth - MENU_W - 24;
+  const top = anchor ? anchor.bottom + GAP : 64;
 
   return (
     <Modal
@@ -350,13 +385,15 @@ export const AnchoredMenu: React.FC<{
       onRequestClose={onClose}
     >
       <View style={styles.overlay}>
-        <Pressable style={styles.backdrop} onPress={onClose} />
+        <Pressable style={[styles.backdrop, { backgroundColor: tokens.scrim }]} onPress={onClose} />
         <View
           style={[
             styles.anchoredMenuContainer,
             {
               backgroundColor: tokens.surface,
               borderColor: tokens.border,
+              right,
+              top,
             },
           ]}
         >
@@ -404,9 +441,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     padding: 16,
   },
+  // Fill is supplied per-theme via tokens.scrim. An opaque fill here would hide
+  // the screen behind the overlay outright rather than dimming it.
   backdrop: {
     ...StyleSheet.absoluteFill,
-    backgroundColor: '#000000',
   },
   bottomSheetContainer: {
     width: '100%',
@@ -490,8 +528,7 @@ const styles = StyleSheet.create({
   },
   anchoredMenuContainer: {
     position: 'absolute',
-    top: 64,
-    right: 24,
+    // top / right are computed from the measured anchor.
     width: 192,
     borderRadius: 20,
     borderWidth: 1,

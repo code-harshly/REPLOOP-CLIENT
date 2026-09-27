@@ -236,7 +236,7 @@ export const WorkoutPreviewModal: React.FC<WorkoutPreviewModalProps> = ({
                       }}
                       style={[
                         styles.dropdownItem,
-                        { backgroundColor: selectedDay === w.day ? tokens.surface : 'transparent' }
+                        { backgroundColor: selectedDay === w.day ? tokens.surfaceElevated : 'transparent' }
                       ]}
                     >
                       <Text style={[styles.dropdownItemText, { color: selectedDay === w.day ? tokens.accent : tokens.textPrimary }]}>
@@ -354,9 +354,9 @@ export const WorkoutPreviewModal: React.FC<WorkoutPreviewModalProps> = ({
                           {ex?.name || 'Exercise'}
                         </Text>
                         {overloadHint && (
-                          <View style={[styles.overloadBadge, { backgroundColor: tokens.surface, borderColor: tokens.success, borderWidth: 1 }]}>
-                            <ArrowUp size={10} color={tokens.success} />
-                            <Text style={[styles.overloadText, { color: tokens.success }]}>{overloadHint}</Text>
+                          <View style={[styles.overloadBadge, { backgroundColor: tokens.surfaceElevated, borderColor: tokens.border, borderWidth: 1 }]}>
+                            <ArrowUp size={10} color={tokens.textSecondary} />
+                            <Text style={[styles.overloadText, { color: tokens.textSecondary }]}>{overloadHint}</Text>
                           </View>
                         )}
                       </View>
@@ -364,7 +364,7 @@ export const WorkoutPreviewModal: React.FC<WorkoutPreviewModalProps> = ({
                       <View style={styles.exerciseItemRight}>
                         <Text style={[styles.setsCount, { color: tokens.textSecondary }]}>{te.plannedSets || 3} sets</Text>
                         <Pressable onPress={() => handleRemoveExercise(index)} style={styles.removeBtn}>
-                          <Trash2 size={16} color="#EF4444" />
+                          <Trash2 size={16} color={tokens.destructive} />
                         </Pressable>
                       </View>
                     </View>
@@ -409,13 +409,14 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: 20,
     paddingTop: 8,
+    zIndex: 100,
   },
   headerLeft: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    zIndex: 50,
+    zIndex: 100,
   },
   headerTitle: {
     fontSize: 22,
@@ -442,6 +443,8 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     borderWidth: 1,
     paddingVertical: 4,
+    zIndex: 100,
+    elevation: 10,
   },
   dropdownItem: {
     flexDirection: 'row',

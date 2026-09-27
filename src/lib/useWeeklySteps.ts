@@ -98,13 +98,17 @@ export function useWeeklySteps() {
         baseTodayRef.current = days[days.length - 1].steps;
 
         // Live foreground updates (session-relative on both platforms).
+        // Throttled: pedometer can fire in bursts while walking; skip identical
+        // totals so we don't re-render + persist on every callback.
         try {
           subscription = Pedometer.watchStepCount((result) => {
             if (!mounted) return;
             const total = baseTodayRef.current + (result?.steps ?? 0);
-            setWeeklySteps((prev) =>
-              prev.map((d, i) => (i === prev.length - 1 ? { ...d, steps: total } : d))
-            );
+            setWeeklySteps((prev) => {
+              const last = prev[prev.length - 1];
+              if (last && last.steps === total) return prev;
+              return prev.map((d, i) => (i === prev.length - 1 ? { ...d, steps: total } : d));
+            });
           });
           setIsLive(true);
         } catch {
@@ -128,12 +132,21 @@ export function useWeeklySteps() {
   }, []);
 
   // Persist buckets so Android keeps accumulated history across restarts.
+  // Debounced: step callbacks arrive in bursts — persist at most once per 5s
+  // instead of an AsyncStorage write on every render.
+  const persistTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
-    const map: Record<string, number> = {};
-    weeklySteps.forEach((d) => {
-      map[d.date] = d.steps;
-    });
-    safeStorage.setItem(STEPS_KEY, JSON.stringify(map)).catch(() => {});
+    if (persistTimer.current) clearTimeout(persistTimer.current);
+    persistTimer.current = setTimeout(() => {
+      const map: Record<string, number> = {};
+      weeklySteps.forEach((d) => {
+        map[d.date] = d.steps;
+      });
+      safeStorage.setItem(STEPS_KEY, JSON.stringify(map)).catch(() => {});
+    }, 5000);
+    return () => {
+      if (persistTimer.current) clearTimeout(persistTimer.current);
+    };
   }, [weeklySteps]);
 
   const todaySteps = weeklySteps.length > 0 ? weeklySteps[weeklySteps.length - 1].steps : 0;

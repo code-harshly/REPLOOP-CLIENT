@@ -1,5 +1,6 @@
 import React from 'react';
-import { View, Text, Pressable, StyleSheet, Animated, LayoutChangeEvent, Image } from 'react-native';
+import { View, Text, Pressable, StyleSheet, Animated, LayoutChangeEvent } from 'react-native';
+import { Image as ExpoImage } from 'expo-image';
 import { Home, Dumbbell, UtensilsCrossed, Compass } from 'lucide-react-native';
 import { useTheme } from '../../theme/tokens';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -18,6 +19,13 @@ const INDICATOR_SIZE = 38;
 const INDICATOR_TOP = 6;
 const PILL_PADDING_H = 8;
 
+const TABS: { id: TabId; label: string; icon: React.ComponentType<{ size?: number; color?: string }> }[] = [
+  { id: 'home', label: 'Home', icon: Home },
+  { id: 'workout', label: 'Workout', icon: Dumbbell },
+  { id: 'diet', label: 'Diet', icon: UtensilsCrossed },
+  { id: 'coach', label: 'Coach', icon: Compass },
+];
+
 export const FloatingNav: React.FC<FloatingNavProps> = ({
   currentTab,
   onSelectTab,
@@ -27,32 +35,24 @@ export const FloatingNav: React.FC<FloatingNavProps> = ({
   const { tokens, resolvedMode } = useTheme();
   const insets = useSafeAreaInsets();
 
-  if (!visible) return null;
-
-  const tabs: {
-    id: TabId;
-    label: string;
-    icon: React.ComponentType<{ size?: number; color?: string }>;
-  }[] = [
-    { id: 'home', label: 'Home', icon: Home },
-    { id: 'workout', label: 'Workout', icon: Dumbbell },
-    { id: 'diet', label: 'Diet', icon: UtensilsCrossed },
-    { id: 'coach', label: 'Coach', icon: Compass },
-  ];
-
+  // Every hook below must run on every render, including while hidden — an
+  // early `return null` above them changes the hook count when `visible`
+  // flips (e.g. opening an overlay, or starting a workout) and React throws.
   const [pillWidth, setPillWidth] = React.useState(0);
   const [tabOffsets, setTabOffsets] = React.useState<{ [key: number]: number }>({});
   const indicatorX = React.useRef(new Animated.Value(0)).current;
   const isFirstRender = React.useRef(true);
 
-  const handleTabLayout = (index: number, e: LayoutChangeEvent) => {
+  const tabs = TABS;
+
+  const handleTabLayout = React.useCallback((index: number, e: LayoutChangeEvent) => {
     const { x, width } = e.nativeEvent.layout;
     const target = Math.round(x + (width - INDICATOR_SIZE) / 2);
     setTabOffsets((prev) => {
       if (prev[index] === target) return prev;
       return { ...prev, [index]: target };
     });
-  };
+  }, []);
 
   React.useEffect(() => {
     const tabIndex = tabs.findIndex((t) => t.id === currentTab);
@@ -73,15 +73,18 @@ export const FloatingNav: React.FC<FloatingNavProps> = ({
       indicatorX.setValue(targetX);
       isFirstRender.current = false;
     } else {
-      Animated.spring(indicatorX, {
+      // Timing (not spring) on Android: fixed 180ms, no physics overshoot,
+      // cheaper while the target tab is mounting on the JS thread.
+      indicatorX.stopAnimation();
+      Animated.timing(indicatorX, {
         toValue: targetX,
-        damping: 20,
-        stiffness: 220,
-        mass: 0.5,
+        duration: 180,
         useNativeDriver: true,
       }).start();
     }
   }, [currentTab, pillWidth, tabOffsets]);
+
+  if (!visible) return null;
 
   return (
     <View
@@ -179,10 +182,10 @@ export const FloatingNav: React.FC<FloatingNavProps> = ({
               },
             ]}
           >
-            <Image
+            <ExpoImage
               source={require('../../../assets/splash.png')}
               style={{ width: 28, height: 28, borderRadius: 14 }}
-              resizeMode="contain"
+              contentFit="contain"
               accessibilityLabel="REPLOOP AI"
             />
           </View>

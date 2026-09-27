@@ -10,7 +10,7 @@ import {
 } from 'react-native';
 import { useTheme } from '../../theme/tokens';
 import { localDb, generateId } from '../../db/localDb';
-import { WorkoutSession, LoggedSet, WorkoutTemplate, Exercise } from '../../types';
+import { WorkoutSession, LoggedSet, Exercise } from '../../types';
 import { EXERCISE_LIBRARY } from '../../data/exercises';
 import { BottomSheet } from '../../components/ui/Modals';
 import { SegmentedControl } from '../../components/ui/BasicComponents';
@@ -24,16 +24,11 @@ import {
   X,
   Trophy,
   TrendingUp,
-  ChevronRight,
-  Flame,
-  Award,
   Sparkles,
   Footprints,
 } from 'lucide-react-native';
 import { kgToLb, lbToKg } from '../../lib/calc';
 import { useWeeklySteps } from '../../lib/useWeeklySteps';
-
-const { width } = Dimensions.get('window');
 
 interface MuscleGroupPR {
   groupId: string;
@@ -68,7 +63,6 @@ export const MuscleAnalysisScreen: React.FC<MuscleAnalysisScreenProps> = ({ onBa
   const [user, setUser] = useState(localDb.getUser());
   const [sessions, setSessions] = useState<WorkoutSession[]>([]);
   const [allSets, setAllSets] = useState<LoggedSet[]>([]);
-  const [templates, setTemplates] = useState<WorkoutTemplate[]>([]);
 
   // Modals / interactions
   const [selectedWorkoutModal, setSelectedWorkoutModal] = useState<string | null>(null);
@@ -102,13 +96,11 @@ export const MuscleAnalysisScreen: React.FC<MuscleAnalysisScreenProps> = ({ onBa
     syncUserUnit(u);
     setSessions(localDb.getSessions());
     setAllSets(localDb.getSets());
-    setTemplates(localDb.getTemplates());
 
     const unsub = localDb.subscribe(() => {
       syncUserUnit(localDb.getUser());
       setSessions(localDb.getSessions());
       setAllSets(localDb.getSets());
-      setTemplates(localDb.getTemplates());
     });
     return unsub;
   }, []);
