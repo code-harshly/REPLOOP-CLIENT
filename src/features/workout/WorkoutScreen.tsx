@@ -15,8 +15,11 @@ import {
   LoggedSet,
   Exercise,
   TemplateExercise,
+  CoachClientLink,
 } from '../../types';
+import { isLinkLive } from '../../types';
 import { localDb, generateId } from '../../db/localDb';
+import { fetchMyLinks } from '../mycoach/myCoachService';
 import { EXERCISE_LIBRARY } from '../../data/exercises';
 import {
   Button,
@@ -37,12 +40,42 @@ import {
   Dumbbell,
 } from 'lucide-react-native';
 import { ActiveWorkoutView } from './ActiveWorkoutView';
+import { formatPrescription, buildPlannedSets } from './prescription';
 import { ExercisePickerModal } from './ExercisePickerModal';
 import { ExerciseThumbnail } from './ExerciseThumbnail';
 
 /** Templates assigned by the coach (synced rows stamped with assignedBy). */
 export function getAssignedTemplates(templates: WorkoutTemplate[]): WorkoutTemplate[] {
   return templates.filter((t) => t.assignedBy && !t.deletedAt);
+}
+
+/**
+ * Coach tab visibility: only programs stamped by a currently-linked (live)
+ * coach. Pass null when pairings have never been fetched (offline / fresh) —
+ * then nothing is hidden so synced programs are never lost behind an
+ * unknown link state. Stale stamps from old test shares stay in the store
+ * but are hidden once links are known.
+ */
+export function getVisibleAssignedTemplates(
+  templates: WorkoutTemplate[],
+  liveCoachIds: Set<string> | null
+): WorkoutTemplate[] {
+  const assigned = getAssignedTemplates(templates);
+  if (liveCoachIds === null) return assigned;
+  return assigned.filter((t) => t.assignedBy && liveCoachIds.has(t.assignedBy));
+}
+
+/** Live coach ids from the cached pairing mirror (null = never fetched). */
+export function getLiveLinkedCoachIds(
+  links: Pick<CoachClientLink, 'coachId' | 'status' | 'expiresAt'>[],
+  fetchedAt: string | null
+): Set<string> | null {
+  if (!fetchedAt) return null;
+  const ids = new Set<string>();
+  for (const l of links) {
+    if (isLinkLive(l)) ids.add(l.coachId);
+  }
+  return ids;
 }
 
 export const WorkoutScreen: React.FC = () => {
@@ -62,12 +95,20 @@ export const WorkoutScreen: React.FC = () => {
   const [sessions, setSessions] = useState<WorkoutSession[]>(() => localDb.getSessions());
   const [allSets, setAllSets] = useState<LoggedSet[]>(() => localDb.getSets());
   const [activeSession, setActiveSession] = useState<WorkoutSession | null>(null);
+  const [linkedCoaches, setLinkedCoaches] = useState(() => localDb.getLinkedCoaches());
+  const [coachLinksFetchedAt, setCoachLinksFetchedAt] = useState<string | null>(() => localDb.getCoachLinksFetchedAt());
 
-  // Templates assigned by the coach (synced rows stamped with assignedBy).
+  // Coach programs: only rows stamped by a currently-linked (live) coach.
+  // While pairings have never been fetched (offline/fresh), nothing is
+  // hidden so synced programs are never lost behind an unknown link state.
   const assignedTemplates = useMemo(
-    () => getAssignedTemplates(templates),
-    [templates]
+    () => getVisibleAssignedTemplates(
+      templates,
+      getLiveLinkedCoachIds(linkedCoaches, coachLinksFetchedAt)
+    ),
+    [templates, linkedCoaches, coachLinksFetchedAt]
   );
+  const hasLiveCoach = (getLiveLinkedCoachIds(linkedCoaches, coachLinksFetchedAt)?.size ?? 0) > 0;
 
   // Active Session Timer
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
@@ -90,6 +131,8 @@ export const WorkoutScreen: React.FC = () => {
     setSessions(localDb.getSessions());
     setAllSets(localDb.getSets());
     setActiveSession(localDb.getActiveSession());
+    setLinkedCoaches(localDb.getLinkedCoaches());
+    setCoachLinksFetchedAt(localDb.getCoachLinksFetchedAt());
   };
 
   useEffect(() => {
@@ -98,6 +141,21 @@ export const WorkoutScreen: React.FC = () => {
       reloadData();
     });
     return unsub;
+  }, []);
+
+  // One-time best-effort pairing refresh: MyCoachScreen is the writer, but if
+  // the user never opens it the link cache stays unknown and stale stamps
+  // stay visible. Failures (offline) are ignored — the cache still applies.
+  useEffect(() => {
+    if (localDb.getCoachLinksFetchedAt() !== null) return;
+    let cancelled = false;
+    void fetchMyLinks()
+      .then((rows) => {
+        if (cancelled) return;
+        localDb.setLinkedCoaches(rows);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
   }, []);
 
   // Elapsed timer for active session
@@ -138,6 +196,32 @@ export const WorkoutScreen: React.FC = () => {
     };
 
     localDb.upsertSession(session);
+    // Pre-expand the session: performed exercises reopen with their last
+    // performance (same set count, previous weights/reps); new ones use the
+    // prescription (blank where unassigned). Nothing counts as logged until
+    // the athlete checks it off.
+    if (template) {
+      const historyByExercise = new Map<string, LoggedSet[]>();
+      const done = localDb
+        .getSessions()
+        .filter((s) => s.status === 'completed')
+        .sort((a, b) => new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime());
+      for (const te of template.exercises || []) {
+        if (historyByExercise.has(te.exerciseId)) continue;
+        for (const s of done) {
+          const rows = localDb
+            .getSets()
+            .filter((st) => st.sessionId === s.id && st.exerciseId === te.exerciseId && !st.deletedAt);
+          if (rows.length > 0) {
+            historyByExercise.set(te.exerciseId, rows);
+            break;
+          }
+        }
+      }
+      for (const set of buildPlannedSets(template, session.userId, session.id, now, undefined, historyByExercise)) {
+        localDb.upsertSet(set);
+      }
+    }
     setActiveSession(session);
     setIsWorkoutPreviewOpen(false);
   };
@@ -339,11 +423,13 @@ export const WorkoutScreen: React.FC = () => {
                         const ex = EXERCISE_LIBRARY.find((e) => e.id === te.exerciseId);
                         return (
                           <View key={te.id || idx} style={styles.templateExerciseRow}>
-                            <Text numberOfLines={1} style={[styles.templateExerciseName, { color: tokens.textSecondary }]}>
-                              {ex?.name || 'Exercise'}
-                            </Text>
+                            <View style={{ flex: 1, marginRight: 8 }}>
+                              <Text numberOfLines={1} style={[styles.templateExerciseName, { color: tokens.textSecondary }]}>
+                                {ex?.name || 'Exercise'}
+                              </Text>
+                            </View>
                             <Text style={[styles.templateExerciseSets, { color: tokens.textSecondary }]}>
-                              {te.plannedSets} sets
+                              {formatPrescription(te)}
                             </Text>
                           </View>
                         );
@@ -378,10 +464,12 @@ export const WorkoutScreen: React.FC = () => {
             {assignedTemplates.length === 0 ? (
               <Card style={styles.emptyCard}>
                 <Text style={[styles.emptyTitle, { color: tokens.textPrimary }]}>
-                  No coach programs yet
+                  {hasLiveCoach ? 'No programs from your coach yet' : 'No coach programs yet'}
                 </Text>
                 <Text style={[styles.emptySubtitle, { color: tokens.textSecondary }]}>
-                  Pair with a coach to get training plans here.
+                  {hasLiveCoach
+                    ? 'Your coach has not assigned any workouts. New programs appear here automatically.'
+                    : 'Pair with a coach to get training plans here.'}
                 </Text>
               </Card>
             ) : (
@@ -420,11 +508,13 @@ export const WorkoutScreen: React.FC = () => {
                         const ex = EXERCISE_LIBRARY.find((e) => e.id === te.exerciseId);
                         return (
                           <View key={te.id || idx} style={styles.templateExerciseRow}>
-                            <Text numberOfLines={1} style={[styles.templateExerciseName, { color: tokens.textSecondary }]}>
-                              {ex?.name || 'Exercise'}
-                            </Text>
+                            <View style={{ flex: 1, marginRight: 8 }}>
+                              <Text numberOfLines={1} style={[styles.templateExerciseName, { color: tokens.textSecondary }]}>
+                                {ex?.name || 'Exercise'}
+                              </Text>
+                            </View>
                             <Text style={[styles.templateExerciseSets, { color: tokens.textSecondary }]}>
-                              {te.plannedSets} sets
+                              {formatPrescription(te)}
                             </Text>
                           </View>
                         );

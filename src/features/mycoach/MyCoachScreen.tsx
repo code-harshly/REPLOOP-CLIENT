@@ -55,6 +55,9 @@ export const MyCoachScreen: React.FC<MyCoachScreenProps> = ({ onBack, onOpenChat
     try {
       const rows = await fetchMyLinks();
       setLinks(rows);
+      // Mirror pairings into the offline store so the Workout Coach tab can
+      // filter programs to currently-linked coaches without a network call.
+      localDb.setLinkedCoaches(rows);
       const ids = [...new Set(rows.map((r) => r.coachId))];
       const entries = await Promise.all(
         ids.map(async (id) => [id, await fetchCoachCard(id).catch(() => null)] as const)

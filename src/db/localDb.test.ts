@@ -475,3 +475,119 @@ describe('water logging', () => {
     expect(localDb.getWaterTotal('2026-03-10')).toBe(0);
   });
 });
+
+describe('linked coach pairings cache', () => {  const FUTURE = '2999-01-01T00:00:00.000Z';
+
+  it('starts unknown (never fetched)', async () => {
+    await localDb.wipe();
+    expect(localDb.getLinkedCoaches()).toEqual([]);
+    expect(localDb.getCoachLinksFetchedAt()).toBeNull();
+  });
+
+  it('persists links and marks them fetched without touching the sync outbox', async () => {
+    localDb.setUser(makeUser('u1', 'Alex'));
+    // Drain the user upsert mutation so only link writes could add more.
+    localDb.removeAckedMutations(localDb.getOutbox().map((m) => m.mutationId));
+
+    localDb.setLinkedCoaches([{ coachId: 'coach-9', status: 'active', expiresAt: FUTURE }]);
+    await localDb.flush();
+
+    expect(localDb.getLinkedCoaches()).toEqual([
+      { coachId: 'coach-9', status: 'active', expiresAt: FUTURE },
+    ]);
+    expect(localDb.getCoachLinksFetchedAt()).not.toBeNull();
+    expect(localDb.getOutbox()).toHaveLength(0);
+
+    const persisted = await readPersisted('u1');
+    expect(persisted.linkedCoaches).toEqual([
+      { coachId: 'coach-9', status: 'active', expiresAt: FUTURE },
+    ]);
+  });
+
+  it('fills defaults when hydrating a blob written before the cache existed', async () => {
+    const legacy: any = {
+      user: makeUser('u8', 'Old'),
+      templates: [],
+      sessions: [],
+      sets: [],
+      outbox: [],
+    };
+    await AsyncStorage.setItem(keyFor('u8'), JSON.stringify(legacy));
+
+    await localDb.switchUser('u8');
+
+    expect(localDb.getLinkedCoaches()).toEqual([]);
+    expect(localDb.getCoachLinksFetchedAt()).toBeNull();
+  });
+
+  it('does not leak one account links into another', async () => {
+    localDb.setUser(makeUser('u1', 'Alex'));
+    localDb.setLinkedCoaches([{ coachId: 'coach-9', status: 'active', expiresAt: FUTURE }]);
+    await localDb.flush();
+
+    await localDb.switchUser('u2');
+
+    expect(localDb.getLinkedCoaches()).toEqual([]);
+    expect(localDb.getCoachLinksFetchedAt()).toBeNull();
+  });
+});
+
+describe('body measurements (coach weight graph)', () => {
+  it('records a point when the profile weight changes', () => {
+    localDb.setUser(makeUser('u1', 'Alex'));
+    expect(localDb.getBodyMeasurements()).toHaveLength(1);
+    expect(localDb.getBodyMeasurements()[0].weightKg).toBe(80);
+
+    localDb.setUser({ ...makeUser('u1', 'Alex'), weightKg: 81 });
+    const rows = localDb.getBodyMeasurements();
+    // Same day: stable id, updated in place — no duplicate points.
+    expect(rows).toHaveLength(1);
+    expect(rows[0].weightKg).toBe(81);
+  });
+
+  it('records nothing when the weight is unchanged', () => {
+    localDb.setUser(makeUser('u1', 'Alex'));
+    localDb.removeAckedMutations(localDb.getOutbox().map((m) => m.mutationId));
+    localDb.setUser(makeUser('u1', 'Alex'));
+    expect(localDb.getBodyMeasurements()).toHaveLength(1);
+    expect(localDb.getOutbox().filter((m) => m.entity === 'bodyMeasurement')).toHaveLength(0);
+  });
+
+  it('moves the profile weight so Profile and analysis screens follow', () => {
+    localDb.setUser(makeUser('u1', 'Alex'));
+    localDb.recordBodyWeight(82);
+    expect(localDb.getUser()?.weightKg).toBe(82);
+    expect(localDb.getBodyMeasurements()[0].weightKg).toBe(82);
+    // Both rows queued for sync.
+    const entities = localDb.getOutbox().map((m) => m.entity);
+    expect(entities).toContain('bodyMeasurement');
+    expect(entities).toContain('user');
+  });
+
+  it('backfilling a past day leaves the current profile weight alone', () => {
+    localDb.setUser(makeUser('u1', 'Alex'));
+    localDb.recordBodyWeight(70, '2020-01-01');
+    expect(localDb.getUser()?.weightKg).toBe(80);
+    expect(localDb.getBodyMeasurements().find((m) => m.date === '2020-01-01')?.weightKg).toBe(70);
+  });
+
+  it('queues the measurement for sync', () => {
+    localDb.setUser(makeUser('u1', 'Alex'));
+    const queued = localDb.getOutbox().filter((m) => m.entity === 'bodyMeasurement');
+    expect(queued).toHaveLength(1);
+    expect(queued[0].op).toBe('upsert');
+  });
+
+  it('merges pulled measurements with last-write-wins', () => {
+    localDb.setUser(makeUser('u1', 'Alex'));
+    const local = localDb.getBodyMeasurements()[0];
+    localDb.applyPullRows([
+      { entity: 'bodyMeasurement', data: { ...local, weightKg: 79, updatedAt: '2000-01-01T00:00:00.000Z' }, serverSeq: 1, deletedAt: null },
+    ]);
+    expect(localDb.getBodyMeasurements()[0].weightKg).toBe(80);
+    localDb.applyPullRows([
+      { entity: 'bodyMeasurement', data: { id: 'bm_u1_2026-01-02', userId: 'u1', date: '2026-01-02', weightKg: 78, createdAt: '2026-01-02T00:00:00.000Z', updatedAt: '2026-01-02T00:00:00.000Z' }, serverSeq: 2, deletedAt: null },
+    ]);
+    expect(localDb.getBodyMeasurements()).toHaveLength(2);
+  });
+});

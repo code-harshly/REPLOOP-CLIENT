@@ -1,0 +1,118 @@
+import { buildPlannedSets, formatPrescription } from './prescription';
+import type { LoggedSet, TemplateExercise, WorkoutTemplate } from '../../types';
+
+const te = (over: Partial<TemplateExercise> = {}): TemplateExercise => ({
+  id: 'te_1',
+  templateId: 'tmpl_1',
+  exerciseId: 'ex_bb_bench',
+  plannedSets: 4,
+  sortOrder: 0,
+  ...over,
+});
+
+describe('formatPrescription', () => {
+  it('formats sets only when nothing else is set', () => {
+    expect(formatPrescription(te())).toBe('4 sets');
+  });
+
+  it('adds reps and weight when prescribed', () => {
+    expect(formatPrescription(te({ plannedReps: 8, plannedWeightKg: 60 }))).toBe('4 sets × 8 @ 60 kg');
+  });
+
+  it('omits missing pieces without undefined leaking through', () => {
+    expect(formatPrescription(te({ plannedWeightKg: 60 }))).toBe('4 sets @ 60 kg');
+    expect(formatPrescription(te({ plannedReps: 10 }))).toBe('4 sets × 10');
+  });
+
+  it('falls back to 3 sets when unset', () => {
+    expect(formatPrescription(te({ plannedSets: 0 } as Partial<TemplateExercise>))).toBe('3 sets');
+  });
+});
+
+describe('buildPlannedSets', () => {
+  const now = '2026-09-28T10:00:00.000Z';
+  let n = 0;
+  const makeId = () => `test_${n++}`;
+  const tmpl = (exercises: TemplateExercise[]): WorkoutTemplate => ({
+    id: 'tmpl_1',
+    userId: 'u1',
+    name: 'Push',
+    sortOrder: 0,
+    exercises,
+    createdAt: now,
+    updatedAt: now,
+  });
+
+  it('expands each template exercise into its planned sets, pre-filled', () => {
+    const sets = buildPlannedSets(
+      tmpl([
+        { id: 'te_1', templateId: 'tmpl_1', exerciseId: 'ex_a', plannedSets: 2, plannedReps: 8, plannedWeightKg: 60, sortOrder: 0 },
+        { id: 'te_2', templateId: 'tmpl_1', exerciseId: 'ex_b', plannedSets: 1, sortOrder: 1 },
+      ]),
+      'u1',
+      's1',
+      now,
+      makeId
+    );
+    expect(sets).toHaveLength(3);
+    expect(sets[0]).toMatchObject({ sessionId: 's1', exerciseId: 'ex_a', setIndex: 1, weightKg: 60, reps: 8, type: 'working', completed: false });
+    expect(sets[1]).toMatchObject({ exerciseId: 'ex_a', setIndex: 2, weightKg: 60, reps: 8 });
+    // Unprescribed reps/weight stay 0 (rendered as empty fields).
+    expect(sets[2]).toMatchObject({ exerciseId: 'ex_b', setIndex: 1, weightKg: 0, reps: 0 });
+    expect(new Set(sets.map((s) => s.id)).size).toBe(3);
+  });
+
+  it('returns empty for a template with no exercises', () => {
+    expect(buildPlannedSets(tmpl([]), 'u1', 's1', now, makeId)).toEqual([]);
+  });
+
+  it('expands performed exercises with last count and previous values', () => {
+    const old = (id: string, setIndex: number, weightKg: number, reps: number): LoggedSet => ({
+      id, userId: 'u1', sessionId: 's0', exerciseId: 'ex_a', setIndex,
+      weightKg, reps, type: 'working', completed: true,
+      performedAt: now, createdAt: now, updatedAt: now,
+    });
+    const history = new Map<string, LoggedSet[]>([
+      ['ex_a', [old('old_1', 1, 70, 6), old('old_2', 2, 70, 5)]],
+    ]);
+    const sets = buildPlannedSets(
+      tmpl([
+        { id: 'te_1', templateId: 'tmpl_1', exerciseId: 'ex_a', plannedSets: 4, plannedReps: 8, plannedWeightKg: 60, sortOrder: 0 },
+      ]),
+      'u1',
+      's1',
+      now,
+      makeId,
+      history
+    );
+    // Last performance wins over prescription: 2 sets, not 4.
+    expect(sets).toHaveLength(2);
+    expect(sets[0]).toMatchObject({ exerciseId: 'ex_a', setIndex: 1, weightKg: 70, reps: 6, completed: false });
+    expect(sets[1]).toMatchObject({ exerciseId: 'ex_a', setIndex: 2, weightKg: 70, reps: 5, completed: false });
+    expect(sets[0].id).not.toBe('old_1');
+  });
+
+  it('falls back to prescription for exercises without history', () => {
+    const old = (id: string): LoggedSet => ({
+      id, userId: 'u1', sessionId: 's0', exerciseId: 'ex_a', setIndex: 1,
+      weightKg: 70, reps: 6, type: 'working', completed: true,
+      performedAt: now, createdAt: now, updatedAt: now,
+    });
+    const history = new Map<string, LoggedSet[]>([['ex_a', [old('old_1')]]]);
+    const sets = buildPlannedSets(
+      tmpl([
+        { id: 'te_1', templateId: 'tmpl_1', exerciseId: 'ex_a', plannedSets: 4, plannedReps: 8, plannedWeightKg: 60, sortOrder: 0 },
+        { id: 'te_2', templateId: 'tmpl_1', exerciseId: 'ex_b', plannedSets: 2, plannedReps: 10, plannedWeightKg: 40, sortOrder: 1 },
+      ]),
+      'u1',
+      's1',
+      now,
+      makeId,
+      history
+    );
+    expect(sets.filter((s) => s.exerciseId === 'ex_a')).toHaveLength(1);
+    const fresh = sets.filter((s) => s.exerciseId === 'ex_b');
+    expect(fresh).toHaveLength(2);
+    expect(fresh[0]).toMatchObject({ weightKg: 40, reps: 10 });
+  });
+});

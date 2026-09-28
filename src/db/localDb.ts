@@ -9,10 +9,13 @@ import {
   Recipe,
   FoodLog,
   WaterLog,
+  BodyMeasurement,
   ConsentRecord,
   SyncMutation,
+  CoachClientLink,
 } from '../types';
 import { safeStorage } from '../storage/storageAdapter';
+import { toLocalDateKey } from '../lib/dates';
 
 export function generateId(): string {
   // UUID v4 / timestamp hybrid client-side ID
@@ -30,9 +33,19 @@ interface LocalDatabaseState {
   recipes: Recipe[];
   foodLogs: FoodLog[];
   waterLogs: WaterLog[];
+  /** Daily body-weight points feeding the coach weight graph. */
+  measurements: BodyMeasurement[];
   outbox: SyncMutation[];
   lastSyncAt: string | null;
   serverCursor: number;
+  /**
+   * Minimal mirror of my coach pairings (coach_clients is the source of truth
+   * on the server). Cached here — never synced — so the Workout Coach tab can
+   * show only programs from currently-linked coaches, offline included.
+   */
+  linkedCoaches: Pick<CoachClientLink, 'coachId' | 'status' | 'expiresAt'>[];
+  /** Null until links have been fetched at least once (unknown vs known-empty). */
+  coachLinksFetchedAt: string | null;
 }
 
 const STORAGE_KEY = 'reploop_local_db_v1';
@@ -52,23 +65,60 @@ function storageKeyFor(userId: string | null | undefined): string {
   return userId ? `${STORAGE_KEY}:${userId}` : STORAGE_KEY;
 }
 
-// Demo starter templates (Push / Pull / Legs) shipped in earlier builds.
-// Seeding is removed: fresh users start with zero templates and build their
-// own or receive their coach's. IDs below are stripped on load (with cloud
-// tombstones) so existing devices also start clean — same precedent as the
-// legacy demo session strip above.
-const LEGACY_DEMO_TEMPLATE_IDS = new Set(['tmpl_push_a', 'tmpl_pull_a', 'tmpl_legs_a']);
+// Seed default templates if database is fresh
+const DEFAULT_TEMPLATES: WorkoutTemplate[] = [
+  {
+    id: 'tmpl_push_a',
+    userId: 'default_user',
+    name: 'Push (Chest / Shoulders / Triceps)',
+    notes: 'Heavy compound push focus',
+    sortOrder: 0,
+    exercises: [
+      { id: 'te_1', templateId: 'tmpl_push_a', exerciseId: 'ex_bb_bench', plannedSets: 4, sortOrder: 0 },
+      { id: 'te_2', templateId: 'tmpl_push_a', exerciseId: 'ex_incline_db_bench', plannedSets: 3, sortOrder: 1 },
+      { id: 'te_3', templateId: 'tmpl_push_a', exerciseId: 'ex_overhead_press', plannedSets: 3, sortOrder: 2 },
+      { id: 'te_4', templateId: 'tmpl_push_a', exerciseId: 'ex_db_lateral_raise', plannedSets: 4, sortOrder: 3 },
+      { id: 'te_5', templateId: 'tmpl_push_a', exerciseId: 'ex_tricep_rope_pushdown', plannedSets: 3, sortOrder: 4 },
+    ],
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  },
+  {
+    id: 'tmpl_pull_a',
+    userId: 'default_user',
+    name: 'Pull (Back / Rear Delts / Biceps)',
+    notes: 'Deadlift & vertical pull focus',
+    sortOrder: 1,
+    exercises: [
+      { id: 'te_6', templateId: 'tmpl_pull_a', exerciseId: 'ex_bb_deadlift', plannedSets: 3, sortOrder: 0 },
+      { id: 'te_7', templateId: 'tmpl_pull_a', exerciseId: 'ex_pull_up', plannedSets: 3, sortOrder: 1 },
+      { id: 'te_8', templateId: 'tmpl_pull_a', exerciseId: 'ex_bb_bent_row', plannedSets: 3, sortOrder: 2 },
+      { id: 'te_9', templateId: 'tmpl_pull_a', exerciseId: 'ex_face_pull', plannedSets: 4, sortOrder: 3 },
+      { id: 'te_10', templateId: 'tmpl_pull_a', exerciseId: 'ex_bb_bicep_curl', plannedSets: 3, sortOrder: 4 },
+    ],
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  },
+  {
+    id: 'tmpl_legs_a',
+    userId: 'default_user',
+    name: 'Legs (Quads / Hamstrings / Calves)',
+    notes: 'Squat & RDL hypertrophy focus',
+    sortOrder: 2,
+    exercises: [
+      { id: 'te_11', templateId: 'tmpl_legs_a', exerciseId: 'ex_bb_squat', plannedSets: 4, sortOrder: 0 },
+      { id: 'te_12', templateId: 'tmpl_legs_a', exerciseId: 'ex_rdl', plannedSets: 3, sortOrder: 1 },
+      { id: 'te_13', templateId: 'tmpl_legs_a', exerciseId: 'ex_leg_press', plannedSets: 3, sortOrder: 2 },
+      { id: 'te_14', templateId: 'tmpl_legs_a', exerciseId: 'ex_lying_leg_curl', plannedSets: 3, sortOrder: 3 },
+      { id: 'te_15', templateId: 'tmpl_legs_a', exerciseId: 'ex_standing_calf_raise', plannedSets: 4, sortOrder: 4 },
+    ],
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  },
+];
 
-function stripLegacyDemoTemplates(templates: WorkoutTemplate[]): {
-  clean: WorkoutTemplate[];
-  strippedIds: string[];
-} {
-  const clean = (templates || []).filter((t) => !LEGACY_DEMO_TEMPLATE_IDS.has(t.id));
-  const strippedIds = (templates || [])
-    .filter((t) => LEGACY_DEMO_TEMPLATE_IDS.has(t.id))
-    .map((t) => t.id);
-  return { clean, strippedIds };
-}
+// (no legacy template-ID strip: starter IDs are stable seeds, and persisted
+// templates — including user-edited starters — must survive reloads.)
 
 /**
  * No demo seed data: fresh users start with zero sessions and sets.
@@ -140,9 +190,12 @@ class LocalDatabase {
       recipes: [],
       foodLogs: [],
       waterLogs: [],
+      measurements: [],
       outbox: [],
       lastSyncAt: null,
       serverCursor: 0,
+      linkedCoaches: [],
+      coachLinksFetchedAt: null,
     };
   }
 
@@ -164,9 +217,12 @@ class LocalDatabase {
       recipes: parsed?.recipes || [],
       foodLogs: parsed?.foodLogs || [],
       waterLogs: parsed?.waterLogs || [],
+      measurements: Array.isArray(parsed?.measurements) ? parsed.measurements : [],
       outbox: parsed?.outbox || [],
       lastSyncAt: parsed?.lastSyncAt || null,
       serverCursor: parsed?.serverCursor || 0,
+      linkedCoaches: Array.isArray(parsed?.linkedCoaches) ? parsed.linkedCoaches : [],
+      coachLinksFetchedAt: parsed?.coachLinksFetchedAt || null,
     };
   }
 
@@ -408,6 +464,51 @@ class LocalDatabase {
     );
   }
 
+  public getBodyMeasurements(): BodyMeasurement[] {
+    return this.memo('measurements', () =>
+      this.state.measurements.filter((m) => !m.deletedAt)
+    );
+  }
+
+  /**
+   * Record today's body-weight point. Stable id per (user, date) so re-saves
+   * update the same point instead of stacking duplicates. Also moves the
+   * profile weight itself, so Profile and analysis screens show the logged
+   * weight immediately (and it syncs like any profile edit).
+   */
+  public recordBodyWeight(weightKg: number, date?: string): void {
+    const userId = this.state.user?.id;
+    if (!userId || !(weightKg > 0)) return;
+    const day = date || toLocalDateKey();
+    const now = new Date().toISOString();
+    const id = `bm_${userId}_${day}`;
+    const idx = this.state.measurements.findIndex((m) => m.id === id);
+    const row: BodyMeasurement = {
+      id,
+      userId,
+      date: day,
+      weightKg,
+      createdAt: idx >= 0 ? this.state.measurements[idx].createdAt : now,
+      updatedAt: now,
+    };
+    if (idx >= 0) this.state.measurements[idx] = row;
+    else this.state.measurements.push(row);
+    this.enqueueMutation('bodyMeasurement', id, 'upsert', row);
+    // Profile follows only today's log: backfilling history must not move
+    // the current profile weight.
+    if (
+      this.state.user &&
+      this.state.user.id === userId &&
+      day >= toLocalDateKey() &&
+      this.state.user.weightKg !== weightKg
+    ) {
+      const updated = { ...this.state.user, weightKg, updatedAt: now };
+      this.state.user = updated;
+      this.enqueueMutation('user', userId, 'upsert', updated);
+    }
+    this.persist();
+  }
+
   /** Consent accepted by this account, oldest first. Compliance evidence. */
   public getConsents(): ConsentRecord[] {
     return this.memo('consents', () =>
@@ -427,12 +528,43 @@ class LocalDatabase {
     return this.state.serverCursor;
   }
 
+  /**
+   * Cached coach pairings for this account. coach_clients on the server is
+   * the source of truth; this mirror is local-only (never enqueued to the
+   * outbox) and lets the Workout Coach tab filter to live coaches offline.
+   */
+  public getLinkedCoaches(): Pick<CoachClientLink, 'coachId' | 'status' | 'expiresAt'>[] {
+    return this.memo('linkedCoaches', () => [...this.state.linkedCoaches]);
+  }
+
+  /** Null until pairings have been fetched at least once (unknown vs known-empty). */
+  public getCoachLinksFetchedAt(): string | null {
+    return this.state.coachLinksFetchedAt;
+  }
+
+  public setLinkedCoaches(links: Pick<CoachClientLink, 'coachId' | 'status' | 'expiresAt'>[]): void {
+    this.state.linkedCoaches = (links || []).map((l) => ({
+      coachId: l.coachId,
+      status: l.status,
+      expiresAt: l.expiresAt ?? null,
+    }));
+    this.state.coachLinksFetchedAt = new Date().toISOString();
+    this.persist();
+    this.notify();
+  }
+
   // --- WRITES (Write Local First, Enqueue Mutation in Outbox) ---
 
   public setUser(user: User | null) {
+    const prevWeight = this.state.user?.weightKg;
     this.state.user = user;
     if (user) {
       this.enqueueMutation('user', user.id, 'upsert', user);
+      // A changed profile weight starts (or updates) today's history point,
+      // which is what the coach weight graph reads.
+      if (user.weightKg > 0 && user.weightKg !== prevWeight) {
+        this.recordBodyWeight(user.weightKg);
+      }
     }
     this.persist();
     this.notify();
@@ -800,6 +932,19 @@ class LocalDatabase {
               if (this.state.dietProfile && this.state.dietProfile.id === id) this.state.dietProfile = null;
             } else {
               this.state.dietProfile = { ...this.state.dietProfile, ...data };
+            }
+            break;
+          }
+          case 'bodyMeasurement': {
+            if (!id) break;
+            const idx = this.state.measurements.findIndex((m) => m.id === id);
+            if (deletedAt) {
+              if (idx >= 0) this.state.measurements[idx] = { ...this.state.measurements[idx], ...data, deletedAt };
+            } else if (idx >= 0) {
+              const cur = this.state.measurements[idx];
+              if (!updatedAt || updatedAt >= (cur.updatedAt || '')) this.state.measurements[idx] = { ...cur, ...data };
+            } else {
+              this.state.measurements.push(data);
             }
             break;
           }

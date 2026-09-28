@@ -5,11 +5,14 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../theme/tokens';
 import { User, LoggedSet, WorkoutSession, Exercise, WorkoutTemplate } from '../../types';
 import { localDb, generateId } from '../../db/localDb';
+import { syncEngine } from '../../sync/syncEngine';
 import { getRandomQuoteObject, MOTIVATIONAL_QUOTES, parseQuoteText } from '../../data/quotes';
 import { EXERCISE_LIBRARY } from '../../data/exercises';
-import { calculateE1RM, kgToLb } from '../../lib/calc';
-import { useWeeklySteps } from '../../lib/useWeeklySteps';
-import { useSleepLog, formatClockTime } from '../../lib/useSleepLog';
+import { calculateE1RM, kgToLb, lbToKg } from '../../lib/calc';
+import { fillWeightSeries } from '../../lib/weight';
+import { recoveryColor, recoveryDisplay, recoveryProgress } from '../../lib/recovery';
+import { shiftDateKey, toLocalDateKey } from '../../lib/dates';
+import { useWeeklySteps, STEP_GOAL } from '../../lib/useWeeklySteps';
 import { AnchoredMenu, BottomSheet } from '../../components/ui/Modals';
 import { Card, SectionHeader, SegmentedControl, Button, NumberInput } from '../../components/ui/BasicComponents';
 import { PRLineChart, ProgressRing } from '../../components/ui/DataVisuals';
@@ -18,13 +21,14 @@ import {
   Dumbbell,
   Trophy,
   TrendingUp,
+  TrendingDown,
   Play,
+  ChevronLeft,
   ChevronRight,
   Plus,
   Calendar,
   Flame,
   Award,
-  Moon,
 } from 'lucide-react-native';
 import { WorkoutPreviewModal } from '../workout/WorkoutPreviewModal';
 import { MotivationQuotesModal } from './MotivationQuotesModal';
@@ -133,27 +137,39 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const [isWorkoutPreviewOpen, setIsWorkoutPreviewOpen] = useState(false);
   const [templates, setTemplates] = useState<WorkoutTemplate[]>(() => localDb.getTemplates());
   const [isStepsModalOpen, setIsStepsModalOpen] = useState(false);
+  const [isGoalEditing, setIsGoalEditing] = useState(false);
+  const [goalInput, setGoalInput] = useState(STEP_GOAL);
   const [isWorkoutHistoryOpen, setIsWorkoutHistoryOpen] = useState(false);
   const [isPrHistoryOpen, setIsPrHistoryOpen] = useState(false);
   const [isTotalSetsGraphOpen, setIsTotalSetsGraphOpen] = useState(false);
+  const [measurements, setMeasurements] = useState(() => localDb.getBodyMeasurements());
+  const [isWeightOpen, setIsWeightOpen] = useState(false);
+  const [weightDate, setWeightDate] = useState(() => toLocalDateKey());
+  const [weightInput, setWeightInput] = useState(0);
 
   // ── Live step counter (real device pedometer) ──────────────────────
-  const { weeklySteps, todaySteps, weeklyTotal, stepGoal } = useWeeklySteps();
+  const { weeklySteps, todaySteps: liveTodaySteps, weeklyTotal, stepGoal, setStepGoal } = useWeeklySteps();
+  // TEMP demo override for style testing — set to null to restore live data.
+  const DEMO_TODAY_STEPS: number | null = 5530;
+  const todaySteps = DEMO_TODAY_STEPS ?? liveTodaySteps;
   const stepProgress = Math.min(todaySteps / stepGoal, 1);
 
-  // ── Sleep log (bedtime mode + manual) ────────────────────────────────
-  const {
-    sleepHours, sleepTarget, setSleepHours, todayKey,
-    bedtimeISO, elapsedHours, startSleep, endSleep, cancelSleep,
-  } = useSleepLog();
-  const sleepProgress = bedtimeISO != null
-    ? Math.min(elapsedHours / sleepTarget, 1)
-    : Math.min(sleepHours / sleepTarget, 1);
-  const sleepRingLabel = bedtimeISO != null
-    ? `${elapsedHours}h`
-    : sleepHours > 0 ? `${sleepHours}h` : '—';
-  const [isSleepModalOpen, setIsSleepModalOpen] = useState(false);
-  const [sleepInput, setSleepInput] = useState(7);
+  // ── Muscle recovery (24h from last workout end) ────────────────
+  const lastWorkoutEnd = useMemo(() => {
+    const done = sessions.filter((s) => s.status === 'completed' && !s.deletedAt);
+    if (done.length === 0) return null;
+    const latest = [...done].sort((a, b) =>
+      ((b.endedAt || b.startedAt) < (a.endedAt || a.startedAt) ? -1 : 1)
+    )[0];
+    return latest.endedAt || latest.startedAt || null;
+  }, [sessions]);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNowMs(Date.now()), 60000);
+    return () => clearInterval(timer);
+  }, []);
+  const recoveryTime = lastWorkoutEnd ? recoveryProgress(lastWorkoutEnd, nowMs) : null;
+  const recovery = recoveryTime == null ? null : recoveryDisplay(recoveryTime);
 
   // Apply a quote immediately AND pin it as today's pick so tab switches
   // and restarts (which remount Home and re-run the launch effect) can't
@@ -314,6 +330,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
     const sets = localDb.getSets();
     setAllSets(sets);
+    setMeasurements(localDb.getBodyMeasurements());
   };
 
   useEffect(() => {
@@ -325,6 +342,66 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     });
     return unsub;
   }, []);
+
+  // ── Body weight (feeds the coach weight graph) ───────────────
+  const toDisplayWeight = (kg: number) =>
+    weightUnit === 'lb' ? Math.round(kgToLb(kg) * 10) / 10 : Math.round(kg * 10) / 10;
+  const sortedMeasurements = useMemo(
+    () => [...measurements].sort((a, b) => (a.date < b.date ? -1 : 1)),
+    [measurements]
+  );
+  const currentWeightKg = sortedMeasurements.length > 0
+    ? sortedMeasurements[sortedMeasurements.length - 1].weightKg
+    : user?.weightKg || 0;
+  const prevWeightKg = sortedMeasurements.length > 1
+    ? sortedMeasurements[sortedMeasurements.length - 2].weightKg
+    : null;
+  const weightDeltaKg = prevWeightKg != null && currentWeightKg > 0
+    ? Math.round((currentWeightKg - prevWeightKg) * 10) / 10
+    : null;
+  const weightSeries = useMemo(
+    () =>
+      fillWeightSeries(
+        sortedMeasurements.map((m) => ({ date: m.date, weightKg: m.weightKg }))
+      ).map((p) => ({ date: p.date, value: toDisplayWeight(p.value) })),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [sortedMeasurements, weightUnit]
+  );
+
+  // Seed the first history point from the profile once, so existing users
+  // get a graph without a manual log. Stable daily id makes it a no-op after.
+  useEffect(() => {
+    if (localDb.getBodyMeasurements().length === 0 && (user?.weightKg || 0) > 0) {
+      localDb.recordBodyWeight(user!.weightKg);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Prefill the sheet input: selected day's point, else latest, else profile.
+  useEffect(() => {
+    if (!isWeightOpen) return;
+    const dayPoint = sortedMeasurements.find((m) => m.date === weightDate);
+    const kg = dayPoint?.weightKg ?? currentWeightKg;
+    setWeightInput(kg > 0 ? toDisplayWeight(kg) : 0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isWeightOpen, weightDate]);
+
+  const weightTodayKey = toLocalDateKey();
+  const weightEarliestKey = shiftDateKey(weightTodayKey, -29);
+  // One point per day: once the selected day has a value the action becomes
+  // an edit (same stable row is overwritten, never duplicated).
+  const weightDateHasPoint = sortedMeasurements.some((m) => m.date === weightDate);
+
+  const handleSaveWeight = () => {
+    if (!(weightInput > 0)) return;
+    const kg = weightUnit === 'lb' ? Math.round(lbToKg(weightInput) * 10) / 10 : weightInput;
+    if (!(kg > 0)) return;
+    localDb.recordBodyWeight(kg, weightDate);
+    // Push immediately so the coach graph reflects it without waiting for
+    // the debounced background sync (requires the v3 RLS migration so the
+    // coach is allowed to read bodyMeasurement rows).
+    void syncEngine.triggerSync('weight_log');
+  };
 
   const personalRecords = useMemo(() => {
     const bigThree = [
@@ -909,6 +986,21 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         <View style={styles.sectionWrap}>
           <SectionHeader title="Recovery" />
           <View style={styles.recoveryList}>
+            <View style={{ flex: 1 }}>
+              <Card elevated style={styles.recoverySideCard}>
+                <ProgressRing
+                  size={88}
+                  strokeWidth={9}
+                  progress={recovery ?? 0}
+                  label={recovery == null ? '—' : `${Math.floor(recovery * 100)}%`}
+                  sublabel={recovery === 1 ? 'Recovered' : undefined}
+                  color={recovery == null ? tokens.textDisabled : recoveryColor(recovery)}
+                />
+                <Text style={[styles.recoverySideTitle, { color: tokens.textPrimary }]}>
+                  Muscle
+                </Text>
+              </Card>
+            </View>
             <Pressable
               onPress={() => setIsStepsModalOpen(true)}
               style={({ pressed }) => [{ flex: 1 }, { opacity: pressed ? 0.88 : 1 }]}
@@ -918,7 +1010,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   size={88}
                   strokeWidth={9}
                   progress={stepProgress}
-                  label={`${todaySteps.toLocaleString()}`}
+                  label={`${Math.floor(stepProgress * 100)}%`}
                   color="#0EA5E9"
                 />
                 <Text style={[styles.recoverySideTitle, { color: tokens.textPrimary }]}>
@@ -926,28 +1018,47 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 </Text>
               </Card>
             </Pressable>
-            <Pressable
-              onPress={() => {
-                setSleepInput(sleepHours > 0 ? sleepHours : 7);
-                setIsSleepModalOpen(true);
-              }}
-              style={({ pressed }) => [{ flex: 1 }, { opacity: pressed ? 0.88 : 1 }]}
-            >
-              <Card elevated style={styles.recoverySideCard}>
-                <ProgressRing
-                  size={88}
-                  strokeWidth={9}
-                  progress={sleepProgress}
-                  label={sleepRingLabel}
-                  color="#8B5CF6"
-                />
-                <Text style={[styles.recoverySideTitle, { color: tokens.textPrimary }]}>
-                  {bedtimeISO != null ? 'Sleeping' : 'Sleep'}
-                </Text>
-              </Card>
-            </Pressable>
           </View>
         </View>
+
+        {/* Weight — tap for graph + logging (feeds the coach graph) */}
+        <Pressable
+          onPress={() => {
+            setWeightDate(weightTodayKey);
+            setIsWeightOpen(true);
+          }}
+          style={({ pressed }) => ({ opacity: pressed ? 0.85 : 1 })}
+        >
+          <Card elevated style={styles.weightCard}>
+            <View style={styles.weightTop}>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.snapshotLabel, { color: tokens.textSecondary }]}>
+                  WEIGHT
+                </Text>
+                <Text style={[styles.weightValue, { color: tokens.textPrimary }]}>
+                  {currentWeightKg > 0 ? toDisplayWeight(currentWeightKg) : '—'}{' '}
+                  <Text style={styles.snapshotUnit}>{weightUnit}</Text>
+                </Text>
+                <Text style={[styles.snapshotSub, { color: tokens.textSecondary }]}>
+                  Log today&apos;s weight
+                </Text>
+              </View>
+              <View style={styles.weightRight}>
+                {weightDeltaKg != null && weightDeltaKg !== 0 ? (
+                  <View style={[styles.deltaChip, { borderColor: tokens.border }]}>
+                    {weightDeltaKg > 0
+                      ? <TrendingUp size={12} color={tokens.textSecondary} />
+                      : <TrendingDown size={12} color={tokens.textSecondary} />}
+                    <Text style={[styles.deltaText, { color: tokens.textSecondary }]}>
+                      {weightDeltaKg > 0 ? '+' : '-'}{toDisplayWeight(Math.abs(weightDeltaKg))} {weightUnit}
+                    </Text>
+                  </View>
+                ) : null}
+                <ChevronRight size={16} color={tokens.textSecondary} />
+              </View>
+            </View>
+          </Card>
+        </Pressable>
 
         {/* 5. Personal Records (PRs) */}
         <View style={styles.sectionWrap}>
@@ -1015,10 +1126,78 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
         {/* Quote card moved above — see section 2 */}
 
+        {/* Weight BottomSheet — graph + log (today or backfill ≤29d) */}
+        <BottomSheet
+          isOpen={isWeightOpen}
+          onClose={() => setIsWeightOpen(false)}
+          title="Weight"
+          size="md"
+        >
+          <View style={styles.modalBody}>
+            <View style={styles.weightDateNav}>
+              <Pressable
+                onPress={() => setWeightDate((d) => (d > weightEarliestKey ? shiftDateKey(d, -1) : d))}
+                disabled={weightDate <= weightEarliestKey}
+                style={{ opacity: weightDate <= weightEarliestKey ? 0.3 : 1, padding: 8 }}
+                accessibilityLabel="Previous day"
+              >
+                <ChevronLeft size={20} color={tokens.textPrimary} />
+              </Pressable>
+              <View style={{ alignItems: 'center' }}>
+                <Text style={[styles.weightDateText, { color: tokens.textPrimary }]}>
+                  {weightDate === weightTodayKey
+                    ? 'Today'
+                    : new Date(weightDate + 'T00:00:00').toLocaleDateString(undefined, {
+                      weekday: 'short', month: 'short', day: 'numeric',
+                    })}
+                </Text>
+                {weightDate !== weightTodayKey ? (
+                  <Pressable onPress={() => setWeightDate(weightTodayKey)}>
+                    <Text style={[styles.weightTodayLink, { color: tokens.accent }]}>Back to today</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+              <Pressable
+                onPress={() => setWeightDate((d) => (d < weightTodayKey ? shiftDateKey(d, 1) : d))}
+                disabled={weightDate >= weightTodayKey}
+                style={{ opacity: weightDate >= weightTodayKey ? 0.3 : 1, padding: 8 }}
+                accessibilityLabel="Next day"
+              >
+                <ChevronRight size={20} color={tokens.textPrimary} />
+              </Pressable>
+            </View>
+
+            <Card elevated style={styles.weightChartCard}>
+              {weightSeries.length === 0 ? (
+                <Text style={[styles.modalStatLabel, { color: tokens.textSecondary }]}>
+                  No entries yet — log your first weight below.
+                </Text>
+              ) : (
+                <PRLineChart unit={weightUnit} data={weightSeries} />
+              )}
+            </Card>
+
+            <NumberInput
+              label={`Weight (${weightUnit})`}
+              value={weightInput}
+              onChange={setWeightInput}
+              step={0.1}
+              min={weightUnit === 'lb' ? 66 : 30}
+              max={weightUnit === 'lb' ? 660 : 300}
+            />
+            <Button fullWidth onPress={handleSaveWeight} disabled={!(weightInput > 0)}>
+              {weightDateHasPoint ? 'Edit Weight' : 'Save Weight'}
+            </Button>
+            <Button variant="secondary" fullWidth onPress={() => setIsWeightOpen(false)}>
+              Close
+            </Button>
+          </View>
+        </BottomSheet>
+
         {/* Steps Weekly Modal */}
         <BottomSheet
           isOpen={isStepsModalOpen}
-          onClose={() => setIsStepsModalOpen(false)}
+          onClose={() => { setIsStepsModalOpen(false); setIsGoalEditing(false); }}
           title="Weekly Steps"
           maxHeight={Math.round(Dimensions.get('window').height * 0.65)}
         >
@@ -1030,9 +1209,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 <Text style={[styles.stepsModalStatValue, { color: tokens.textPrimary }]}>
                   {todaySteps.toLocaleString()}
                 </Text>
-                <Text style={[styles.stepsModalStatSub, { color: tokens.textSecondary }]}>
-                  Goal: {stepGoal.toLocaleString()}
-                </Text>
+                <Pressable
+                  onPress={() => { setGoalInput(stepGoal); setIsGoalEditing((v) => !v); }}
+                  accessibilityLabel="Edit daily step goal"
+                >
+                  <Text style={[styles.stepsModalStatSub, { color: tokens.textSecondary }]}>
+                    Goal: {stepGoal.toLocaleString()}
+                  </Text>
+                </Pressable>
               </Card>
               <Card elevated style={styles.stepsModalStatCard}>
                 <Text style={[styles.stepsModalStatLabel, { color: tokens.textSecondary }]}>WEEKLY</Text>
@@ -1086,96 +1270,46 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   );
                 })}
               </View>
-              {/* Goal line label */}
-              <View style={styles.stepsGoalLegend}>
-                <View style={[styles.stepsGoalDot, { backgroundColor: tokens.success ?? '#10B981' }]} />
-                <Text style={[styles.stepsGoalLegendText, { color: tokens.textSecondary }]}>
-                  Green = goal reached ({stepGoal.toLocaleString()} steps)
-                </Text>
-              </View>
-            </Card>
-          </View>
-        </BottomSheet>
-
-        {/* Sleep BottomSheet — bedtime mode + manual entry */}
-        <BottomSheet
-          isOpen={isSleepModalOpen}
-          onClose={() => setIsSleepModalOpen(false)}
-          title={bedtimeISO != null ? 'Sleeping' : 'Log Sleep'}
-          size="sm"
-        >
-          <View style={styles.modalBody}>
-            {bedtimeISO != null ? (
-              <>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                  <Moon size={18} color="#8B5CF6" />
-                  <Text style={{ fontSize: 14, fontWeight: '700', color: tokens.textPrimary }}>
-                    In bed since {formatClockTime(bedtimeISO)}
-                  </Text>
+              {/* Goal line label — tap the value to edit it inline */}
+              {isGoalEditing ? (
+                <View style={styles.stepsGoalEditRow}>
+                  <View style={{ flex: 1 }}>
+                    <NumberInput
+                      label="Daily step goal"
+                      value={goalInput}
+                      onChange={setGoalInput}
+                      step={500}
+                      min={1000}
+                      max={50000}
+                    />
+                  </View>
+                  <Button
+                    size="sm"
+                    onPress={() => { setStepGoal(goalInput); setIsGoalEditing(false); }}
+                    style={styles.stepsGoalSaveWrap}
+                  >
+                    Save
+                  </Button>
                 </View>
-                <Text style={[styles.modalStatLabel, { color: tokens.textSecondary }]}>
-                  About {elapsedHours}h so far (target {sleepTarget}h)
-                </Text>
-                <Button
-                  fullWidth
-                  onPress={async () => {
-                    await endSleep();
-                    setIsSleepModalOpen(false);
-                  }}
+              ) : (
+                <Pressable
+                  onPress={() => { setGoalInput(stepGoal); setIsGoalEditing(true); }}
+                  accessibilityLabel="Edit daily step goal"
+                  style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}
                 >
-                  Wake Up
-                </Button>
-                <Button
-                  variant="secondary"
-                  fullWidth
-                  onPress={async () => {
-                    await cancelSleep();
-                    setIsSleepModalOpen(false);
-                  }}
-                >
-                  Discard Night
-                </Button>
-              </>
-            ) : (
-              <>
-                <Text style={[styles.modalStatLabel, { color: tokens.textSecondary }]}>
-                  Tap below when you go to bed — duration is tracked automatically.
-                </Text>
-                <Button
-                  fullWidth
-                  onPress={async () => {
-                    await startSleep();
-                    setIsSleepModalOpen(false);
-                  }}
-                >
-                  Start Sleep
-                </Button>
-                <Text style={[styles.modalStatLabel, { color: tokens.textSecondary }]}>
-                  Or enter last night manually (target {sleepTarget}h)
-                </Text>
-                <NumberInput
-                  label="Sleep (hours)"
-                  value={sleepInput}
-                  onChange={setSleepInput}
-                  step={0.5}
-                  min={0}
-                  max={24}
-                />
-                <Button
-                  variant="secondary"
-                  fullWidth
-                  onPress={() => {
-                    setSleepHours(todayKey, sleepInput);
-                    setIsSleepModalOpen(false);
-                  }}
-                >
-                  Save Manually
-                </Button>
-              </>
-            )}
-            <Button variant="secondary" fullWidth onPress={() => setIsSleepModalOpen(false)}>
-              Close
-            </Button>
+                  <View style={styles.stepsGoalLegend}>
+                    <View style={[styles.stepsGoalDot, { backgroundColor: tokens.success ?? '#10B981' }]} />
+                    <Text style={[styles.stepsGoalLegendText, { color: tokens.textSecondary }]}>
+                      Green = goal reached (
+                      <Text style={{ color: tokens.textPrimary, fontWeight: '800' }}>
+                        {stepGoal.toLocaleString()} steps · tap to edit
+                      </Text>
+                      )
+                    </Text>
+                  </View>
+                </Pressable>
+              )}
+            </Card>
           </View>
         </BottomSheet>
 
@@ -1736,6 +1870,61 @@ const styles = StyleSheet.create({
   sectionWrap: {
     gap: 8,
   },
+  weightCard: {
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+    borderRadius: BORDER_RADIUS.lg,
+    gap: 12,
+  },
+  weightTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  weightRight: {
+    alignItems: 'flex-end',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  deltaChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  deltaText: {
+    fontSize: 11,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  weightValue: {
+    fontSize: 22,
+    fontFamily: "Inter",
+    fontWeight: '700',
+    marginTop: 2,
+    letterSpacing: -0.4,
+  },
+  weightDateNav: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 8,
+  },
+  weightDateText: {
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  weightTodayLink: {
+    fontSize: 12,
+    marginTop: 2,
+  },
+  weightChartCard: {
+    padding: SPACING.cardPadding,
+    borderRadius: BORDER_RADIUS.lg,
+  },
   prCardsGrid: {
     flexDirection: 'row',
     gap: 8,
@@ -1995,7 +2184,7 @@ const styles = StyleSheet.create({
   },
   recoverySideTitle: {
     fontSize: 13,
-        fontFamily: "Inter",
+    fontFamily: "Inter",
     fontWeight: '700',
   },
   // Modal
@@ -2010,6 +2199,15 @@ const styles = StyleSheet.create({
     flex: 1,
     padding: SPACING.md,
     gap: 3,
+  },
+  stepsGoalEditRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: 12,
+  },
+  stepsGoalSaveWrap: {
+    height: 46,
+    justifyContent: 'center',
   },
   stepsModalStatLabel: {
     fontSize: 9,

@@ -14,6 +14,7 @@ import { EXERCISE_LIBRARY } from '../../data/exercises';
 import { kgToLb, lbToKg } from '../../lib/calc';
 import { ExerciseThumbnail } from './ExerciseThumbnail';
 import { ExercisePickerModal } from './ExercisePickerModal';
+import { formatPrescription } from './prescription';
 import {
   ChevronDown,
   Clock,
@@ -193,6 +194,19 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
     return null;
   };
 
+  /** Most recent non-empty note logged for this exercise (any past session). */
+  const getLastTimeNote = (exerciseId: string): string | null => {
+    const completedSessions = allSessions
+      .filter((s) => s.status === 'completed' && s.id !== session.id)
+      .sort((a, b) => new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime());
+
+    for (const prevSession of completedSessions) {
+      const note = prevSession.exerciseNotes?.[exerciseId]?.trim();
+      if (note) return note;
+    }
+    return null;
+  };
+
   const handleToggleSetComplete = (set: LoggedSet, exerciseId: string) => {
     const newStatus = !(set.completed ?? false);
     const updatedSet: LoggedSet = {
@@ -224,8 +238,10 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
       .filter((s) => s.exerciseId === exerciseId)
       .sort((a, b) => a.setIndex - b.setIndex);
 
-    let nextWeight = 60;
-    let nextReps = 8;
+    // Copy the previous row so logging stays fast; brand-new rows stay
+    // blank (0 renders as empty) instead of inventing a default load.
+    let nextWeight = 0;
+    let nextReps = 0;
     let nextType: SetType = 'working';
 
     if (exSets.length > 0) {
@@ -266,27 +282,55 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
 
   const handleSelectExercise = (exercise: Exercise) => {
     const exSets = currentSets.filter((s) => s.exerciseId === exercise.id);
-    if (exSets.length === 0) {
-      const lastSets = getLastTimeSets(exercise.id);
-      const initialWeight = lastSets && lastSets.length > 0 ? lastSets[0].weightKg : 50;
-      const initialReps = lastSets && lastSets.length > 0 ? lastSets[0].reps : 10;
-
-      const newSet: LoggedSet = {
-        id: generateId(),
-        userId: session.userId,
-        sessionId: session.id,
-        exerciseId: exercise.id,
-        setIndex: 1,
-        weightKg: initialWeight,
-        reps: initialReps,
-        type: 'working',
-        completed: false,
-        performedAt: new Date().toISOString(),
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      };
-      localDb.upsertSet(newSet);
+    if (exSets.length !== 0) return;
+    const now = new Date().toISOString();
+    const lastSets = getLastTimeSets(exercise.id);
+    // Performed before: expand with the last performance (same count,
+    // previous weights/reps). Otherwise one prescription-seeded row.
+    if (lastSets && lastSets.length > 0) {
+      lastSets.forEach((prev, i) => {
+        localDb.upsertSet({
+          id: generateId(),
+          userId: session.userId,
+          sessionId: session.id,
+          exerciseId: exercise.id,
+          setIndex: i + 1,
+          weightKg: prev.weightKg || 0,
+          reps: prev.reps || 0,
+          type: prev.type || 'working',
+          completed: false,
+          performedAt: now,
+          createdAt: now,
+          updatedAt: now,
+        });
+      });
+      return;
     }
+    // Coach prescription wins when present; unprescribed fields stay blank
+    // (0 renders as empty). Exercises outside any template start blank too.
+    const prescribed = session.templateId
+      ? templates
+        .find((t) => t.id === session.templateId)
+        ?.exercises.find((te) => te.exerciseId === exercise.id)
+      : undefined;
+    const initialWeight = prescribed ? (prescribed.plannedWeightKg ?? 0) : 0;
+    const initialReps = prescribed ? (prescribed.plannedReps ?? 0) : 0;
+
+    const newSet: LoggedSet = {
+      id: generateId(),
+      userId: session.userId,
+      sessionId: session.id,
+      exerciseId: exercise.id,
+      setIndex: 1,
+      weightKg: initialWeight,
+      reps: initialReps,
+      type: 'working',
+      completed: false,
+      performedAt: now,
+      createdAt: now,
+      updatedAt: now,
+    };
+    localDb.upsertSet(newSet);
   };
 
   return (
@@ -372,6 +416,12 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
             const lastTimeSets = getLastTimeSets(exId);
             const currentRestSec = restDurations[exId] || 120;
             const noteText = exerciseNotes[exId] || '';
+            const lastNote = getLastTimeNote(exId);
+            // Coach prescription from the source template, if any.
+            const sourceTemplate = session.templateId
+              ? templates.find((t) => t.id === session.templateId)
+              : undefined;
+            const prescription = sourceTemplate?.exercises.find((te) => te.exerciseId === exId);
 
             return (
               <View key={exId} style={[styles.exerciseCard, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
@@ -408,9 +458,9 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                   )}
                 </View>
 
-                {/* Notes */}
+                {/* Notes: coach/last note as the editable placeholder */}
                 <TextInput
-                  placeholder="Add notes here..."
+                  placeholder={prescription?.note?.trim() || lastNote || 'Add notes here...'}
                   placeholderTextColor={tokens.textDisabled}
                   value={noteText}
                   onChangeText={(val) => {
@@ -420,6 +470,15 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                   }}
                   style={[styles.notesInput, { color: tokens.textPrimary }]}
                 />
+
+                {/* Coach prescription target */}
+                {prescription && (prescription.plannedReps || prescription.plannedWeightKg) ? (
+                  <View style={styles.targetBox}>
+                    <Text style={[styles.targetText, { color: tokens.accent }]}>
+                      Target: {formatPrescription(prescription)}
+                    </Text>
+                  </View>
+                ) : null}
 
                 {/* Rest Timer Toggle */}
                 <Pressable onPress={() => setEditingRestTimerExId(exId)} style={styles.restTimerIndicator}>
@@ -812,6 +871,13 @@ const styles = StyleSheet.create({
   notesInput: {
     fontSize: 12,
     padding: 0,
+  },
+  targetBox: {
+    gap: 2,
+  },
+  targetText: {
+    fontSize: 12,
+    fontWeight: '700',
   },
   restTimerIndicator: {
     flexDirection: 'row',

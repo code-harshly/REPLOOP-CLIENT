@@ -10,6 +10,9 @@ export interface DaySteps {
 
 export const STEP_GOAL = 8000;
 const STEPS_KEY = 'reploop_weekly_steps';
+const GOAL_KEY = 'reploop_step_goal';
+const MIN_GOAL = 1000;
+const MAX_GOAL = 50000;
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 const toISODate = (d: Date) =>
@@ -39,6 +42,7 @@ export function useWeeklySteps() {
     buildWeek(new Date()).map(({ day, date }) => ({ day, date, steps: 0 }))
   );
   const [isLive, setIsLive] = useState(false);
+  const [stepGoal, setStepGoalState] = useState(STEP_GOAL);
   const baseTodayRef = useRef(0);
 
   useEffect(() => {
@@ -52,6 +56,14 @@ export function useWeeklySteps() {
         stored = JSON.parse((await safeStorage.getItem(STEPS_KEY)) || '{}');
       } catch {
         stored = {};
+      }
+      try {
+        const savedGoal = parseInt((await safeStorage.getItem(GOAL_KEY)) || '', 10);
+        if (mounted && Number.isFinite(savedGoal)) {
+          setStepGoalState(Math.min(MAX_GOAL, Math.max(MIN_GOAL, savedGoal)));
+        }
+      } catch {
+        // keep default goal
       }
       const storedFor = (date: string) =>
         typeof stored[date] === 'number' ? stored[date] : 0;
@@ -152,5 +164,11 @@ export function useWeeklySteps() {
   const todaySteps = weeklySteps.length > 0 ? weeklySteps[weeklySteps.length - 1].steps : 0;
   const weeklyTotal = weeklySteps.reduce((sum, d) => sum + d.steps, 0);
 
-  return { weeklySteps, todaySteps, weeklyTotal, stepGoal: STEP_GOAL, isLive };
+  const setStepGoal = (goal: number) => {
+    const clamped = Math.min(MAX_GOAL, Math.max(MIN_GOAL, Math.round(goal) || STEP_GOAL));
+    setStepGoalState(clamped);
+    safeStorage.setItem(GOAL_KEY, String(clamped)).catch(() => {});
+  };
+
+  return { weeklySteps, todaySteps, weeklyTotal, stepGoal, setStepGoal, isLive };
 }

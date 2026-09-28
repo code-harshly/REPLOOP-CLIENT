@@ -99,6 +99,12 @@ export interface TemplateExercise {
   exerciseId: string;
   plannedSets: number;
   sortOrder: number;
+  /** Target reps per set (optional coach prescription; ignored if unset). */
+  plannedReps?: number | null;
+  /** Target load in kg (optional coach prescription; ignored if unset). */
+  plannedWeightKg?: number | null;
+  /** Per-exercise coaching note (cue, tempo, RPE…). */
+  note?: string | null;
 }
 
 export interface WorkoutSession {
@@ -228,6 +234,19 @@ export interface WaterLog {
   serverSeq?: number;
 }
 
+/** One body-weight point per day. Recorded automatically whenever the
+ * profile weight changes, so the coach gets a real weight history. */
+export interface BodyMeasurement {
+  id: string;
+  userId: string;
+  date: string; // YYYY-MM-DD
+  weightKg: number;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt?: string | null;
+  serverSeq?: number;
+}
+
 export interface SyncMutation {
   mutationId: string;
   entity:
@@ -239,6 +258,7 @@ export interface SyncMutation {
     | 'recipe'
     | 'foodLog'
     | 'waterLog'
+    | 'bodyMeasurement'
     | 'consent'
     | 'user';
   entityId: string;

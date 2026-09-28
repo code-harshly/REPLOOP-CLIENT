@@ -89,7 +89,7 @@ export const CoachScreen: React.FC<{
 }> = ({ onManageCoach, onOpenChat }) => {
   const { tokens } = useTheme();
   const insets = useSafeAreaInsets();
-  const [tab, setTab] = useState<'mine' | 'trainers'>('trainers');
+  const [tab, setTab] = useState<'mine' | 'trainers'>('mine');
   // Seeded from the snapshot cache when revisiting the tab, so the list
   // renders instantly instead of flashing the loader on every visit.
   const [directory, setDirectory] = useState<DirectoryCoach[]>(() => readDirectorySnapshot()?.directory ?? []);

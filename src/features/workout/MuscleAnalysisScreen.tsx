@@ -5,7 +5,6 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  TextInput,
   Dimensions,
 } from 'react-native';
 import { useTheme } from '../../theme/tokens';
@@ -27,7 +26,7 @@ import {
   Sparkles,
   Footprints,
 } from 'lucide-react-native';
-import { kgToLb, lbToKg } from '../../lib/calc';
+import { kgToLb } from '../../lib/calc';
 import { useWeeklySteps } from '../../lib/useWeeklySteps';
 
 interface MuscleGroupPR {
@@ -66,8 +65,6 @@ export const MuscleAnalysisScreen: React.FC<MuscleAnalysisScreenProps> = ({ onBa
 
   // Modals / interactions
   const [selectedWorkoutModal, setSelectedWorkoutModal] = useState<string | null>(null);
-  const [isWeightEditOpen, setIsWeightEditOpen] = useState(false);
-  const [weightInput, setWeightInput] = useState('');
   const [volumeUnit, setVolumeUnit] = useState<'kg' | 'lb'>('kg');
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
   const [isStepsModalOpen, setIsStepsModalOpen] = useState(false);
@@ -84,13 +81,6 @@ export const MuscleAnalysisScreen: React.FC<MuscleAnalysisScreenProps> = ({ onBa
       // Single source of truth: profile weight pref. Default kg.
       const pref = u?.unitPrefs?.weight;
       setVolumeUnit(pref === 'lb' ? 'lb' : 'kg');
-      if (u?.weightKg) {
-        setWeightInput(
-          pref === 'lb' ? String(Math.round(kgToLb(u.weightKg))) : String(u.weightKg)
-        );
-      } else {
-        setWeightInput('');
-      }
     };
     const u = localDb.getUser();
     syncUserUnit(u);
@@ -195,17 +185,6 @@ export const MuscleAnalysisScreen: React.FC<MuscleAnalysisScreenProps> = ({ onBa
 
     return result;
   }, [loggedWorkoutDates]);
-
-  const handleSaveWeight = () => {
-    const parsed = parseFloat(weightInput);
-    if (!isNaN(parsed) && parsed > 0 && user) {
-      const kg = volumeUnit === 'lb' ? lbToKg(parsed) : parsed;
-      const updated = { ...user, weightKg: kg, updatedAt: new Date().toISOString() };
-      localDb.setUser(updated);
-      setUser(updated);
-    }
-    setIsWeightEditOpen(false);
-  };
 
   const handleStartTemplate = (name: string) => {
     const now = new Date().toISOString();
@@ -1136,23 +1115,19 @@ export const MuscleAnalysisScreen: React.FC<MuscleAnalysisScreenProps> = ({ onBa
             </View>
           </Pressable>
 
-          {/* Card 2: Body weight */}
-          <Pressable
-            onPress={() => setIsWeightEditOpen(true)}
-            style={styles.cardHalf}
-          >
+          {/* Card 2: Body weight (read-only — edit lives on Home) */}
+          <View style={styles.cardHalf}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
               <View style={{ flexDirection: 'row', alignItems: 'baseline' }}>
                 <Text style={styles.weightValue}>{bodyWeightDisplay}</Text>
                 <Text style={styles.weightUnit}>{bodyWeightUnitLabel}</Text>
               </View>
-              <SlidersHorizontal size={15} color={tokens.textSecondary} />
             </View>
             <View>
               <Text style={styles.cardLabel}>Body weight</Text>
-              <Text style={styles.cardSublabel}>{user?.weightKg ? 'From profile' : 'Tap to log'}</Text>
+              <Text style={styles.cardSublabel}>{user?.weightKg ? 'From profile' : 'No entry yet'}</Text>
             </View>
-          </Pressable>
+          </View>
         </View>
 
         {/* ROW 2: Wide Card (Activity Dot Matrix) */}
@@ -1365,37 +1340,6 @@ export const MuscleAnalysisScreen: React.FC<MuscleAnalysisScreenProps> = ({ onBa
             </View>
       </BottomSheet>
       )}
-
-      <BottomSheet
-        isOpen={isWeightEditOpen}
-        onClose={() => setIsWeightEditOpen(false)}
-        size="sm"
-        title="Log Body Weight"
-      >
-
-            <View>
-              <Text style={[styles.filterLabel, { marginBottom: 8 }]}>Weight in {volumeUnit === 'lb' ? 'pounds (lb)' : 'kilograms (kg)'}</Text>
-              <View style={styles.inputContainer}>
-                <TextInput
-                  style={styles.input}
-                  keyboardType="numeric"
-                  value={weightInput}
-                  onChangeText={setWeightInput}
-                  placeholderTextColor={tokens.textDisabled}
-                />
-                <Text style={styles.inputUnit}>{volumeUnit}</Text>
-              </View>
-            </View>
-
-            <View style={styles.modalActions}>
-              <Pressable onPress={() => setIsWeightEditOpen(false)} style={styles.cancelButton}>
-                <Text style={styles.cancelButtonText}>Cancel</Text>
-              </Pressable>
-              <Pressable onPress={handleSaveWeight} style={styles.startButton}>
-                <Text style={styles.startButtonText}>Save</Text>
-              </Pressable>
-            </View>
-      </BottomSheet>
 
       {selectedMusclePR && activeModalExercise && (
         <BottomSheet

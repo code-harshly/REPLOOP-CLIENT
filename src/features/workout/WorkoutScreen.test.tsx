@@ -1,7 +1,7 @@
 import { create, act } from 'react-test-renderer';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ThemeProvider } from '../../theme/tokens';
-import { WorkoutScreen, getAssignedTemplates } from './WorkoutScreen';
+import { WorkoutScreen, getAssignedTemplates, getVisibleAssignedTemplates, getLiveLinkedCoachIds } from './WorkoutScreen';
 import { GlassToggle } from '../../components/ui/GlassToggle';
 import { localDb } from '../../db/localDb';
 import type { WorkoutTemplate, User } from '../../types';
@@ -114,5 +114,83 @@ describe('WorkoutScreen coach section', () => {
     expect(text).toContain('No coach programs yet');
 
     act(() => tree.unmount());
+  });
+
+  it('hides stale stamps once pairings are known, keeping the live coach programs', () => {
+    localDb.upsertTemplate(makeTemplate('t1', 'Old Demo Plan', 'coach-old'));
+    localDb.upsertTemplate(makeTemplate('t2', 'Coach Hypertrophy', 'coach-9'));
+    localDb.setLinkedCoaches([
+      { coachId: 'coach-9', status: 'active', expiresAt: '2999-01-01T00:00:00.000Z' },
+    ]);
+
+    const tree = mountScreen();
+    expect(textOf(tree)).toContain('Coach (1)');
+
+    act(() => {
+      tree.root.findByType(GlassToggle).props.onChange('coach');
+    });
+    const text = textOf(tree);
+    expect(text).toContain('Coach Hypertrophy');
+    expect(text).not.toContain('Old Demo Plan');
+
+    act(() => tree.unmount());
+  });
+
+  it('shows the paired-but-nothing-assigned empty state', () => {
+    localDb.setLinkedCoaches([
+      { coachId: 'coach-9', status: 'active', expiresAt: '2999-01-01T00:00:00.000Z' },
+    ]);
+
+    const tree = mountScreen();
+    act(() => {
+      tree.root.findByType(GlassToggle).props.onChange('coach');
+    });
+    expect(textOf(tree)).toContain('No programs from your coach yet');
+
+    act(() => tree.unmount());
+  });
+});
+
+describe('getVisibleAssignedTemplates', () => {
+  const stale = makeTemplate('t1', 'Old Demo Plan', 'coach-old');
+  const live = makeTemplate('t2', 'Coach Hypertrophy', 'coach-9');
+  const mine = makeTemplate('t3', 'Mine');
+
+  it('hides nothing while pairings are unknown (null)', () => {
+    expect(getVisibleAssignedTemplates([stale, live, mine], null)).toEqual([stale, live]);
+  });
+
+  it('keeps only live-coach programs once pairings are known', () => {
+    expect(getVisibleAssignedTemplates([stale, live, mine], new Set(['coach-9']))).toEqual([live]);
+  });
+
+  it('shows none when paired with a coach that assigned nothing', () => {
+    expect(getVisibleAssignedTemplates([stale, live], new Set(['coach-other']))).toEqual([]);
+  });
+});
+
+describe('getLiveLinkedCoachIds', () => {
+  it('returns null until pairings have been fetched', () => {
+    expect(
+      getLiveLinkedCoachIds(
+        [{ coachId: 'coach-9', status: 'active', expiresAt: '2999-01-01T00:00:00.000Z' }],
+        null
+      )
+    ).toBeNull();
+  });
+
+  it('keeps only active, unexpired links', () => {
+    expect(
+      getLiveLinkedCoachIds(
+        [
+          { coachId: 'live', status: 'active', expiresAt: '2999-01-01T00:00:00.000Z' },
+          { coachId: 'pending', status: 'pending', expiresAt: '2999-01-01T00:00:00.000Z' },
+          { coachId: 'revoked', status: 'revoked', expiresAt: '2999-01-01T00:00:00.000Z' },
+          { coachId: 'expired', status: 'active', expiresAt: '2000-01-01T00:00:00.000Z' },
+          { coachId: 'no-expiry', status: 'active', expiresAt: null },
+        ],
+        '2026-01-01T00:00:00.000Z'
+      )
+    ).toEqual(new Set(['live']));
   });
 });
