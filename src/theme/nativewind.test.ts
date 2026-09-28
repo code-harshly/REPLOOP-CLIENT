@@ -77,8 +77,8 @@ describe('NativeWind build pipeline', () => {
     expect(classes.has('flex-row')).toBe(true);
     expect(classes.has('flex-wrap')).toBe(true);
     expect(classes.has('justify-between')).toBe(true);
-    // The card image aspect box.
-    expect(classes.has('aspect-[3/4]')).toBe(true);
+    // The coach card shell.
+    expect(classes.has('rounded-3xl')).toBe(true);
   });
 
   it('wraps every className usage on that screen', () => {

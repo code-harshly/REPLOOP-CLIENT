@@ -16,6 +16,14 @@ import {
 } from '../../components/ui/BasicComponents';
 import { GlassToggle } from '../../components/ui/GlassToggle';
 import { BottomSheet } from '../../components/ui/Modals';
+
+/** Split recipes into coach-assigned vs user-created (assignedBy stamp). */
+export function splitRecipes(recipes: Recipe[]): { assigned: Recipe[]; mine: Recipe[] } {
+  return {
+    assigned: recipes.filter((r) => r.assignedBy && !r.deletedAt),
+    mine: recipes.filter((r) => !r.assignedBy),
+  };
+}
 import { Plus, Minus, Trash2, UtensilsCrossed, Search, Bookmark } from 'lucide-react-native';
 import { USDA_CACHED_FOODS } from '../../data/usdaFoods';
 
@@ -59,7 +67,9 @@ export const AddFoodForm: React.FC<AddFoodFormProps> = ({
 }) => {
   const { tokens } = useTheme();
   const [mealSlot, setMealSlot] = useState<MealSlot>(initialMealSlot);
-  const [mode, setMode] = useState<'previous_meals' | 'search' | 'make_meal'>('previous_meals');
+  const [mode, setMode] = useState<'assigned' | 'my_meals' | 'search' | 'make_meal'>(() =>
+    recipes.some((r) => r.assignedBy) ? 'assigned' : 'my_meals'
+  );
   const [internalSearch, setInternalSearch] = useState('');
   // Controlled from the page's top bar when provided, otherwise internal.
   const search = searchQuery ?? internalSearch;
@@ -241,6 +251,12 @@ export const AddFoodForm: React.FC<AddFoodFormProps> = ({
     localDb.upsertFoodLog(log);
     onClose();
   };
+
+  // Coach-assigned vs user-created meals (synced rows stamped with assignedBy).
+  const { assigned: assignedRecipes, mine: myRecipes } = useMemo(
+    () => splitRecipes(recipes),
+    [recipes]
+  );
 
   // Search Results for Search Mode
   const searchResults = useMemo(() => {
@@ -488,37 +504,109 @@ export const AddFoodForm: React.FC<AddFoodFormProps> = ({
           <View style={styles.modeRow}>
             <Button
               size="sm"
-              variant={mode === 'previous_meals' ? 'primary' : 'secondary'}
-              onPress={() => setMode('previous_meals')}
+              variant={mode === 'assigned' ? 'primary' : 'secondary'}
+              onPress={() => setMode('assigned')}
               style={styles.modeButton}
             >
-              Previous
+              Assigned ({assignedRecipes.length})
             </Button>
             <Button
               size="sm"
-              variant={mode === 'make_meal' ? 'primary' : 'secondary'}
-              onPress={() => setMode('make_meal')}
+              variant={mode === 'my_meals' ? 'primary' : 'secondary'}
+              onPress={() => setMode('my_meals')}
+              style={styles.modeButton}
+            >
+              My Meals
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              onPress={() => setMode('assigned')}
               style={styles.modeButton}
             >
               + Make Meal
             </Button>
           </View>
 
-          {mode === 'previous_meals' ? (
+          {mode === 'assigned' ? (
             <View style={[styles.content, fill && styles.flexFill]}>
               <Text style={[styles.sectionLabel, { color: tokens.textSecondary }]}>
-                Previously Created Meals & Saved Recipes
+                Meals Assigned By Your Coach
               </Text>
-              {recipes.length === 0 ? (
+              {assignedRecipes.length === 0 ? (
                 <View style={styles.emptyContainer}>
                   <UtensilsCrossed size={32} color={tokens.textDisabled} />
                   <Text style={[styles.emptyText, { color: tokens.textSecondary }]}>
-                    No previous meals saved yet.{'\n'}Click "+ Make Meal" to create and save one!
+                    No assigned meals yet.{'\n'}Pair with a coach to get meal plans here!
                   </Text>
                 </View>
               ) : (
                 <ScrollView style={[styles.scrollList, fill && styles.flexScroll]} showsVerticalScrollIndicator={false}>
-                  {recipes.map((r) => (
+                  {assignedRecipes.map((r) => (
+                    <Pressable
+                      key={r.id}
+                      onPress={() => handleLogRecipe(r)}
+                      style={({ pressed }) => [
+                        styles.itemRow,
+                        {
+                          backgroundColor: tokens.surfaceElevated,
+                          borderColor: tokens.border,
+                          opacity: pressed ? 0.9 : 1,
+                        },
+                      ]}
+                    >
+                      <View style={styles.itemInfo}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                          <Text style={[styles.itemName, { color: tokens.textPrimary, flexShrink: 1 }]}>{r.name}</Text>
+                          <View
+                            style={{
+                              borderWidth: 1, borderRadius: 999,
+                              paddingHorizontal: 8, paddingVertical: 2,
+                              borderColor: tokens.border,
+                            }}
+                          >
+                            <Text style={{ fontSize: 9, fontWeight: '800', letterSpacing: 0.5, color: tokens.textSecondary }}>
+                              FROM COACH
+                            </Text>
+                          </View>
+                        </View>
+                        <Text style={[styles.itemMeta, { color: tokens.textSecondary }]}>
+                          {r.items.length} items • P: {r.totalProteinG}g | C: {r.totalCarbsG}g | F: {r.totalFatG}g
+                        </Text>
+                      </View>
+                      <View style={styles.itemActions}>
+                        <Text style={[styles.itemKcal, { color: tokens.textPrimary }]}>{r.totalKcal} kcal</Text>
+                        <Button size="sm" onPress={() => handleLogRecipe(r)}>Log</Button>
+                      </View>
+                    </Pressable>
+                  ))}
+                </ScrollView>
+              )}
+            </View>
+          ) : mode === 'my_meals' ? (
+            <View style={[styles.content, fill && styles.flexFill]}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                <Text style={[styles.sectionLabel, { color: tokens.textSecondary }]}>
+                  My Created Meals
+                </Text>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onPress={() => setMode('make_meal')}
+                >
+                  + New
+                </Button>
+              </View>
+              {myRecipes.length === 0 ? (
+                <View style={styles.emptyContainer}>
+                  <UtensilsCrossed size={32} color={tokens.textDisabled} />
+                  <Text style={[styles.emptyText, { color: tokens.textSecondary }]}>
+                    No meals saved yet.{'\n'}Tap "+ New" to create and save one!
+                  </Text>
+                </View>
+              ) : (
+                <ScrollView style={[styles.scrollList, fill && styles.flexScroll]} showsVerticalScrollIndicator={false}>
+                  {myRecipes.map((r) => (
                     <Pressable
                       key={r.id}
                       onPress={() => handleLogRecipe(r)}

@@ -62,6 +62,18 @@
             "imageWidth": 132,
             "resizeMode": "contain",
             "backgroundColor": "#000000"
+          },
+          "ios": {
+            "image": "./assets/splash.png",
+            "imageWidth": 132,
+            "resizeMode": "contain",
+            "backgroundColor": "#000000",
+            "dark": {
+              "image": "./assets/splash.png",
+              "imageWidth": 132,
+              "resizeMode": "contain",
+              "backgroundColor": "#000000"
+            }
           }
         }
       ]

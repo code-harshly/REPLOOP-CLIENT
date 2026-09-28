@@ -52,57 +52,23 @@ function storageKeyFor(userId: string | null | undefined): string {
   return userId ? `${STORAGE_KEY}:${userId}` : STORAGE_KEY;
 }
 
-// Seed default templates if database is fresh
-const DEFAULT_TEMPLATES: WorkoutTemplate[] = [
-  {
-    id: 'tmpl_push_a',
-    userId: 'default_user',
-    name: 'Push (Chest / Shoulders / Triceps)',
-    notes: 'Heavy compound push focus',
-    sortOrder: 0,
-    exercises: [
-      { id: 'te_1', templateId: 'tmpl_push_a', exerciseId: 'ex_bb_bench', plannedSets: 4, sortOrder: 0 },
-      { id: 'te_2', templateId: 'tmpl_push_a', exerciseId: 'ex_incline_db_bench', plannedSets: 3, sortOrder: 1 },
-      { id: 'te_3', templateId: 'tmpl_push_a', exerciseId: 'ex_overhead_press', plannedSets: 3, sortOrder: 2 },
-      { id: 'te_4', templateId: 'tmpl_push_a', exerciseId: 'ex_db_lateral_raise', plannedSets: 4, sortOrder: 3 },
-      { id: 'te_5', templateId: 'tmpl_push_a', exerciseId: 'ex_tricep_rope_pushdown', plannedSets: 3, sortOrder: 4 },
-    ],
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
-  },
-  {
-    id: 'tmpl_pull_a',
-    userId: 'default_user',
-    name: 'Pull (Back / Rear Delts / Biceps)',
-    notes: 'Deadlift & vertical pull focus',
-    sortOrder: 1,
-    exercises: [
-      { id: 'te_6', templateId: 'tmpl_pull_a', exerciseId: 'ex_bb_deadlift', plannedSets: 3, sortOrder: 0 },
-      { id: 'te_7', templateId: 'tmpl_pull_a', exerciseId: 'ex_pull_up', plannedSets: 3, sortOrder: 1 },
-      { id: 'te_8', templateId: 'tmpl_pull_a', exerciseId: 'ex_bb_bent_row', plannedSets: 3, sortOrder: 2 },
-      { id: 'te_9', templateId: 'tmpl_pull_a', exerciseId: 'ex_face_pull', plannedSets: 4, sortOrder: 3 },
-      { id: 'te_10', templateId: 'tmpl_pull_a', exerciseId: 'ex_bb_bicep_curl', plannedSets: 3, sortOrder: 4 },
-    ],
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
-  },
-  {
-    id: 'tmpl_legs_a',
-    userId: 'default_user',
-    name: 'Legs (Quads / Hamstrings / Calves)',
-    notes: 'Squat & RDL hypertrophy focus',
-    sortOrder: 2,
-    exercises: [
-      { id: 'te_11', templateId: 'tmpl_legs_a', exerciseId: 'ex_bb_squat', plannedSets: 4, sortOrder: 0 },
-      { id: 'te_12', templateId: 'tmpl_legs_a', exerciseId: 'ex_rdl', plannedSets: 3, sortOrder: 1 },
-      { id: 'te_13', templateId: 'tmpl_legs_a', exerciseId: 'ex_leg_press', plannedSets: 3, sortOrder: 2 },
-      { id: 'te_14', templateId: 'tmpl_legs_a', exerciseId: 'ex_lying_leg_curl', plannedSets: 3, sortOrder: 3 },
-      { id: 'te_15', templateId: 'tmpl_legs_a', exerciseId: 'ex_standing_calf_raise', plannedSets: 4, sortOrder: 4 },
-    ],
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
-  },
-];
+// Demo starter templates (Push / Pull / Legs) shipped in earlier builds.
+// Seeding is removed: fresh users start with zero templates and build their
+// own or receive their coach's. IDs below are stripped on load (with cloud
+// tombstones) so existing devices also start clean — same precedent as the
+// legacy demo session strip above.
+const LEGACY_DEMO_TEMPLATE_IDS = new Set(['tmpl_push_a', 'tmpl_pull_a', 'tmpl_legs_a']);
+
+function stripLegacyDemoTemplates(templates: WorkoutTemplate[]): {
+  clean: WorkoutTemplate[];
+  strippedIds: string[];
+} {
+  const clean = (templates || []).filter((t) => !LEGACY_DEMO_TEMPLATE_IDS.has(t.id));
+  const strippedIds = (templates || [])
+    .filter((t) => LEGACY_DEMO_TEMPLATE_IDS.has(t.id))
+    .map((t) => t.id);
+  return { clean, strippedIds };
+}
 
 /**
  * No demo seed data: fresh users start with zero sessions and sets.

@@ -26,12 +26,14 @@ interface SettingsScreenProps {
   onBack: () => void;
   onLogout: () => void;
   onOpenProfile: () => void;
+  onOpenMyCoach: () => void;
 }
 
 export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   onBack,
   onLogout,
   onOpenProfile,
+  onOpenMyCoach,
 }) => {
   const { mode, setMode, tokens } = useTheme();
   const [syncStatus, setSyncStatus] = useState(syncEngine.getStatus());
@@ -282,6 +284,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         <Card style={{ gap: SPACING.xs }}>
           <SectionHeader title="Account" />
           <ListRow title="Athlete Profile" onPress={onOpenProfile} />
+          <ListRow title="My Coach" subtitle="Pairing, sharing & messages" onPress={onOpenMyCoach} />
           <ListRow title="Nutrition Targets" onPress={() => setShowTargetsModal(true)} />
           <ListRow
             title={isExporting ? 'Preparing export…' : 'Export Data'}

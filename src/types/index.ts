@@ -61,7 +61,7 @@ export interface User {
 export interface ConsentRecord {
   id: string;
   userId: string;
-  type: 'terms' | 'privacy' | 'data_processing' | 'disclaimer';
+  type: 'terms' | 'privacy' | 'data_processing' | 'disclaimer' | 'coach_sharing';
   documentVersion: string;
   acceptedAt: string;
   ip?: string;
@@ -89,6 +89,8 @@ export interface WorkoutTemplate {
   updatedAt: string;
   deletedAt?: string | null;
   serverSeq?: number;
+  /** Coach user id when this template was assigned by a coach. */
+  assignedBy?: string | null;
 }
 
 export interface TemplateExercise {
@@ -178,6 +180,8 @@ export interface Recipe {
   updatedAt: string;
   deletedAt?: string | null;
   serverSeq?: number;
+  /** Coach user id when this recipe was assigned by a coach. */
+  assignedBy?: string | null;
 }
 
 export interface RecipeItem {
@@ -267,4 +271,85 @@ export interface SyncPullResponse {
   }[];
   nextCursor: number;
   hasMore: boolean;
+}
+
+// ── Coach pairing + chat (mirrors COACH/supabase/coach_schema.sql) ──
+
+export type CoachLinkStatus = 'pending' | 'active' | 'revoked' | 'expired';
+
+export type SharingScope = 'workouts' | 'nutrition' | 'body';
+
+export interface CoachClientLink {
+  coachId: string;
+  clientId: string;
+  status: CoachLinkStatus;
+  invitedBy: 'coach' | 'client';
+  sharingScope: SharingScope[];
+  /** Optional note sent with a Connect request (≤500 chars). */
+  requestMessage?: string | null;
+  /** Set on accept — the 3-month program clock starts here. */
+  activatedAt?: string | null;
+  /** Generated: activated_at + 3 months. Null until accepted. */
+  expiresAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CoachCard {
+  id: string;
+  name: string;
+  gym: string;
+  specialties: string[];
+  bio: string;
+  inviteCode: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  coachId: string;
+  clientId: string;
+  senderId: string;
+  body: string;
+  createdAt: string;
+  readAt?: string | null;
+}
+
+// ── Coach directory: follow + reviews + public stats ────────────
+
+export interface CoachFollow {
+  coachId: string;
+  clientId: string;
+  createdAt: string;
+}
+
+export interface CoachReview {
+  id: string;
+  coachId: string;
+  clientId: string;
+  rating: number; // 1–5
+  body: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CoachStats {
+  avgRating: number | null;
+  reviewCount: number;
+  followerCount: number;
+  activeClientCount: number;
+  /** Completed assigned plans ÷ assigned plans (90d); null when none. */
+  successRate: number | null;
+}
+
+/** A program link is live only while active AND unexpired. */
+export function isLinkLive(link: Pick<CoachClientLink, 'status' | 'expiresAt'>, now = Date.now()): boolean {
+  if (link.status !== 'active') return false;
+  if (!link.expiresAt) return false;
+  return new Date(link.expiresAt).getTime() > now;
+}
+
+/** Whole days left on a live program (0 when expired). */
+export function programDaysLeft(link: Pick<CoachClientLink, 'expiresAt'>, now = Date.now()): number {
+  if (!link.expiresAt) return 0;
+  return Math.max(0, Math.ceil((new Date(link.expiresAt).getTime() - now) / 86400000));
 }

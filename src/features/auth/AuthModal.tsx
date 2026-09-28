@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { View, Text, Modal, ScrollView, Pressable, StyleSheet, Platform, KeyboardAvoidingView } from 'react-native';
 import { Image as ExpoImage } from 'expo-image';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../theme/tokens';
 import { localDb, generateId } from '../../db/localDb';
 import { User, ConsentRecord } from '../../types';
@@ -41,6 +41,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
   const [error, setError] = useState<string | null>(null);
   const [showMedicalModal, setShowMedicalModal] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+
+  // Top clearance that does not depend on measured insets: inside an iOS
+  // modal (especially under Expo Go), the safe-area top inset has been
+  // observed arriving as 0 and never updating, which parks the brand under
+  // the notch/Dynamic Island. Floor at 59pt (Dynamic Island height) so the
+  // mark always clears it; when insets measure correctly they win via max().
+  const insets = useSafeAreaInsets();
+  const topPad = Platform.OS === 'ios' ? Math.max(insets.top, 59) : Math.max(insets.top, 8);
 
   // The sign-in form is short, so the brand can be large. Sign-up packs six
   // fields plus three consent rows, and the mark steps down so everything still
@@ -149,7 +157,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
       {/* Fully opaque and theme-coloured: solid black in dark mode, solid white
           in light. Nothing shows through from the screen underneath. */}
       <View style={[styles.backdrop, { backgroundColor: tokens.bg }]}>
-        <SafeAreaView style={styles.safe}>
+        {/* Explicit edges: the brand mark must clear the notch/status bar on
+            every iOS device even if library edge defaults ever change. Top is
+            handled manually via topPad (see above), so it is excluded here to
+            avoid double padding when insets do measure correctly. */}
+        <SafeAreaView edges={['left', 'right', 'bottom']} style={[styles.safe, { paddingTop: topPad }]}>
           {/* REPLOOP branding, on the page background above the form. */}
           <View style={styles.brand}>
             <View style={[styles.logoTile, { width: markSize, height: markSize, borderRadius: markSize * 0.29 }]}>

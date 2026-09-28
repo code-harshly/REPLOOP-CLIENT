@@ -247,6 +247,9 @@ export const DietScreen: React.FC<DietScreenProps> = ({ onOpenAddFood }) => {
             <Text style={[styles.energyDivider, { color: tokens.textSecondary }]}>•</Text>
             <Text style={[styles.energyStatText, { color: tokens.textSecondary }]}>
               Target: <Text style={{ color: tokens.textPrimary, fontWeight: '700' }}>{targetKcal}</Text>
+              {(dietProfile as any)?.assignedBy ? (
+                <Text style={{ color: tokens.textSecondary }}> · by coach</Text>
+              ) : null}
             </Text>
           </View>
         </Card>

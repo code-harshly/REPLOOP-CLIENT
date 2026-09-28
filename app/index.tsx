@@ -10,6 +10,8 @@ import { DietScreen } from '../src/features/diet/DietScreen';
 import { AddFoodScreen } from '../src/features/diet/AddFoodScreen';
 import { CoachScreen, AiChatScreen } from '../src/features/coach/CoachViews';
 import { SettingsScreen } from '../src/features/settings/SettingsScreen';
+import { MyCoachScreen } from '../src/features/mycoach/MyCoachScreen';
+import { CoachChatScreen } from '../src/features/mycoach/CoachChatScreen';
 import { MuscleAnalysisScreen } from '../src/features/workout/MuscleAnalysisScreen';
 import { ProfileScreen } from '../src/features/profile/ProfileScreen';
 import { AuthModal } from '../src/features/auth/AuthModal';
@@ -25,6 +27,9 @@ export default function MainApp() {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isMuscleAnalysisOpen, setIsMuscleAnalysisOpen] = useState(false);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
+  const [isMyCoachOpen, setIsMyCoachOpen] = useState(false);
+  const [coachChatCtx, setCoachChatCtx] = useState<{ coachId: string; coachName: string } | null>(null);
+  const isCoachChatOpen = coachChatCtx !== null;
   const [isAuthOpen, setIsAuthOpen] = useState(false);
   const [isAiChatOpen, setIsAiChatOpen] = useState(false);
   const [addFoodCtx, setAddFoodCtx] = useState<{ slot: MealSlot; date: string } | null>(null);
@@ -40,6 +45,8 @@ export default function MainApp() {
     setIsMuscleAnalysisOpen(false);
     setIsAiChatOpen(false);
     setIsProfileOpen(false);
+    setIsMyCoachOpen(false);
+    setCoachChatCtx(null);
     setAddFoodCtx(null);
     setCurrentTab(tab);
   };
@@ -97,7 +104,7 @@ export default function MainApp() {
     setIsAuthOpen(true);
   };
 
-  const isOverlayOpen = isSettingsOpen || isMuscleAnalysisOpen || isAiChatOpen || isProfileOpen || isAddFoodOpen;
+  const isOverlayOpen = isSettingsOpen || isMuscleAnalysisOpen || isAiChatOpen || isProfileOpen || isAddFoodOpen || isMyCoachOpen || isCoachChatOpen;
 
   const dimsBackground = isOverlayOpen;
 
@@ -152,7 +159,10 @@ export default function MainApp() {
               <DietScreen onOpenAddFood={handleOpenAddFood} />
           )}
           {currentTab === 'coach' && (
-              <CoachScreen />
+              <CoachScreen
+                onManageCoach={() => setIsMyCoachOpen(true)}
+                onOpenChat={(coachId, coachName) => setCoachChatCtx({ coachId, coachName })}
+              />
           )}
         </View>
 
@@ -163,6 +173,7 @@ export default function MainApp() {
               onBack={() => setIsSettingsOpen(false)}
               onLogout={() => { handleLogout(); setIsSettingsOpen(false); }}
               onOpenProfile={() => { setIsSettingsOpen(false); setIsProfileOpen(true); }}
+              onOpenMyCoach={() => { setIsSettingsOpen(false); setIsMyCoachOpen(true); }}
             />
           </View>
         )}
@@ -185,6 +196,30 @@ export default function MainApp() {
         {isProfileOpen && (
           <View style={[styles.overlay, { backgroundColor: tokens.bg }]}>
             <ProfileScreen onBack={() => setIsProfileOpen(false)} />
+          </View>
+        )}
+
+        {/* Full-screen overlay: My Coach */}
+        {isMyCoachOpen && (
+          <View style={[styles.overlay, { backgroundColor: tokens.bg }]}>
+            <MyCoachScreen
+              onBack={() => setIsMyCoachOpen(false)}
+              onOpenChat={(coachId, coachName) => {
+                setIsMyCoachOpen(false);
+                setCoachChatCtx({ coachId, coachName });
+              }}
+            />
+          </View>
+        )}
+
+        {/* Full-screen overlay: Coach Chat */}
+        {isCoachChatOpen && coachChatCtx && (
+          <View style={[styles.overlay, { backgroundColor: tokens.bg, zIndex: 20 }]}>
+            <CoachChatScreen
+              coachId={coachChatCtx.coachId}
+              coachName={coachChatCtx.coachName}
+              onBack={() => setCoachChatCtx(null)}
+            />
           </View>
         )}
 

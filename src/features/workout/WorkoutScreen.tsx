@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   View,
   Text,
@@ -18,7 +18,6 @@ import {
 } from '../../types';
 import { localDb, generateId } from '../../db/localDb';
 import { EXERCISE_LIBRARY } from '../../data/exercises';
-import { kgToLb } from '../../lib/calc';
 import {
   Button,
   IconButton,
@@ -30,33 +29,31 @@ import { GlassToggle } from '../../components/ui/GlassToggle';
 import { SPACING, BORDER_RADIUS } from '../../theme/spacing';
 import { BottomSheet } from '../../components/ui/Modals';
 import { WorkoutPreviewModal } from './WorkoutPreviewModal';
-import { WorkoutAnalysisModal } from './WorkoutAnalysisModal';
 import {
   Play,
   Plus,
   Trash2,
   Edit2,
   Dumbbell,
-  ChevronRight,
-  BarChart2,
 } from 'lucide-react-native';
 import { ActiveWorkoutView } from './ActiveWorkoutView';
 import { ExercisePickerModal } from './ExercisePickerModal';
 import { ExerciseThumbnail } from './ExerciseThumbnail';
 
+/** Templates assigned by the coach (synced rows stamped with assignedBy). */
+export function getAssignedTemplates(templates: WorkoutTemplate[]): WorkoutTemplate[] {
+  return templates.filter((t) => t.assignedBy && !t.deletedAt);
+}
+
 export const WorkoutScreen: React.FC = () => {
   const { tokens } = useTheme();
   const insets = useSafeAreaInsets();
-  const weightUnit: 'kg' | 'lb' = localDb.getUser()?.unitPrefs?.weight === 'lb' ? 'lb' : 'kg';
-  const displayVol = (kg: number) =>
-    weightUnit === 'lb' ? `${Math.round(kgToLb(kg))} lb` : `${Math.round(kg)} kg`;
-  const displayLoad = (kg: number) =>
-    weightUnit === 'lb' ? `${Math.round(kgToLb(kg))} lb` : `${kg} kg`;
 
-  // Top Section: 'templates' | 'history'
+  // Top Section: 'templates' | 'coach'
   // (Library tab removed — exercise search lives in the ExercisePickerModal
-  // used by template editing, preview and active sessions.)
-  const [activeTab, setActiveTab] = useState<'templates' | 'history'>('templates');
+  // used by template editing, preview and active sessions. History lives on
+  // Home — this tab's second section shows coach-assigned programs.)
+  const [activeTab, setActiveTab] = useState<'templates' | 'coach'>('templates');
 
   // Database states
   // Seeded synchronously — see the note in HomeScreen. The store is already
@@ -66,14 +63,18 @@ export const WorkoutScreen: React.FC = () => {
   const [allSets, setAllSets] = useState<LoggedSet[]>(() => localDb.getSets());
   const [activeSession, setActiveSession] = useState<WorkoutSession | null>(null);
 
+  // Templates assigned by the coach (synced rows stamped with assignedBy).
+  const assignedTemplates = useMemo(
+    () => getAssignedTemplates(templates),
+    [templates]
+  );
+
   // Active Session Timer
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
 
   // Modals & Editors
   const [isTemplateEditorOpen, setIsTemplateEditorOpen] = useState(false);
   const [editingTemplate, setEditingTemplate] = useState<WorkoutTemplate | null>(null);
-  const [viewingHistorySession, setViewingHistorySession] = useState<WorkoutSession | null>(null);
-  const [analyzingSession, setAnalyzingSession] = useState<WorkoutSession | null>(null);
   const [exercisePickerOpen, setExercisePickerOpen] = useState(false);
   const [isWorkoutPreviewOpen, setIsWorkoutPreviewOpen] = useState(false);
   const [previewTemplate, setPreviewTemplate] = useState<WorkoutTemplate | null>(null);
@@ -210,7 +211,7 @@ export const WorkoutScreen: React.FC = () => {
             Workout
           </Text>
           <Text style={[styles.headerSubtitle, { color: tokens.textSecondary }]}>
-            Templates & lifting history
+            Templates & coach programs
           </Text>
         </View>
 
@@ -225,12 +226,12 @@ export const WorkoutScreen: React.FC = () => {
         </Button>
       </View>
 
-      {/* Main Mode Toggle: Templates | History */}
+      {/* Main Mode Toggle: Templates | Coach */}
       <View style={styles.tabContainer}>
-        <GlassToggle<'templates' | 'history'>
+        <GlassToggle<'templates' | 'coach'>
           options={[
             { value: 'templates', label: `Templates (${templates.length})` },
-            { value: 'history', label: `History (${sessions.filter((s) => s.status === 'completed').length})` },
+            { value: 'coach', label: `Coach (${assignedTemplates.length})` },
           ]}
           value={activeTab}
           onChange={setActiveTab}
@@ -288,9 +289,24 @@ export const WorkoutScreen: React.FC = () => {
                   <Card key={tmpl.id} style={styles.templateCard}>
                     <View style={styles.templateHeader}>
                       <View style={{ flex: 1 }}>
-                        <Text style={[styles.templateName, { color: tokens.textPrimary }]}>
-                          {tmpl.name}
-                        </Text>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                          <Text style={[styles.templateName, { color: tokens.textPrimary, flexShrink: 1 }]}>
+                            {tmpl.name}
+                          </Text>
+                          {tmpl.assignedBy ? (
+                            <View
+                              style={{
+                                borderWidth: 1, borderRadius: 999,
+                                paddingHorizontal: 8, paddingVertical: 2,
+                                borderColor: tokens.border,
+                              }}
+                            >
+                              <Text style={{ fontSize: 9, fontWeight: '800', letterSpacing: 0.5, color: tokens.textSecondary }}>
+                                FROM COACH
+                              </Text>
+                            </View>
+                          ) : null}
+                        </View>
                         {tmpl.notes ? (
                           <Text style={[styles.templateNotes, { color: tokens.textSecondary }]}>
                             {tmpl.notes}
@@ -350,72 +366,82 @@ export const WorkoutScreen: React.FC = () => {
           </View>
         )}
 
-        {/* SECTION 2: HISTORY */}
-        {activeTab === 'history' && (
+        {/* SECTION 2: COACH — programs assigned by the coach (start-only) */}
+        {activeTab === 'coach' && (
           <View style={styles.section}>
-            {sessions.filter((s) => s.status === 'completed').length === 0 ? (
+            <View style={styles.sectionHeader}>
+              <Text style={[styles.sectionLabel, { color: tokens.textSecondary }]}>
+                COACH PROGRAMS
+              </Text>
+            </View>
+
+            {assignedTemplates.length === 0 ? (
               <Card style={styles.emptyCard}>
-                <Dumbbell size={32} color={tokens.textDisabled} style={{ marginBottom: 12 }} />
                 <Text style={[styles.emptyTitle, { color: tokens.textPrimary }]}>
-                  No completed sessions yet
+                  No coach programs yet
                 </Text>
                 <Text style={[styles.emptySubtitle, { color: tokens.textSecondary }]}>
-                  Start a session or log an ad-hoc workout to build your history logbook.
+                  Pair with a coach to get training plans here.
                 </Text>
-                <Button onPress={() => handleOpenPreview()}>Start First Workout</Button>
               </Card>
             ) : (
               <View style={styles.list}>
-                {sessions
-                  .filter((s) => s.status === 'completed')
-                  .sort((a, b) => new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime())
-                  .map((session) => {
-                    const sSets = allSets.filter((s) => s.sessionId === session.id);
-                    const workingSets = sSets.filter((s) => s.type !== 'warmup');
-                    const totalVolumeKg = workingSets.reduce(
-                      (sum, s) => sum + s.weightKg * s.reps,
-                      0
-                    );
-                    const dateFormatted = new Date(session.startedAt).toLocaleDateString(undefined, {
-                      weekday: 'short',
-                      month: 'short',
-                      day: 'numeric',
-                    });
-
-                    return (
-                      <Card
-                        key={session.id}
-                        style={styles.historyCard}
-                        onPress={() => setViewingHistorySession(session)}
-                      >
-                        <View style={{ flex: 1 }}>
-                          <Text style={[styles.historyName, { color: tokens.textPrimary }]}>
-                            {session.name}
+                {assignedTemplates.map((tmpl) => (
+                  <Card key={tmpl.id} style={styles.templateCard}>
+                    <View style={styles.templateHeader}>
+                      <View style={{ flex: 1 }}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                          <Text style={[styles.templateName, { color: tokens.textPrimary, flexShrink: 1 }]}>
+                            {tmpl.name}
                           </Text>
-                          <Text style={[styles.historyMeta, { color: tokens.textSecondary }]}>
-                            {dateFormatted} • {Math.round(session.durationSeconds / 60)} mins
-                          </Text>
-                          <Text style={[styles.historyStats, { color: tokens.textSecondary }]}>
-                            {workingSets.length} working sets • {displayVol(totalVolumeKg)} volume
-                          </Text>
-                        </View>
-
-                        <View style={styles.historyActions}>
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            onPress={() => {
-                              setAnalyzingSession(session);
+                          <View
+                            style={{
+                              borderWidth: 1, borderRadius: 999,
+                              paddingHorizontal: 8, paddingVertical: 2,
+                              borderColor: tokens.border,
                             }}
-                            icon={<BarChart2 size={14} color={tokens.textPrimary} />}
                           >
-                            Analysis
-                          </Button>
-                          <ChevronRight size={18} color={tokens.textSecondary} />
+                            <Text style={{ fontSize: 9, fontWeight: '800', letterSpacing: 0.5, color: tokens.textSecondary }}>
+                              FROM COACH
+                            </Text>
+                          </View>
                         </View>
-                      </Card>
-                    );
-                  })}
+                        {tmpl.notes ? (
+                          <Text style={[styles.templateNotes, { color: tokens.textSecondary }]}>
+                            {tmpl.notes}
+                          </Text>
+                        ) : null}
+                      </View>
+                    </View>
+
+                    {/* Exercises in template preview */}
+                    <View style={styles.templateExerciseList}>
+                      {tmpl.exercises.map((te, idx) => {
+                        const ex = EXERCISE_LIBRARY.find((e) => e.id === te.exerciseId);
+                        return (
+                          <View key={te.id || idx} style={styles.templateExerciseRow}>
+                            <Text numberOfLines={1} style={[styles.templateExerciseName, { color: tokens.textSecondary }]}>
+                              {ex?.name || 'Exercise'}
+                            </Text>
+                            <Text style={[styles.templateExerciseSets, { color: tokens.textSecondary }]}>
+                              {te.plannedSets} sets
+                            </Text>
+                          </View>
+                        );
+                      })}
+                    </View>
+
+                    <Button
+                      fullWidth
+                      onPress={() => handleOpenPreview(tmpl)}
+                      icon={<Play size={15} color="#000000" />}
+                      style={{ backgroundColor: '#22C55E', borderColor: '#22C55E' }}
+                      textColor="#000000"
+                    >
+                      Start Workout
+                    </Button>
+                  </Card>
+                ))}
               </View>
             )}
           </View>
@@ -569,71 +595,6 @@ export const WorkoutScreen: React.FC = () => {
         </BottomSheet>
       )}
 
-      {/* History Session Detail Sheet */}
-      {viewingHistorySession && (
-        <BottomSheet
-          isOpen={!!viewingHistorySession}
-          onClose={() => setViewingHistorySession(null)}
-          title={viewingHistorySession.name}
-        >
-          <View style={styles.modalContent}>
-            <View style={styles.historyDetailHeader}>
-              <Text style={[styles.historyDetailMeta, { color: tokens.textSecondary }]}>
-                {new Date(viewingHistorySession.startedAt).toLocaleString()}
-              </Text>
-              <Text style={[styles.historyDetailMeta, { color: tokens.textSecondary }]}>
-                {Math.round(viewingHistorySession.durationSeconds / 60)} minutes
-              </Text>
-            </View>
-
-            <View style={styles.historyDetailList}>
-              {allSets
-                .filter((s) => s.sessionId === viewingHistorySession.id)
-                .map((st) => {
-                  const ex = EXERCISE_LIBRARY.find((e) => e.id === st.exerciseId);
-                  return (
-                    <View
-                      key={st.id}
-                      style={[styles.historyDetailRow, { backgroundColor: tokens.surfaceElevated }]}
-                    >
-                      <View style={{ flex: 1 }}>
-                        <Text style={[styles.historyDetailExName, { color: tokens.textPrimary }]}>
-                          {ex?.name}
-                        </Text>
-                        <Text style={[styles.historyDetailExMeta, { color: tokens.textSecondary }]}>
-                          Set {st.setIndex} • {st.type}
-                          {st.note && ` • "${st.note}"`}
-                        </Text>
-                      </View>
-                      <View style={styles.historyDetailExStats}>
-                        <Text style={[styles.historyDetailExLoad, { color: tokens.textPrimary }]}>
-                          {displayLoad(st.weightKg)} × {st.reps}
-                        </Text>
-                      </View>
-                    </View>
-                  );
-                })}
-            </View>
-
-            <View style={styles.historyDetailFooter}>
-              <Button
-                variant="destructive"
-                fullWidth
-                onPress={() => {
-                  localDb.deleteSession(viewingHistorySession.id);
-                  setViewingHistorySession(null);
-                }}
-              >
-                Delete Session
-              </Button>
-              <Button variant="secondary" fullWidth onPress={() => setViewingHistorySession(null)}>
-                Close
-              </Button>
-            </View>
-          </View>
-        </BottomSheet>
-      )}
-
       {/* Exercise Picker Modal for Template Creation / Editing */}
       <ExercisePickerModal
         isOpen={exercisePickerOpen}
@@ -650,14 +611,6 @@ export const WorkoutScreen: React.FC = () => {
         initialTemplate={previewTemplate}
         templates={templates}
         onStartWorkout={(tmpl) => handleStartSession(tmpl)}
-      />
-
-      {/* Workout Analysis Modal */}
-      <WorkoutAnalysisModal
-        isOpen={!!analyzingSession}
-        onClose={() => setAnalyzingSession(null)}
-        session={analyzingSession}
-        allSets={allSets}
       />
     </Screen>
   );

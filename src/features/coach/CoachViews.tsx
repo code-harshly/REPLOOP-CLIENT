@@ -1,8 +1,73 @@
-import React, { useState, useRef, useMemo } from 'react';
-import { View, Text, ScrollView, Pressable, TextInput, Dimensions, ActivityIndicator } from 'react-native';
+import React, { useState, useRef, useMemo, useEffect } from 'react';
+import { View, Text, ScrollView, Pressable, TextInput, Dimensions, ActivityIndicator, RefreshControl } from 'react-native';
 import { Image as ExpoImage } from 'expo-image';
-import { localDb } from '../../db/localDb';
+import { localDb, generateId } from '../../db/localDb';
 import { toLocalDateKey } from '../../lib/dates';
+import { syncEngine } from '../../sync/syncEngine';
+import {
+  fetchMyLinks,
+  fetchCoachDirectory,
+  fetchCoachStats,
+  fetchMyFollows,
+  followCoach,
+  unfollowCoach,
+  requestPairing,
+  fetchReviewsForCoach,
+  fetchMyReview,
+  upsertReview,
+  assertSessionValid,
+  describeCloudError,
+  readDirectorySnapshot,
+  writeDirectorySnapshot,
+} from '../mycoach/myCoachService';
+import {
+  isLinkLive,
+  programDaysLeft,
+  type CoachCard as DirectoryCoach,
+  type CoachClientLink,
+  type CoachStats,
+  type CoachReview,
+} from '../../types';
+import { GlassToggle } from '../../components/ui/GlassToggle';
+
+/** One directory row: public card + aggregates + my relationship to them. */
+export interface DirectoryEntry {
+  coach: DirectoryCoach;
+  stats: CoachStats | null;
+  linkStatus: 'none' | 'pending' | 'active' | 'expired' | 'revoked';
+  followed: boolean;
+  daysLeft: number;
+}
+
+export function filterDirectory(coaches: DirectoryCoach[], query: string): DirectoryCoach[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return coaches;
+  return coaches.filter(
+    (coach) =>
+      coach.name.toLowerCase().includes(q) ||
+      coach.gym.toLowerCase().includes(q) ||
+      coach.bio.toLowerCase().includes(q) ||
+      coach.specialties.some((s) => s.toLowerCase().includes(q))
+  );
+}
+
+/** "New" when nobody has reviewed yet; otherwise e.g. "4.8". */
+export function ratingLabel(avg: number | null, count: number): string {
+  if (!count || avg == null) return 'New';
+  return avg.toFixed(1);
+}
+
+/** Success share as "82%" or em-dash when there is nothing to measure yet. */
+export function formatSuccessRate(rate: number | null): string {
+  if (rate == null) return '—';
+  return `${Math.round(rate * 100)}%`;
+}
+
+const initialsOf = (name?: string) => {
+  const first = name?.trim().split(' ')[0] || '';
+  if (!first) return 'CO';
+  return first.slice(0, 2).toUpperCase();
+};
 import {
   Star,
   CheckCircle2,
@@ -18,115 +83,191 @@ import { useTheme } from '../../theme/tokens';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BottomSheet } from '../../components/ui/Modals';
 
-export interface Coach {
-  id: string;
-  name: string;
-  title: string;
-  rating: number;
-  reviewsCount: number;
-  avatar: string;
-  bio: string;
-  specialties: string[];
-  experience: string;
-  location: string;
-  followers: string;
-  successRate: string;
-  philosophy: string;
-}
-
-const EXPERT_COACHES: Coach[] = [
-  {
-    id: 'c1',
-    name: 'Marcus Vance',
-    title: 'Strength & Hypertrophy Specialist',
-    rating: 4.9,
-    reviewsCount: 128,
-    avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=800&auto=format&fit=crop',
-    bio: 'Former collegiate athlete and IFBB Pro coach with 10+ years helping lifters break through plateaus and build dense muscle mass.',
-    specialties: ['Hypertrophy', 'Powerbuilding', 'Overload'],
-    experience: '10 Years Exp',
-    location: 'Austin, TX',
-    followers: '24.5K',
-    successRate: '98%',
-    philosophy: 'Volume, recovery, and relentless execution of compound movements.',
-  },
-  {
-    id: 'c2',
-    name: 'Elena Rostova',
-    title: 'Powerlifting & Biomechanics Coach',
-    rating: 5.0,
-    reviewsCount: 94,
-    avatar: 'https://images.unsplash.com/photo-1517838277536-f5f99be501cd?q=80&w=800&auto=format&fit=crop',
-    bio: 'National powerlifting champion and strength coach. Specializing in injury-free squat, bench, and deadlift optimization.',
-    specialties: ['Powerlifting', 'Barbell Mechanics', 'Mobility'],
-    experience: '8 Years Exp',
-    location: 'Denver, CO',
-    followers: '19.2K',
-    successRate: '99%',
-    philosophy: 'Technique is the ultimate gateway to superhuman strength.',
-  },
-  {
-    id: 'c3',
-    name: 'Jordan Lee',
-    title: 'Sports Nutritionist & Fat Loss Expert',
-    rating: 4.8,
-    reviewsCount: 156,
-    avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?q=80&w=800&auto=format&fit=crop',
-    bio: 'MS in Nutrition Science. Helping busy professionals shred body fat while retaining peak gym performance.',
-    specialties: ['Macro Coaching', 'Body Recomp', 'Metabolic'],
-    experience: '7 Years Exp',
-    location: 'Miami, FL',
-    followers: '31.8K',
-    successRate: '97%',
-    philosophy: 'Sustainable nutrition without starvation or losing your social life.',
-  },
-  {
-    id: 'c4',
-    name: 'Maya Lin',
-    title: 'Functional & Athletic Conditioning',
-    rating: 4.9,
-    reviewsCount: 112,
-    avatar: 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?q=80&w=800&auto=format&fit=crop',
-    bio: 'CrossFit regional athlete and endurance coach. Focused on bulletproofing joints and building unmatched work capacity.',
-    specialties: ['Conditioning', 'Agility', 'Core Stability'],
-    experience: '6 Years Exp',
-    location: 'Seattle, WA',
-    followers: '15.4K',
-    successRate: '96%',
-    philosophy: 'True fitness means being capable in any physical domain.',
-  },
-];
-
-export const CoachScreen: React.FC = () => {
+export const CoachScreen: React.FC<{
+  onManageCoach: () => void;
+  onOpenChat: (coachId: string, coachName: string) => void;
+}> = ({ onManageCoach, onOpenChat }) => {
   const { tokens } = useTheme();
   const insets = useSafeAreaInsets();
-  const [selectedCoach, setSelectedCoach] = useState<Coach | null>(null);
-  const [isConnected, setIsConnected] = useState<Record<string, boolean>>({});
+  const [tab, setTab] = useState<'mine' | 'trainers'>('trainers');
+  // Seeded from the snapshot cache when revisiting the tab, so the list
+  // renders instantly instead of flashing the loader on every visit.
+  const [directory, setDirectory] = useState<DirectoryCoach[]>(() => readDirectorySnapshot()?.directory ?? []);
+  const [links, setLinks] = useState<CoachClientLink[]>(() => readDirectorySnapshot()?.links ?? []);
+  const [followedIds, setFollowedIds] = useState<string[]>(() => readDirectorySnapshot()?.follows ?? []);
+  const [statsMap, setStatsMap] = useState<Record<string, CoachStats | null>>(() => readDirectorySnapshot()?.statsMap ?? {});
   const [searchQuery, setSearchQuery] = useState('');
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [connectId, setConnectId] = useState<string | null>(null);
+  const [rateId, setRateId] = useState<string | null>(null);
+  // Cold start with no cache shows the loader; revisits render instantly.
+  const [loading, setLoading] = useState(() => !readDirectorySnapshot());
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [connectError, setConnectError] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
 
-  const handleToggleConnect = (coachId: string) => {
-    setIsConnected((prev) => ({
-      ...prev,
-      [coachId]: !prev[coachId],
-    }));
+  const refresh = async () => {
+    setError(null);
+    try {
+      // Session first: a dead token makes EVERYTHING (directory, links,
+      // follows) come back as valid-looking empty lists via RLS. Fail loud.
+      await assertSessionValid();
+      const [coaches, rows, follows] = await Promise.all([
+        fetchCoachDirectory(),
+        fetchMyLinks(),
+        fetchMyFollows().catch(() => [] as string[]),
+      ]);
+      // Links without directory rows is contradictory (deleted listings?) —
+      // don't declare "no coaches on the platform" for it.
+      if (coaches.length === 0 && rows.length > 0) {
+        throw new Error('DIRECTORY_INCONSISTENT');
+      }
+      setDirectory(coaches);
+      setLinks(rows);
+      setFollowedIds(follows);
+      const settled = await Promise.all(
+        coaches.map(async (c) => {
+          try {
+            return [c.id, await fetchCoachStats(c.id)] as const;
+          } catch {
+            return [c.id, null] as const;
+          }
+        })
+      );
+      const map: Record<string, CoachStats | null> = {};
+      for (const [id, stats] of settled) map[id] = stats;
+      setStatsMap(map);
+      writeDirectorySnapshot({ directory: coaches, links: rows, follows, statsMap: map });
+    } catch (e) {
+      setError(describeCloudError(e, 'Loading coaches'));
+    }
   };
 
-  const filteredCoaches = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return EXPERT_COACHES;
-    return EXPERT_COACHES.filter(
-      (coach) =>
-        coach.name.toLowerCase().includes(q) ||
-        coach.title.toLowerCase().includes(q) ||
-        coach.specialties.some((s) => s.toLowerCase().includes(q)) ||
-        coach.location.toLowerCase().includes(q)
+  useEffect(() => {
+    // Cached revisit: render instantly, refresh quietly in the background.
+    if (readDirectorySnapshot()) {
+      setLoading(false);
+      void refresh();
+      return;
+    }
+    setLoading(true);
+    void refresh().finally(() => {
+      setLoading(false);
+      setRefreshing(false);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const onRefresh = () => {
+    setRefreshing(true);
+    void refresh().finally(() => setRefreshing(false));
+  };
+
+  const linkByCoach = useMemo(() => {
+    const map = new Map<string, CoachClientLink>();
+    for (const l of links) map.set(l.coachId, l);
+    return map;
+  }, [links]);
+
+  const followedSet = useMemo(() => new Set(followedIds), [followedIds]);
+
+  const entries: DirectoryEntry[] = useMemo(
+    () =>
+      directory.map((coach) => {
+        const link = linkByCoach.get(coach.id);
+        const live = link ? isLinkLive(link) : false;
+        const linkStatus = !link || link.status === 'revoked'
+          ? 'none'
+          : live ? 'active' : link.status === 'pending' ? 'pending' : 'expired';
+        return {
+          coach,
+          stats: statsMap[coach.id] ?? null,
+          linkStatus,
+          followed: followedSet.has(coach.id),
+          daysLeft: link ? programDaysLeft(link) : 0,
+        };
+      }),
+    [directory, linkByCoach, statsMap, followedSet]
+  );
+
+  const mineEntries = useMemo(
+    () => entries.filter((e) => e.linkStatus === 'active' || e.linkStatus === 'pending' || e.linkStatus === 'expired'),
+    [entries]
+  );
+
+  const trainerEntries = useMemo(() => {
+    const filtered = filterDirectory(
+      entries.map((e) => e.coach),
+      searchQuery
     );
-  }, [searchQuery]);
+    const byId = new Map(entries.map((e) => [e.coach.id, e]));
+    const matched = filtered
+      .map((c) => byId.get(c.id))
+      .filter((e): e is DirectoryEntry => !!e);
+    // Followed coaches pin to the top, then alphabetical.
+    return [...matched].sort((a, b) => {
+      if (a.followed !== b.followed) return a.followed ? -1 : 1;
+      return a.coach.name.localeCompare(b.coach.name);
+    });
+  }, [entries, searchQuery]);
+
+  const selected = selectedId ? entries.find((e) => e.coach.id === selectedId) ?? null : null;
+  const connectCoach = connectId ? directory.find((c) => c.id === connectId) ?? null : null;
+  const rateEntry = rateId ? entries.find((e) => e.coach.id === rateId) ?? null : null;
+
+  const handleConnect = async (coachId: string, message: string) => {
+    setBusyId(coachId);
+    setConnectError(null);
+    try {
+      // Same identity in both apps (Uber model): connecting to yourself is a
+      // no-op the database would reject — catch it here with a clear message.
+      if (localDb.getUser()?.id === coachId) {
+        setConnectError("That's your own coach listing — you can't connect to yourself.");
+        return;
+      }
+      await requestPairing(coachId, message);
+      const user = localDb.getUser();
+      if (user) {
+        localDb.addConsent({
+          id: generateId(),
+          userId: user.id,
+          type: 'coach_sharing',
+          documentVersion: '1.0',
+          acceptedAt: new Date().toISOString(),
+        });
+        syncEngine.triggerSync('coach_pair').catch(() => {});
+      }
+      setConnectId(null);
+      setSelectedId(null);
+      await refresh();
+    } catch (e) {
+      setConnectError(describeCloudError(e, 'Connect request'));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleFollowToggle = async (entry: DirectoryEntry) => {
+    setBusyId(entry.coach.id);
+    try {
+      if (entry.followed) await unfollowCoach(entry.coach.id);
+      else await followCoach(entry.coach.id);
+      setFollowedIds(await fetchMyFollows().catch(() => followedIds));
+    } catch {
+      setError('Could not update follow. Retry when online.');
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   return (
     <View style={{ flex: 1, backgroundColor: tokens.bg }}>
       <ScrollView
         showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={tokens.textSecondary} />
+        }
         contentContainerStyle={{
           paddingHorizontal: 16,
           paddingTop: 16,
@@ -134,62 +275,145 @@ export const CoachScreen: React.FC = () => {
         }}
       >
         {/* Header */}
-        <View className="mb-6">
+        <View className="mb-4">
           <Text className="text-2xl font-black" style={{ color: tokens.textPrimary }}>
-            Expert Coaches
+            Coaches
           </Text>
           <Text className="text-sm mt-1" style={{ color: tokens.textSecondary }}>
-            Connect with elite trainers and nutritionists.
+            Your coaches and trainers on the platform.
           </Text>
         </View>
 
-        {/* Search */}
-        <View className="relative mb-6">
-          <View className="absolute left-4 top-3.5 z-10">
-            <Search size={18} color={tokens.textDisabled} />
-          </View>
-          <TextInput
-            value={searchQuery}
-            onChangeText={setSearchQuery}
-            placeholder="Search by name or specialty..."
-            placeholderTextColor={tokens.textDisabled}
-            className="w-full pl-11 pr-4 py-3 rounded-2xl border"
-            style={{
-              backgroundColor: tokens.surfaceElevated,
-              borderColor: tokens.border,
-              color: tokens.textPrimary,
-            }}
+        <View className="mb-6">
+          <GlassToggle<'mine' | 'trainers'>
+            options={[
+              { value: 'mine', label: `My Coach${mineEntries.length > 0 ? ` (${mineEntries.length})` : ''}` },
+              { value: 'trainers', label: 'Trainers' },
+            ]}
+            value={tab}
+            onChange={setTab}
           />
         </View>
 
-        {/* Grid */}
-        {filteredCoaches.length === 0 ? (
+        {loading ? (
+          <View className="items-center py-12">
+            <ActivityIndicator size="small" color={tokens.textSecondary} />
+            <Text className="text-xs mt-3" style={{ color: tokens.textSecondary }}>
+              Loading coaches…
+            </Text>
+          </View>
+        ) : error && entries.length === 0 ? (
           <View className="items-center py-12 rounded-3xl border border-dashed" style={{ borderColor: tokens.border }}>
-            <Text className="font-bold mb-1" style={{ color: tokens.textPrimary }}>No coaches found</Text>
-            <Text className="text-xs" style={{ color: tokens.textSecondary }}>Try a different keyword.</Text>
+            <Text className="font-bold mb-1" style={{ color: tokens.textPrimary }}>Couldn't load coaches</Text>
+            <Text className="text-xs mb-3" style={{ color: tokens.textSecondary }}>{error}</Text>
+            <Text className="text-xs font-bold" style={{ color: tokens.accent }} onPress={onRefresh}>
+              Tap to retry
+            </Text>
           </View>
+        ) : tab === 'mine' ? (
+          <MyCoachSection
+            entries={mineEntries}
+            onOpenChat={onOpenChat}
+            onManageCoach={onManageCoach}
+          />
         ) : (
-          <View className="flex-row flex-wrap justify-between">
-            {filteredCoaches.map((coach) => (
-              <CoachCard
-                key={coach.id}
-                coach={coach}
-                isConnected={!!isConnected[coach.id]}
-                onPress={() => setSelectedCoach(coach)}
-                onToggleConnect={() => handleToggleConnect(coach.id)}
+          <>
+            {/* Search */}
+            <View className="relative mb-6">
+              <View className="absolute left-4 top-3.5 z-10">
+                <Search size={18} color={tokens.textDisabled} />
+              </View>
+              <TextInput
+                value={searchQuery}
+                onChangeText={setSearchQuery}
+                placeholder="Search by name or specialty..."
+                placeholderTextColor={tokens.textDisabled}
+                className="w-full pl-11 pr-4 py-3 rounded-2xl border"
+                style={{
+                  backgroundColor: tokens.surfaceElevated,
+                  borderColor: tokens.border,
+                  color: tokens.textPrimary,
+                }}
               />
-            ))}
-          </View>
+            </View>
+
+            {/* Grid */}
+            {trainerEntries.length === 0 ? (
+              <View className="items-center py-12 rounded-3xl border border-dashed" style={{ borderColor: tokens.border }}>
+                <Text className="font-bold mb-1" style={{ color: tokens.textPrimary }}>
+                  {directory.length === 0 ? 'No coaches on the platform yet' : 'No coaches found'}
+                </Text>
+                <Text className="text-xs" style={{ color: tokens.textSecondary }}>
+                  {directory.length === 0 ? 'Check back soon.' : 'Try a different keyword.'}
+                </Text>
+              </View>
+            ) : (
+              <View className="flex-row flex-wrap justify-between">
+                {trainerEntries.map((entry) => (
+                  <CoachCard
+                    key={entry.coach.id}
+                    entry={entry}
+                    busy={busyId === entry.coach.id}
+                    onPress={() => setSelectedId(entry.coach.id)}
+                    onConnect={() => {
+                      setConnectError(null);
+                      setConnectId(entry.coach.id);
+                    }}
+                    onFollow={() => void handleFollowToggle(entry)}
+                  />
+                ))}
+              </View>
+            )}
+          </>
         )}
       </ScrollView>
 
       {/* Modal Detail */}
-      {selectedCoach && (
+      {selected && (
         <CoachDetailModal
-          coach={selectedCoach}
-          isConnected={!!isConnected[selectedCoach.id]}
-          onClose={() => setSelectedCoach(null)}
-          onToggleConnect={() => handleToggleConnect(selectedCoach.id)}
+          entry={selected}
+          busy={busyId === selected.coach.id}
+          onClose={() => setSelectedId(null)}
+          onConnect={() => {
+            setSelectedId(null);
+            setConnectError(null);
+            setConnectId(selected.coach.id);
+          }}
+          onFollow={() => void handleFollowToggle(selected)}
+          onMessage={() => {
+            setSelectedId(null);
+            onOpenChat(selected.coach.id, selected.coach.name);
+          }}
+          onRate={() => {
+            setSelectedId(null);
+            setRateId(selected.coach.id);
+          }}
+        />
+      )}
+
+      {/* Connect sheet */}
+      {connectCoach && (
+        <ConnectSheet
+          coach={connectCoach}
+          busy={busyId === connectCoach.id}
+          error={connectError}
+          onClose={() => {
+            setConnectId(null);
+            setConnectError(null);
+          }}
+          onSend={(message) => void handleConnect(connectCoach.id, message)}
+        />
+      )}
+
+      {/* Rate sheet */}
+      {rateEntry && (
+        <RateSheet
+          entry={rateEntry}
+          onClose={() => setRateId(null)}
+          onSaved={() => {
+            setRateId(null);
+            void refresh();
+          }}
         />
       )}
     </View>
@@ -197,14 +421,17 @@ export const CoachScreen: React.FC = () => {
 };
 
 const CoachCard: React.FC<{
-  coach: Coach;
-  isConnected: boolean;
+  entry: DirectoryEntry;
+  busy: boolean;
   onPress: () => void;
-  onToggleConnect: () => void;
-}> = React.memo(({ coach, isConnected, onPress, onToggleConnect }) => {
+  onConnect: () => void;
+  onFollow: () => void;
+}> = React.memo(({ entry, busy, onPress, onConnect, onFollow }) => {
   const { tokens } = useTheme();
   const screenWidth = Dimensions.get('window').width;
   const cardWidth = (screenWidth - 48) / 2;
+  const { coach, stats } = entry;
+  const reviewCount = stats?.reviewCount ?? 0;
 
   return (
     <Pressable
@@ -216,59 +443,202 @@ const CoachCard: React.FC<{
         borderColor: tokens.border,
       }}
     >
-      <View className="aspect-[3/4] w-full relative">
-        <ExpoImage
-          source={{ uri: coach.avatar }}
-          className="w-full h-full"
-          contentFit="cover"
-          cachePolicy="disk"
-          priority="low"
-          recyclingKey={coach.id}
-        />
-        <View className="absolute inset-0 bg-black/30" />
+      <View className="w-full relative items-center pt-5 pb-3" style={{ backgroundColor: tokens.surface }}>
+        <View
+          className="items-center justify-center"
+          style={{
+            width: 64, height: 64, borderRadius: 32,
+            backgroundColor: tokens.accent,
+          }}
+        >
+          <Text className="text-xl font-black" style={{ color: tokens.onAccent }}>
+            {initialsOf(coach.name)}
+          </Text>
+        </View>
         <View className="absolute top-3 right-3 bg-black/60 px-2 py-1 rounded-full flex-row items-center">
-          <Star size={10} color="#FBBF24" fill="#FBBF24" />
-          <Text className="text-white text-[10px] font-bold ml-1">{coach.rating}</Text>
+          {reviewCount > 0 ? (
+            <>
+              <Star size={10} color="#FBBF24" fill="#FBBF24" />
+              <Text className="text-white text-[10px] font-bold ml-1">
+                {ratingLabel(stats?.avgRating ?? null, reviewCount)}
+              </Text>
+            </>
+          ) : (
+            <Text className="text-white text-[10px] font-bold">New</Text>
+          )}
         </View>
-        <View className="absolute bottom-3 left-3 right-3">
-          <Text className="text-white text-[10px] opacity-80">{coach.location}</Text>
-          <Text className="text-white font-bold" numberOfLines={1}>{coach.name}</Text>
-        </View>
+        {entry.followed && (
+          <View className="absolute top-3 left-3 px-2 py-1 rounded-full" style={{ backgroundColor: tokens.surfaceElevated }}>
+            <Text className="text-[10px] font-bold" style={{ color: tokens.textSecondary }}>
+              Following
+            </Text>
+          </View>
+        )}
       </View>
 
       <View className="p-3">
-        <Text className="text-[10px] font-bold mb-1" style={{ color: tokens.textSecondary }} numberOfLines={1}>
-          {coach.title}
+        <Text className="text-sm font-bold" style={{ color: tokens.textPrimary }} numberOfLines={1}>
+          {coach.name}
         </Text>
-        <Pressable
-          onPress={onToggleConnect}
-          className="py-2 rounded-xl flex-row items-center justify-center"
-          style={{ backgroundColor: isConnected ? tokens.surfaceElevated : tokens.accent, borderColor: isConnected ? '#10B981' : 'transparent', borderWidth: isConnected ? 1 : 0 }}
-        >
-          {isConnected ? (
+        <Text className="text-[10px] font-bold mb-1" style={{ color: tokens.textSecondary }} numberOfLines={1}>
+          {coach.gym || coach.specialties.slice(0, 2).join(' · ') || 'Coach'}
+        </Text>
+        <Text className="text-[10px] mb-2" style={{ color: tokens.textSecondary }} numberOfLines={1}>
+          {reviewCount > 0
+            ? `${reviewCount} review${reviewCount === 1 ? '' : 's'} · ${stats?.followerCount ?? 0} followers`
+            : `${stats?.followerCount ?? 0} followers · No reviews yet`}
+        </Text>
+        {entry.linkStatus === 'none' || entry.linkStatus === 'revoked' ? (
+          <View className="flex-row" style={{ gap: 6 }}>
+            <Pressable
+              onPress={onConnect}
+              disabled={busy}
+              className="flex-1 py-2 rounded-xl flex-row items-center justify-center"
+              style={{ backgroundColor: tokens.accent, opacity: busy ? 0.6 : 1 }}
+            >
+              <UserPlus size={12} color={tokens.onAccent} />
+              <Text className="text-[10px] font-bold ml-1" style={{ color: tokens.onAccent }}>
+                Connect
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={onFollow}
+              disabled={busy}
+              className="flex-1 py-2 rounded-xl flex-row items-center justify-center border"
+              style={{
+                backgroundColor: entry.followed ? tokens.surfaceElevated : 'transparent',
+                borderColor: tokens.border,
+                opacity: busy ? 0.6 : 1,
+              }}
+            >
+              <Text className="text-[10px] font-bold" style={{ color: entry.followed ? tokens.textPrimary : tokens.textSecondary }}>
+                {entry.followed ? 'Following' : 'Follow'}
+              </Text>
+            </Pressable>
+          </View>
+        ) : entry.linkStatus === 'pending' ? (
+          <View className="py-2 rounded-xl flex-row items-center justify-center border" style={{ borderColor: tokens.border }}>
+            <Text className="text-[10px] font-bold" style={{ color: tokens.textSecondary }}>
+              Requested
+            </Text>
+          </View>
+        ) : (
+          <View className="py-2 rounded-xl flex-row items-center justify-center" style={{ backgroundColor: tokens.surface }}>
             <CheckCircle2 size={12} color="#10B981" />
-          ) : (
-            <UserPlus size={12} color={tokens.onAccent} />
-          )}
-          <Text
-            className="text-[10px] font-bold ml-1"
-            style={{ color: isConnected ? '#10B981' : tokens.onAccent }}
-          >
-            {isConnected ? 'Connected' : 'Connect'}
-          </Text>
-        </Pressable>
+            <Text className="text-[10px] font-bold ml-1" style={{ color: '#10B981' }}>
+              {entry.linkStatus === 'active' ? 'Connected' : 'Program ended'}
+            </Text>
+          </View>
+        )}
       </View>
     </Pressable>
   );
 });
 
-const CoachDetailModal: React.FC<{
-  coach: Coach;
-  isConnected: boolean;
-  onClose: () => void;
-  onToggleConnect: () => void;
-}> = ({ coach, isConnected, onClose, onToggleConnect }) => {
+const MyCoachSection: React.FC<{
+  entries: DirectoryEntry[];
+  onOpenChat: (coachId: string, coachName: string) => void;
+  onManageCoach: () => void;
+}> = ({ entries, onOpenChat, onManageCoach }) => {
   const { tokens } = useTheme();
+  if (entries.length === 0) {
+    return (
+      <View className="items-center py-12 rounded-3xl border border-dashed" style={{ borderColor: tokens.border }}>
+        <Text className="font-bold mb-1" style={{ color: tokens.textPrimary }}>No coach yet</Text>
+        <Text className="text-xs mb-3" style={{ color: tokens.textSecondary }}>
+          Browse Trainers to connect or follow a coach.
+        </Text>
+        <Text className="text-xs font-bold" style={{ color: tokens.accent }} onPress={onManageCoach}>
+          Pair with a code instead
+        </Text>
+      </View>
+    );
+  }
+  return (
+    <View style={{ gap: 12 }}>
+      {entries.map((entry) => {
+        const live = entry.linkStatus === 'active';
+        return (
+          <View
+            key={entry.coach.id}
+            className="p-4 rounded-3xl border"
+            style={{ backgroundColor: tokens.surfaceElevated, borderColor: tokens.border }}
+          >
+            <View className="flex-row items-center">
+              <View
+                className="items-center justify-center"
+                style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: tokens.accent }}
+              >
+                <Text className="font-black" style={{ color: tokens.onAccent }}>
+                  {initialsOf(entry.coach.name)}
+                </Text>
+              </View>
+              <View className="flex-1 ml-3">
+                <Text className="font-bold" style={{ color: tokens.textPrimary }} numberOfLines={1}>
+                  {entry.coach.name}
+                </Text>
+                <Text className="text-xs" style={{ color: tokens.textSecondary }}>
+                  {entry.linkStatus === 'pending'
+                    ? 'Request pending'
+                    : entry.linkStatus === 'expired'
+                      ? 'Program ended'
+                      : `${entry.daysLeft} day${entry.daysLeft === 1 ? '' : 's'} left in program`}
+                </Text>
+              </View>
+              {live && (
+                <Pressable
+                  onPress={() => onOpenChat(entry.coach.id, entry.coach.name)}
+                  className="p-2 rounded-full"
+                  style={{ backgroundColor: tokens.surface }}
+                  accessibilityLabel={`Chat with ${entry.coach.name}`}
+                >
+                  <MessageCircle size={16} color={tokens.textPrimary} />
+                </Pressable>
+              )}
+            </View>
+            <View className="flex-row mt-3" style={{ gap: 8 }}>
+              <Pressable
+                onPress={onManageCoach}
+                className="flex-1 py-2 rounded-xl border flex-row items-center justify-center"
+                style={{ borderColor: tokens.border }}
+              >
+                <Text className="text-xs font-bold" style={{ color: tokens.textPrimary }}>
+                  Manage
+                </Text>
+              </Pressable>
+              {live && (
+                <Pressable
+                  onPress={() => onOpenChat(entry.coach.id, entry.coach.name)}
+                  className="flex-1 py-2 rounded-xl flex-row items-center justify-center"
+                  style={{ backgroundColor: tokens.accent }}
+                >
+                  <MessageCircle size={14} color={tokens.onAccent} />
+                  <Text className="text-xs font-bold ml-1" style={{ color: tokens.onAccent }}>
+                    Chat
+                  </Text>
+                </Pressable>
+              )}
+            </View>
+          </View>
+        );
+      })}
+    </View>
+  );
+};
+
+const CoachDetailModal: React.FC<{
+  entry: DirectoryEntry;
+  busy: boolean;
+  onClose: () => void;
+  onConnect: () => void;
+  onFollow: () => void;
+  onMessage: () => void;
+  onRate: () => void;
+}> = ({ entry, busy, onClose, onConnect, onFollow, onMessage, onRate }) => {
+  const { tokens } = useTheme();
+  const { coach, stats } = entry;
+  const reviewCount = stats?.reviewCount ?? 0;
+  const live = entry.linkStatus === 'active';
 
   return (
     <BottomSheet
@@ -291,69 +661,360 @@ const CoachDetailModal: React.FC<{
 
           <ScrollView className="p-5 flex-1" showsVerticalScrollIndicator={false}>
             <View className="flex-row mb-6">
-              <ExpoImage
-                source={{ uri: coach.avatar }}
-                className="w-24 h-32 rounded-2xl"
-                contentFit="cover"
-              />
+              <View
+                className="items-center justify-center rounded-2xl"
+                style={{ width: 96, height: 128, backgroundColor: tokens.accent }}
+              >
+                <Text className="text-3xl font-black" style={{ color: tokens.onAccent }}>
+                  {initialsOf(coach.name)}
+                </Text>
+              </View>
               <View className="flex-1 ml-4">
                 <View className="flex-row items-center mb-1">
                   <Text className="text-xl font-bold mr-2" style={{ color: tokens.textPrimary }}>{coach.name}</Text>
                   <CheckCircle2 size={16} color={tokens.accent} />
                 </View>
-                <Text className="text-xs font-bold mb-2" style={{ color: tokens.textSecondary }}>{coach.title}</Text>
+                <Text className="text-xs font-bold mb-2" style={{ color: tokens.textSecondary }}>
+                  {coach.gym || coach.specialties.slice(0, 2).join(' · ') || 'Coach'}
+                </Text>
                 <View className="flex-row items-center mb-4">
                   <MapPin size={12} color={tokens.textSecondary} />
-                  <Text className="text-[10px] ml-1 mr-2" style={{ color: tokens.textSecondary }}>{coach.location}</Text>
-                  <Text className="text-[10px]" style={{ color: tokens.textSecondary }}>• {coach.experience}</Text>
+                  <Text className="text-[10px] ml-1 mr-2" style={{ color: tokens.textSecondary }}>
+                    {coach.gym || 'Independent'}
+                  </Text>
                 </View>
 
                 <View className="flex-row gap-2">
                   <View className="flex-1 items-center p-2 rounded-xl border" style={{ backgroundColor: tokens.surfaceElevated, borderColor: tokens.border }}>
-                    <Text className="text-xs font-bold" style={{ color: tokens.textPrimary }}>{coach.followers}</Text>
+                    <Text className="text-xs font-bold" style={{ color: tokens.textPrimary }}>
+                      {stats?.followerCount ?? 0}
+                    </Text>
                     <Text className="text-[8px]" style={{ color: tokens.textSecondary }}>Followers</Text>
                   </View>
                   <View className="flex-1 items-center p-2 rounded-xl border" style={{ backgroundColor: tokens.surfaceElevated, borderColor: tokens.border }}>
-                    <Text className="text-xs font-bold" style={{ color: tokens.textPrimary }}>{coach.rating}★</Text>
+                    <Text className="text-xs font-bold" style={{ color: tokens.textPrimary }}>
+                      {reviewCount > 0 ? `${ratingLabel(stats?.avgRating ?? null, reviewCount)}★` : 'New'}
+                    </Text>
                     <Text className="text-[8px]" style={{ color: tokens.textSecondary }}>Rating</Text>
+                  </View>
+                  <View className="flex-1 items-center p-2 rounded-xl border" style={{ backgroundColor: tokens.surfaceElevated, borderColor: tokens.border }}>
+                    <Text className="text-xs font-bold" style={{ color: tokens.textPrimary }}>
+                      {formatSuccessRate(stats?.successRate ?? null)}
+                    </Text>
+                    <Text className="text-[8px]" style={{ color: tokens.textSecondary }}>Success</Text>
                   </View>
                 </View>
               </View>
             </View>
 
-            <View className="mb-6 p-4 rounded-2xl border" style={{ backgroundColor: tokens.surfaceElevated, borderColor: tokens.border }}>
-              <Text className="text-[10px] font-bold uppercase tracking-wider mb-1" style={{ color: tokens.textSecondary }}>About</Text>
-              <Text className="text-xs leading-relaxed" style={{ color: tokens.textSecondary }}>{coach.bio}</Text>
-            </View>
-
-            <View className="mb-6">
-              <Text className="text-[10px] font-bold uppercase tracking-wider mb-2" style={{ color: tokens.textSecondary }}>Specialties</Text>
-              <View className="flex-row flex-wrap">
-                {coach.specialties.map(s => (
-                  <View key={s} className="mr-2 mb-2 px-3 py-1 rounded-xl border" style={{ backgroundColor: tokens.surfaceElevated, borderColor: tokens.border }}>
-                    <Text className="text-xs" style={{ color: tokens.textPrimary }}>✓ {s}</Text>
-                  </View>
-                ))}
+            {coach.bio ? (
+              <View className="mb-6 p-4 rounded-2xl border" style={{ backgroundColor: tokens.surfaceElevated, borderColor: tokens.border }}>
+                <Text className="text-[10px] font-bold uppercase tracking-wider mb-1" style={{ color: tokens.textSecondary }}>About</Text>
+                <Text className="text-xs leading-relaxed" style={{ color: tokens.textSecondary }}>{coach.bio}</Text>
               </View>
-            </View>
+            ) : null}
+
+            {coach.specialties.length > 0 && (
+              <View className="mb-6">
+                <Text className="text-[10px] font-bold uppercase tracking-wider mb-2" style={{ color: tokens.textSecondary }}>Specialties</Text>
+                <View className="flex-row flex-wrap">
+                  {coach.specialties.map(s => (
+                    <View key={s} className="mr-2 mb-2 px-3 py-1 rounded-xl border" style={{ backgroundColor: tokens.surfaceElevated, borderColor: tokens.border }}>
+                      <Text className="text-xs" style={{ color: tokens.textPrimary }}>✓ {s}</Text>
+                    </View>
+                  ))}
+                </View>
+              </View>
+            )}
+
+            <Pressable
+              onPress={onRate}
+              className="mb-6 p-4 rounded-2xl border flex-row items-center justify-between"
+              style={{ borderColor: tokens.border }}
+            >
+              <View>
+                <Text className="text-xs font-bold" style={{ color: tokens.textPrimary }}>
+                  {reviewCount > 0 ? `${reviewCount} review${reviewCount === 1 ? '' : 's'}` : 'No reviews yet'}
+                </Text>
+                <Text className="text-[10px]" style={{ color: tokens.textSecondary }}>
+                  Trained with {coach.name.split(' ')[0] || 'this coach'}? Leave a rating
+                </Text>
+              </View>
+              <Star size={16} color="#FBBF24" fill="#FBBF24" />
+            </Pressable>
           </ScrollView>
 
-          <View className="p-5 flex-row gap-3 border-t" style={{ borderColor: tokens.border, backgroundColor: tokens.surfaceElevated }}>
-            <Pressable className="flex-1 py-3 rounded-xl border flex-row items-center justify-center" style={{ backgroundColor: tokens.surface, borderColor: tokens.border }}>
-              <MessageCircle size={16} color={tokens.textPrimary} />
-              <Text className="ml-2 font-bold text-xs" style={{ color: tokens.textPrimary }}>Message</Text>
-            </Pressable>
-            <Pressable
-              onPress={onToggleConnect}
-              className="flex-1 py-3 rounded-xl flex-row items-center justify-center"
-              style={{ backgroundColor: isConnected ? tokens.surfaceElevated : tokens.accent, borderColor: isConnected ? '#10B981' : 'transparent', borderWidth: isConnected ? 1 : 0 }}
-            >
-              <UserPlus size={16} color={isConnected ? '#10B981' : tokens.onAccent} />
-              <Text className="ml-2 font-bold text-xs" style={{ color: isConnected ? '#10B981' : tokens.onAccent }}>
-                {isConnected ? 'Connected' : 'Connect'}
-              </Text>
-            </Pressable>
+          <View className="p-5 border-t" style={{ borderColor: tokens.border, backgroundColor: tokens.surfaceElevated }}>
+            {live && (
+              <Pressable
+                onPress={onMessage}
+                className="py-3 rounded-xl border flex-row items-center justify-center mb-3"
+                style={{ backgroundColor: tokens.surface, borderColor: tokens.border }}
+              >
+                <MessageCircle size={16} color={tokens.textPrimary} />
+                <Text className="ml-2 font-bold text-xs" style={{ color: tokens.textPrimary }}>Message</Text>
+              </Pressable>
+            )}
+            <View className="flex-row gap-3">
+              {entry.linkStatus === 'none' || entry.linkStatus === 'revoked' ? (
+                <Pressable
+                  onPress={onConnect}
+                  disabled={busy}
+                  className="flex-1 py-3 rounded-xl flex-row items-center justify-center"
+                  style={{ backgroundColor: tokens.accent, opacity: busy ? 0.6 : 1 }}
+                >
+                  <UserPlus size={16} color={tokens.onAccent} />
+                  <Text className="ml-2 font-bold text-xs" style={{ color: tokens.onAccent }}>Connect</Text>
+                </Pressable>
+              ) : (
+                <View
+                  className="flex-1 py-3 rounded-xl flex-row items-center justify-center"
+                  style={{ backgroundColor: tokens.surface }}
+                >
+                  <CheckCircle2 size={16} color="#10B981" />
+                  <Text className="ml-2 font-bold text-xs" style={{ color: '#10B981' }}>
+                    {entry.linkStatus === 'pending' ? 'Requested' : entry.linkStatus === 'active' ? 'Connected' : 'Program ended'}
+                  </Text>
+                </View>
+              )}
+              <Pressable
+                onPress={onFollow}
+                disabled={busy}
+                className="flex-1 py-3 rounded-xl border flex-row items-center justify-center"
+                style={{ backgroundColor: entry.followed ? tokens.surfaceElevated : 'transparent', borderColor: tokens.border, opacity: busy ? 0.6 : 1 }}
+              >
+                <Text className="font-bold text-xs" style={{ color: entry.followed ? tokens.textPrimary : tokens.textSecondary }}>
+                  {entry.followed ? 'Following' : 'Follow'}
+                </Text>
+              </Pressable>
+            </View>
           </View>
+    </BottomSheet>
+  );
+};
+
+const ConnectSheet: React.FC<{
+  coach: DirectoryCoach;
+  busy: boolean;
+  error: string | null;
+  onClose: () => void;
+  onSend: (message: string) => void;
+}> = ({ coach, busy, error, onClose, onSend }) => {
+  const { tokens } = useTheme();
+  const [message, setMessage] = useState('');
+  const remaining = 500 - message.trim().length;
+
+  return (
+    <BottomSheet
+      isOpen
+      onClose={onClose}
+      maxHeight={Math.round(Dimensions.get('window').height * 0.6)}
+      scroll={false}
+      header={
+        <View className="px-5 py-4 flex-row items-center justify-between border-b" style={{ borderColor: tokens.border }}>
+          <Text className="font-bold" style={{ color: tokens.textPrimary }}>
+            Connect with {coach.name.split(' ')[0] || 'coach'}
+          </Text>
+          <Pressable onPress={onClose} className="p-2 rounded-full" style={{ backgroundColor: tokens.surfaceElevated }}>
+            <X size={16} color={tokens.textSecondary} />
+          </Pressable>
+        </View>
+      }
+    >
+      <View className="p-5" style={{ gap: 12 }}>
+        <Text className="text-xs" style={{ color: tokens.textSecondary }}>
+          The coach sees your message with the request and decides whether to accept.
+        </Text>
+        <TextInput
+          value={message}
+          onChangeText={(t) => setMessage(t.slice(0, 500))}
+          placeholder="Hi! I want help with… (optional)"
+          placeholderTextColor={tokens.textDisabled}
+          multiline
+          numberOfLines={4}
+          textAlignVertical="top"
+          className="w-full p-4 rounded-2xl border"
+          style={{
+            minHeight: 110,
+            backgroundColor: tokens.surfaceElevated,
+            borderColor: tokens.border,
+            color: tokens.textPrimary,
+          }}
+        />
+        <Text className="text-[10px] text-right" style={{ color: tokens.textSecondary }}>
+          {remaining} characters left
+        </Text>
+        {error && (
+          <View
+            className="p-3 rounded-2xl border"
+            style={{ backgroundColor: tokens.surfaceElevated, borderColor: tokens.destructive }}
+          >
+            <Text className="text-xs font-bold" style={{ color: tokens.destructive }}>
+              {error}
+            </Text>
+          </View>
+        )}
+        <Pressable
+          onPress={() => onSend(message)}
+          disabled={busy}
+          className="py-3 rounded-xl flex-row items-center justify-center"
+          style={{ backgroundColor: tokens.accent, opacity: busy ? 0.6 : 1 }}
+        >
+          <Text className="font-bold text-xs" style={{ color: tokens.onAccent }}>
+            {busy ? 'Sending…' : 'Send Request'}
+          </Text>
+        </Pressable>
+      </View>
+    </BottomSheet>
+  );
+};
+
+const RateSheet: React.FC<{
+  entry: DirectoryEntry;
+  onClose: () => void;
+  onSaved: () => void;
+}> = ({ entry, onClose, onSaved }) => {
+  const { tokens } = useTheme();
+  const [rating, setRating] = useState(5);
+  const [body, setBody] = useState('');
+  const [reviews, setReviews] = useState<CoachReview[]>([]);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const [all, mine] = await Promise.all([
+          fetchReviewsForCoach(entry.coach.id).catch(() => [] as CoachReview[]),
+          fetchMyReview(entry.coach.id).catch(() => null),
+        ]);
+        if (cancelled) return;
+        setReviews(all);
+        if (mine) {
+          setRating(mine.rating);
+          setBody(mine.body);
+        }
+      } catch {
+        // leave empty — form still works
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [entry.coach.id]);
+
+  const handleSave = async () => {
+    setSaving(true);
+    setError(null);
+    try {
+      await upsertReview(entry.coach.id, rating, body);
+      onSaved();
+    } catch (e: any) {
+      setError(
+        e?.message === 'INVALID_RATING'
+          ? 'Pick 1 to 5 stars.'
+          : 'Only clients this coach has accepted can review. Connect first.'
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <BottomSheet
+      isOpen
+      onClose={onClose}
+      maxHeight={Math.round(Dimensions.get('window').height * 0.75)}
+      scroll={false}
+      header={
+        <View className="px-5 py-4 flex-row items-center justify-between border-b" style={{ borderColor: tokens.border }}>
+          <Text className="font-bold" style={{ color: tokens.textPrimary }}>
+            Rate {entry.coach.name.split(' ')[0] || 'coach'}
+          </Text>
+          <Pressable onPress={onClose} className="p-2 rounded-full" style={{ backgroundColor: tokens.surfaceElevated }}>
+            <X size={16} color={tokens.textSecondary} />
+          </Pressable>
+        </View>
+      }
+    >
+      <ScrollView className="p-5 flex-1" showsVerticalScrollIndicator={false}>
+        <View className="flex-row mb-3" style={{ gap: 8 }}>
+          {[1, 2, 3, 4, 5].map((star) => (
+            <Pressable
+              key={star}
+              onPress={() => setRating(star)}
+              accessibilityLabel={`${star} star${star === 1 ? '' : 's'}`}
+              className="p-1"
+            >
+              <Star
+                size={28}
+                color="#FBBF24"
+                fill={star <= rating ? '#FBBF24' : 'transparent'}
+              />
+            </Pressable>
+          ))}
+        </View>
+        <TextInput
+          value={body}
+          onChangeText={(t) => setBody(t.slice(0, 1000))}
+          placeholder="What was training like? (optional)"
+          placeholderTextColor={tokens.textDisabled}
+          multiline
+          numberOfLines={3}
+          textAlignVertical="top"
+          className="w-full p-4 rounded-2xl border mb-3"
+          style={{
+            minHeight: 90,
+            backgroundColor: tokens.surfaceElevated,
+            borderColor: tokens.border,
+            color: tokens.textPrimary,
+          }}
+        />
+        {error && (
+          <Text className="text-xs mb-3" style={{ color: tokens.destructive }}>
+            {error}
+          </Text>
+        )}
+        <Pressable
+          onPress={() => void handleSave()}
+          disabled={saving}
+          className="py-3 rounded-xl flex-row items-center justify-center mb-6"
+          style={{ backgroundColor: tokens.accent, opacity: saving ? 0.6 : 1 }}
+        >
+          <Text className="font-bold text-xs" style={{ color: tokens.onAccent }}>
+            {saving ? 'Saving…' : 'Save Rating'}
+          </Text>
+        </Pressable>
+
+        <Text className="text-[10px] font-bold uppercase tracking-wider mb-2" style={{ color: tokens.textSecondary }}>
+          Reviews ({reviews.length})
+        </Text>
+        {reviews.length === 0 ? (
+          <Text className="text-xs mb-6" style={{ color: tokens.textSecondary }}>
+            No reviews yet — yours could be the first.
+          </Text>
+        ) : (
+          <View className="mb-6" style={{ gap: 8 }}>
+            {reviews.map((r) => (
+              <View
+                key={r.id}
+                className="p-3 rounded-2xl border"
+                style={{ backgroundColor: tokens.surfaceElevated, borderColor: tokens.border }}
+              >
+                <View className="flex-row items-center mb-1" style={{ gap: 4 }}>
+                  {[1, 2, 3, 4, 5].map((s) => (
+                    <Star key={s} size={10} color="#FBBF24" fill={s <= r.rating ? '#FBBF24' : 'transparent'} />
+                  ))}
+                </View>
+                {r.body ? (
+                  <Text className="text-xs" style={{ color: tokens.textPrimary }}>{r.body}</Text>
+                ) : null}
+              </View>
+            ))}
+          </View>
+        )}
+      </ScrollView>
     </BottomSheet>
   );
 };
