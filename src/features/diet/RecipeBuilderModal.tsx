@@ -46,6 +46,7 @@ export const RecipeBuilderModal: React.FC<RecipeBuilderModalProps> = ({
   const { tokens } = useTheme();
   const [isCreating, setIsCreating] = useState(false);
   const [recipeName, setRecipeName] = useState('');
+  const [recipeNotes, setRecipeNotes] = useState('');
   const [ingredients, setIngredients] = useState<DraftIngredient[]>([]);
   const [isPicking, setIsPicking] = useState(false);
   const [query, setQuery] = useState('');
@@ -140,6 +141,7 @@ export const RecipeBuilderModal: React.FC<RecipeBuilderModalProps> = ({
 
   const resetForm = () => {
     setRecipeName('');
+    setRecipeNotes('');
     setIngredients([]);
     setQuery('');
     setIsPicking(false);
@@ -149,11 +151,13 @@ export const RecipeBuilderModal: React.FC<RecipeBuilderModalProps> = ({
     if (!recipeName.trim() || ingredients.length === 0) return;
     const now = new Date().toISOString();
     const id = generateId();
+    const trimmedNotes = recipeNotes.trim().slice(0, 500);
     const recipe: Recipe = {
       id,
       userId: localDb.getUser()?.id || 'default_user',
       name: recipeName.trim(),
       ...totals,
+      notes: trimmedNotes ? trimmedNotes : undefined,
       items: ingredients.map((it, idx) => ({
         id: generateId(),
         recipeId: id,
@@ -208,6 +212,15 @@ export const RecipeBuilderModal: React.FC<RecipeBuilderModalProps> = ({
               placeholder="e.g. High Protein Power Oats"
               value={recipeName}
               onChange={setRecipeName}
+            />
+            <Input
+              label="Note (optional)"
+              placeholder="e.g. Soak oats overnight, top with berries…"
+              value={recipeNotes}
+              onChange={setRecipeNotes}
+              multiline
+              numberOfLines={3}
+              maxLength={500}
             />
 
             <View style={styles.ingredientsHeader}>
@@ -320,6 +333,11 @@ export const RecipeBuilderModal: React.FC<RecipeBuilderModalProps> = ({
                       {r.items.length === 1 ? '' : 's'} · P: {r.totalProteinG}g | C: {r.totalCarbsG}g | F:{' '}
                       {r.totalFatG}g
                     </Text>
+                    {!!r.notes && (
+                      <Text style={[styles.itemNote, { color: tokens.textSecondary }]} numberOfLines={2}>
+                        {r.notes}
+                      </Text>
+                    )}
                   </View>
                   <View style={styles.itemActions}>
                     <Text style={[styles.itemKcal, { color: tokens.textPrimary }]}>{r.totalKcal} kcal</Text>
@@ -509,6 +527,12 @@ const styles = StyleSheet.create({
   itemMeta: {
     fontSize: 11,
     marginTop: 2,
+  },
+  itemNote: {
+    fontSize: 11,
+    marginTop: 4,
+    fontStyle: 'italic',
+    lineHeight: 15,
   },
   itemActions: {
     flexDirection: 'row',

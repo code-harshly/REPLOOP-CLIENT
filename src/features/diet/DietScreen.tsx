@@ -1,12 +1,11 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { View, Text, ScrollView, StyleSheet } from 'react-native';
+import { View, Text, ScrollView, StyleSheet, Pressable } from 'react-native';
 import { useTheme } from '../../theme/tokens';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   DietProfile,
   FoodLog,
   CustomFood,
-  Recipe,
   MealSlot,
 } from '../../types';
 import { localDb } from '../../db/localDb';
@@ -22,6 +21,7 @@ import {
 import { SPACING, BORDER_RADIUS } from '../../theme/spacing';
 import { Dialog } from '../../components/ui/Modals';
 import { toLocalDateKey, shiftDateKey } from '../../lib/dates';
+import { defaultMealSlot } from '../../lib/mealSlot';
 import {
   Plus,
   Minus,
@@ -29,18 +29,20 @@ import {
   ChevronLeft,
   ChevronRight,
   Droplet,
+  Compass,
 } from 'lucide-react-native';
 
 // Internal subcomponents moved to separate files
 import { CustomFoodsModal } from './CustomFoodsModal';
-import { RecipeBuilderModal } from './RecipeBuilderModal';
 import { DietOnboardingModal } from './DietOnboardingModal';
+import { ensureDietProfile } from '../onboarding/onboardingService';
 
 interface DietScreenProps {
   onOpenAddFood: (slot: MealSlot, date: string) => void;
+  onOpenExplore: (date: string) => void;
 }
 
-export const DietScreen: React.FC<DietScreenProps> = ({ onOpenAddFood }) => {
+export const DietScreen: React.FC<DietScreenProps> = ({ onOpenAddFood, onOpenExplore }) => {
   const { tokens } = useTheme();
   const insets = useSafeAreaInsets();
   const user = localDb.getUser();
@@ -56,12 +58,10 @@ export const DietScreen: React.FC<DietScreenProps> = ({ onOpenAddFood }) => {
   const [foodLogs, setFoodLogs] = useState<FoodLog[]>(() => localDb.getFoodLogs(selectedDate));
   const [waterTotalMl, setWaterTotalMl] = useState<number>(() => localDb.getWaterTotal(selectedDate));
   const [customFoods, setCustomFoods] = useState<CustomFood[]>(() => localDb.getCustomFoods());
-  const [recipes, setRecipes] = useState<Recipe[]>(() => localDb.getRecipes());
 
   // Modals
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [showCustomFoodModal, setShowCustomFoodModal] = useState(false);
-  const [showRecipeModal, setShowRecipeModal] = useState(false);
   const [showWaterEditDialog, setShowWaterEditDialog] = useState(false);
   const [waterEditInput, setWaterEditInput] = useState('0');
 
@@ -74,7 +74,6 @@ export const DietScreen: React.FC<DietScreenProps> = ({ onOpenAddFood }) => {
     setFoodLogs(localDb.getFoodLogs(selectedDate));
     setWaterTotalMl(localDb.getWaterTotal(selectedDate));
     setCustomFoods(localDb.getCustomFoods());
-    setRecipes(localDb.getRecipes());
   };
 
   useEffect(() => {
@@ -85,10 +84,12 @@ export const DietScreen: React.FC<DietScreenProps> = ({ onOpenAddFood }) => {
     return unsub;
   }, [selectedDate]);
 
-  // If no diet profile, trigger onboarding
+  // Macros come from onboarding (User + DietProfile). If no profile exists
+  // (legacy account / fresh install), silently backfill from the User row —
+  // never pop up a form on first entry to this tab.
   useEffect(() => {
-    if (!localDb.getDietProfile()) {
-      setShowOnboarding(true);
+    if (!localDb.getDietProfile() && localDb.getUser()) {
+      ensureDietProfile();
     }
   }, []);
 
@@ -204,16 +205,16 @@ export const DietScreen: React.FC<DietScreenProps> = ({ onOpenAddFood }) => {
             <Button
               size="sm"
               variant="secondary"
-              onPress={() => setShowCustomFoodModal(true)}
+              onPress={() => setShowOnboarding(true)}
             >
-              Custom
+              Targets
             </Button>
             <Button
               size="sm"
               variant="secondary"
-              onPress={() => setShowRecipeModal(true)}
+              onPress={() => setShowCustomFoodModal(true)}
             >
-              Library
+              Custom
             </Button>
           </View>
         </View>
@@ -257,7 +258,7 @@ export const DietScreen: React.FC<DietScreenProps> = ({ onOpenAddFood }) => {
         {/* Add Meal Button */}
         {canEdit ? (
           <Button
-            onPress={() => onOpenAddFood('breakfast', selectedDate)}
+            onPress={() => onOpenAddFood(defaultMealSlot(), selectedDate)}
             fullWidth
             size="lg"
             icon={<Plus size={20} color="#000000" />}
@@ -368,6 +369,28 @@ export const DietScreen: React.FC<DietScreenProps> = ({ onOpenAddFood }) => {
           </View>
         </Card>
 
+        {/* Explore entry */}
+        <Pressable
+          onPress={() => onOpenExplore(selectedDate)}
+          accessibilityLabel="Open Explore"
+          style={({ pressed }) => [{ opacity: pressed ? 0.85 : 1 }]}
+        >
+          <Card style={styles.exploreCard}>
+            <View style={[styles.exploreIconBox, { backgroundColor: tokens.surfaceElevated, borderColor: tokens.border }]}>
+              <Compass size={20} color={tokens.textPrimary} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.exploreTitle, { color: tokens.textPrimary }]}>
+                Explore
+              </Text>
+              <Text style={[styles.exploreSubtitle, { color: tokens.textSecondary }]}>
+                Discover more
+              </Text>
+            </View>
+            <ChevronRight size={18} color={tokens.textSecondary} />
+          </Card>
+        </Pressable>
+
         {/* 4. Meal Groups */}
         <SectionHeader
           title="Logged Meals"
@@ -418,6 +441,11 @@ export const DietScreen: React.FC<DietScreenProps> = ({ onOpenAddFood }) => {
                           <Text style={[styles.foodMeta, { color: tokens.textSecondary }]}>
                             {log.grams ? `${log.grams}g • ` : ''}P: {Math.round(log.proteinG)}g | C: {Math.round(log.carbsG)}g | F: {Math.round(log.fatG)}g
                           </Text>
+                          {!!log.notes && (
+                            <Text style={[styles.foodNote, { color: tokens.textSecondary }]} numberOfLines={2}>
+                              {log.notes}
+                            </Text>
+                          )}
                         </View>
 
                         <View style={styles.foodActions}>
@@ -450,15 +478,6 @@ export const DietScreen: React.FC<DietScreenProps> = ({ onOpenAddFood }) => {
         <CustomFoodsModal
           isOpen={showCustomFoodModal}
           onClose={() => setShowCustomFoodModal(false)}
-          customFoods={customFoods}
-        />
-      )}
-
-      {showRecipeModal && (
-        <RecipeBuilderModal
-          isOpen={showRecipeModal}
-          onClose={() => setShowRecipeModal(false)}
-          recipes={recipes}
           customFoods={customFoods}
         />
       )}
@@ -608,6 +627,29 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 8,
   },
+  exploreCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.elementGap,
+    padding: SPACING.cardPadding,
+    borderRadius: BORDER_RADIUS.lg,
+  },
+  exploreIconBox: {
+    width: 44,
+    height: 44,
+    borderRadius: BORDER_RADIUS.full,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+  },
+  exploreTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  exploreSubtitle: {
+    fontSize: 11,
+    marginTop: 2,
+  },
   sectionHeader: {
     marginBottom: 0,
   },
@@ -660,6 +702,12 @@ const styles = StyleSheet.create({
   foodMeta: {
     fontSize: 10,
     marginTop: 2,
+  },
+  foodNote: {
+    fontSize: 11,
+    marginTop: 4,
+    fontStyle: 'italic',
+    lineHeight: 15,
   },
   foodActions: {
     flexDirection: 'row',

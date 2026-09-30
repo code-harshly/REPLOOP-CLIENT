@@ -3,6 +3,9 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ThemeProvider } from '../../theme/tokens';
 import { WorkoutScreen, getAssignedTemplates, getVisibleAssignedTemplates, getLiveLinkedCoachIds } from './WorkoutScreen';
 import { GlassToggle } from '../../components/ui/GlassToggle';
+import { Button, Input } from '../../components/ui/BasicComponents';
+import { ExercisePickerModal } from './ExercisePickerModal';
+import { EXERCISE_LIBRARY } from '../../data/exercises';
 import { localDb } from '../../db/localDb';
 import type { WorkoutTemplate, User } from '../../types';
 
@@ -47,13 +50,13 @@ function makeTemplate(
   };
 }
 
-function mountScreen(): ReturnType<typeof create> {
+function mountScreen(onOpenExplore: () => void = () => {}): ReturnType<typeof create> {
   let tree: ReturnType<typeof create> | undefined;
   act(() => {
     tree = create(
       <SafeAreaProvider initialMetrics={METRICS}>
         <ThemeProvider>
-          <WorkoutScreen />
+          <WorkoutScreen onOpenExplore={onOpenExplore} />
         </ThemeProvider>
       </SafeAreaProvider>
     );
@@ -166,6 +169,131 @@ describe('getVisibleAssignedTemplates', () => {
 
   it('shows none when paired with a coach that assigned nothing', () => {
     expect(getVisibleAssignedTemplates([stale, live], new Set(['coach-other']))).toEqual([]);
+  });
+});
+
+describe('WorkoutScreen template editor (meal-style builder)', () => {
+  /** Seeds count toward the free cap, so clear them to test creation. */
+  function clearTemplates() {
+    act(() => {
+      localDb.getTemplates().forEach((t) => localDb.deleteTemplate(t.id));
+    });
+  }
+
+  function openEditor(tree: ReturnType<typeof create>) {
+    clearTemplates();
+    const newBtn = tree.root
+      .findAllByType(Button)
+      .find((b) => JSON.stringify(b.props.children).includes('New Template'));
+    expect(newBtn).toBeTruthy();
+    act(() => {
+      newBtn!.props.onPress();
+    });
+    const nameInput = tree.root
+      .findAllByType(Input)
+      .find((i) => i.props.label === 'Template Name');
+    expect(nameInput).toBeTruthy();
+    act(() => {
+      nameInput!.props.onChange('Push Day');
+    });
+  }
+
+  function addFirstExercise(tree: ReturnType<typeof create>) {
+    // Two pickers mount (editor + preview modal); the editor's is titled
+    // 'Add Exercise to Routine'.
+    const picker = tree.root
+      .findAllByType(ExercisePickerModal)
+      .find((m) => m.props.title === 'Add Exercise to Routine');
+    expect(picker).toBeTruthy();
+    act(() => {
+      picker!.props.onSelectExercise(EXERCISE_LIBRARY[0]);
+    });
+  }
+
+  it('adds an exercise card with no rep/weight/set controls', () => {
+    const tree = mountScreen();
+    openEditor(tree);
+    addFirstExercise(tree);
+
+    const text = textOf(tree);
+    expect(text).toContain('Bench Press (Barbell)');
+    expect(text).toContain('3 sets');
+    // Totals preview card (text nodes split in JSON, so match fragments).
+    expect(text).toContain('exercise');
+    // No configuration controls remain — pure pick-and-save. (Matched on
+    // accessibility labels: bare 'Weight' would also hit fontWeight keys.)
+    expect(
+      tree.root.findAll(
+        (n: any) =>
+          typeof n.props?.accessibilityLabel === 'string' &&
+          /^(Sets|Reps|Weight)/.test(n.props.accessibilityLabel)
+      )
+    ).toHaveLength(0);
+
+    act(() => tree.unmount());
+  });
+
+  it('saves the template exercise-only, without rep/weight targets', () => {
+    const tree = mountScreen();
+    openEditor(tree);
+    addFirstExercise(tree);
+
+    const saveBtn = tree.root
+      .findAllByType(Button)
+      .find((b) => b.props.children === 'Save Template');
+    expect(saveBtn).toBeTruthy();
+    act(() => {
+      saveBtn!.props.onPress();
+    });
+
+    // The store seeds Push/Pull/Legs templates on wipe — find ours by name.
+    const saved = localDb.getTemplates().find((t) => t.name === 'Push Day');
+    expect(saved).toBeTruthy();
+    expect(saved!.exercises).toHaveLength(1);
+    expect(saved!.exercises[0]).toMatchObject({
+      exerciseId: EXERCISE_LIBRARY[0].id,
+      plannedSets: 3,
+    });
+    expect(saved!.exercises[0].plannedReps).toBeUndefined();
+    expect(saved!.exercises[0].plannedWeightKg).toBeUndefined();
+
+    act(() => tree.unmount());
+  });
+
+  it('keeps Save disabled until the template has a name', () => {
+    const tree = mountScreen();
+    clearTemplates();
+    const newBtn = tree.root
+      .findAllByType(Button)
+      .find((b) => JSON.stringify(b.props.children).includes('New Template'));
+    act(() => {
+      newBtn!.props.onPress();
+    });
+    const saveBtn = tree.root
+      .findAllByType(Button)
+      .find((b) => b.props.children === 'Save Template');
+    expect(saveBtn).toBeTruthy();
+    expect(saveBtn!.props.disabled).toBe(true);
+
+    act(() => tree.unmount());
+  });
+});
+
+describe('WorkoutScreen Explore entry', () => {
+  it('opens Explore from the header button instead of Quick Start', () => {
+    let opened = 0;
+    const tree = mountScreen(() => { opened += 1; });
+    const text = textOf(tree);
+    expect(text).not.toContain('Quick Start');
+    const exploreBtn = tree.root
+      .findAllByType(Button)
+      .find((b) => JSON.stringify(b.props.children).includes('Explore'));
+    expect(exploreBtn).toBeTruthy();
+    act(() => {
+      exploreBtn!.props.onPress();
+    });
+    expect(opened).toBe(1);
+    act(() => tree.unmount());
   });
 });
 

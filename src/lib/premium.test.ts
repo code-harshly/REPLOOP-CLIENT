@@ -1,0 +1,122 @@
+import {
+  FREE_TEMPLATE_LIMIT,
+  PREMIUM_PLANS,
+  canCreateTemplate,
+  countBillableTemplates,
+  expiryForPlan,
+  isPremiumUser,
+  type PremiumPlanId,
+} from './premium';
+import type { User, WorkoutTemplate } from '../types';
+
+const user = (over: Partial<User> = {}): User => {
+  const now = new Date().toISOString();
+  return {
+    id: 'u1',
+    email: 'u1@example.com',
+    name: 'Alex',
+    dob: '1995-04-01',
+    sex: 'male',
+    heightCm: 180,
+    weightKg: 80,
+    unitPrefs: { weight: 'kg', height: 'cm', water: 'ml' },
+    createdAt: now,
+    updatedAt: now,
+    ...over,
+  };
+};
+
+const tmpl = (id: string, over: Partial<WorkoutTemplate> = {}): WorkoutTemplate => {
+  const now = new Date().toISOString();
+  return {
+    id,
+    userId: 'u1',
+    name: id,
+    sortOrder: 0,
+    exercises: [],
+    createdAt: now,
+    updatedAt: now,
+    ...over,
+  };
+};
+
+describe('isPremiumUser', () => {
+  it('is false without any plan', () => {
+    expect(isPremiumUser(null)).toBe(false);
+    expect(isPremiumUser(undefined)).toBe(false);
+    expect(isPremiumUser(user())).toBe(false);
+  });
+
+  it('lifetime never expires', () => {
+    expect(isPremiumUser(user({ premiumPlan: 'lifetime' }), new Date('2999-01-01'))).toBe(true);
+  });
+
+  it('honours dated expiries', () => {
+    const now = new Date('2026-09-30T00:00:00.000Z');
+    expect(
+      isPremiumUser(user({ premiumPlan: 'monthly', premiumExpiresAt: '2026-10-30T00:00:00.000Z' }), now)
+    ).toBe(true);
+    expect(
+      isPremiumUser(user({ premiumPlan: 'yearly', premiumExpiresAt: '2026-09-01T00:00:00.000Z' }), now)
+    ).toBe(false);
+    expect(isPremiumUser(user({ premiumPlan: 'monthly' }), now)).toBe(false);
+  });
+});
+
+describe('countBillableTemplates', () => {
+  it('counts own rows, skipping coach-assigned and deleted', () => {
+    expect(
+      countBillableTemplates([
+        tmpl('a'),
+        tmpl('b'),
+        tmpl('c', { assignedBy: 'coach-9' }),
+        tmpl('d', { deletedAt: '2026-01-01T00:00:00.000Z' }),
+      ])
+    ).toBe(2);
+  });
+
+  it('handles empty input', () => {
+    expect(countBillableTemplates([])).toBe(0);
+    expect(countBillableTemplates(null)).toBe(0);
+  });
+});
+
+describe('canCreateTemplate', () => {
+  it(`allows under the free limit of ${FREE_TEMPLATE_LIMIT}`, () => {
+    expect(canCreateTemplate([tmpl('a'), tmpl('b')], user())).toBe(true);
+  });
+
+  it('blocks at the cap for free users', () => {
+    expect(canCreateTemplate([tmpl('a'), tmpl('b'), tmpl('c')], user())).toBe(false);
+  });
+
+  it('always allows premium users', () => {
+    const premium = user({ premiumPlan: 'lifetime' });
+    expect(canCreateTemplate([tmpl('a'), tmpl('b'), tmpl('c'), tmpl('d')], premium)).toBe(true);
+  });
+});
+
+describe('expiryForPlan', () => {
+  it('returns null for lifetime', () => {
+    expect(expiryForPlan('lifetime')).toBeNull();
+  });
+
+  it('adds a month / year from the start date', () => {
+    const from = new Date('2026-09-30T00:00:00.000Z');
+    expect(expiryForPlan('monthly', from)).toBe('2026-10-30T00:00:00.000Z');
+    expect(expiryForPlan('yearly', from)).toBe('2027-09-30T00:00:00.000Z');
+  });
+});
+
+describe('PREMIUM_PLANS', () => {
+  it('lists the three INR plans', () => {
+    expect(PREMIUM_PLANS.map((p) => p.id)).toEqual(['monthly', 'yearly', 'lifetime']);
+    const prices = Object.fromEntries(PREMIUM_PLANS.map((p) => [p.id, p.price]));
+    expect(prices).toMatchObject({ monthly: '₹200', yearly: '₹2,000', lifetime: '₹5,000' });
+  });
+
+  it('keeps PremiumPlanId in step with the plans', () => {
+    const ids: PremiumPlanId[] = ['monthly', 'yearly', 'lifetime'];
+    expect(PREMIUM_PLANS.map((p) => p.id).sort()).toEqual([...ids].sort());
+  });
+});

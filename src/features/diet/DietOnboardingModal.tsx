@@ -29,6 +29,12 @@ export const DietOnboardingModal: React.FC<DietOnboardingModalProps> = ({ isOpen
   const [weightKg, setWeightKg] = useState(user?.weightKg || 80);
   const [sex, setSex] = useState<'male' | 'female'>(user?.sex || 'male');
   const [age, setAge] = useState(() => (user?.dob ? calculateAge(user.dob) : 25));
+  // Manual override: edit kcal/P/C/F directly (around the Custom button entry).
+  const [manualMode, setManualMode] = useState(currentProfile?.isManualOverride || false);
+  const [manualKcal, setManualKcal] = useState(currentProfile?.calorieTarget || 2400);
+  const [manualProtein, setManualProtein] = useState(currentProfile?.proteinG || 160);
+  const [manualCarbs, setManualCarbs] = useState(currentProfile?.carbsG || 240);
+  const [manualFat, setManualFat] = useState(currentProfile?.fatG || 65);
 
   const calculated = useMemo(() => {
     return calculateDietTargets({
@@ -48,11 +54,11 @@ export const DietOnboardingModal: React.FC<DietOnboardingModalProps> = ({ isOpen
       userId: user?.id || 'default_user',
       goal,
       activityLevel,
-      calorieTarget: calculated.targetKcal,
-      proteinG: calculated.proteinG,
-      carbsG: calculated.carbsG,
-      fatG: calculated.fatG,
-      isManualOverride: false,
+      calorieTarget: manualMode ? Math.max(1, Math.round(manualKcal)) : calculated.targetKcal,
+      proteinG: manualMode ? Math.max(0, Math.round(manualProtein)) : calculated.proteinG,
+      carbsG: manualMode ? Math.max(0, Math.round(manualCarbs)) : calculated.carbsG,
+      fatG: manualMode ? Math.max(0, Math.round(manualFat)) : calculated.fatG,
+      isManualOverride: manualMode,
       createdAt: currentProfile?.createdAt || now,
       updatedAt: now,
     };
@@ -60,11 +66,42 @@ export const DietOnboardingModal: React.FC<DietOnboardingModalProps> = ({ isOpen
   };
 
   return (
-    <BottomSheet isOpen={isOpen} onClose={onClose} title="Nutrition Targets (Mifflin-St Jeor)">
+    <BottomSheet isOpen={isOpen} onClose={onClose} title="Edit Nutrition Targets">
       <View style={styles.container}>
         <Text style={[styles.subtitle, { color: tokens.textSecondary }]}>
-          Calculated using standard metabolic clinical formulas. Adjust anytime.
+          {manualMode
+            ? 'Manual mode: your values are used as-is and auto-calc is paused.'
+            : 'Calculated using standard metabolic clinical formulas. Adjust anytime.'}
         </Text>
+        <SegmentedControl
+          options={[
+            { value: 'auto', label: 'Auto' },
+            { value: 'manual', label: 'Manual' },
+          ]}
+          value={manualMode ? 'manual' : 'auto'}
+          onChange={(v) => setManualMode(v === 'manual')}
+        />
+
+        {manualMode ? (
+          <View style={styles.section}>
+            <View style={styles.grid}>
+              <View style={styles.gridItem}>
+                <NumberInput label="Calories (kcal)" value={manualKcal} onChange={setManualKcal} step={50} min={800} max={8000} />
+              </View>
+              <View style={styles.gridItem}>
+                <NumberInput label="Protein (g)" value={manualProtein} onChange={setManualProtein} step={5} min={0} max={500} />
+              </View>
+            </View>
+            <View style={styles.grid}>
+              <View style={styles.gridItem}>
+                <NumberInput label="Carbs (g)" value={manualCarbs} onChange={setManualCarbs} step={5} min={0} max={800} />
+              </View>
+              <View style={styles.gridItem}>
+                <NumberInput label="Fat (g)" value={manualFat} onChange={setManualFat} step={2} min={0} max={400} />
+              </View>
+            </View>
+          </View>
+        ) : null}
 
         <View style={styles.section}>
           <Text style={[styles.label, { color: tokens.textSecondary }]}>Primary Goal</Text>
@@ -152,20 +189,20 @@ export const DietOnboardingModal: React.FC<DietOnboardingModalProps> = ({ isOpen
         <Card elevated style={styles.resultsCard}>
           <View style={styles.resultsHeader}>
             <Text style={[styles.resultsTitle, { color: tokens.textSecondary }]}>Target Energy:</Text>
-            <Text style={[styles.resultsValue, { color: tokens.textPrimary }]}>{calculated.targetKcal} kcal / day</Text>
+            <Text style={[styles.resultsValue, { color: tokens.textPrimary }]}>{manualMode ? Math.round(manualKcal) : calculated.targetKcal} kcal / day</Text>
           </View>
           <View style={[styles.macroRow, { borderTopColor: tokens.border }]}>
             <View style={styles.macroCol}>
               <Text style={[styles.macroLabel, { color: tokens.textSecondary }]}>Protein</Text>
-              <Text style={[styles.macroVal, { color: tokens.textPrimary }]}>{calculated.proteinG}g</Text>
+              <Text style={[styles.macroVal, { color: tokens.textPrimary }]}>{manualMode ? Math.round(manualProtein) : calculated.proteinG}g</Text>
             </View>
             <View style={styles.macroCol}>
               <Text style={[styles.macroLabel, { color: tokens.textSecondary }]}>Carbs</Text>
-              <Text style={[styles.macroVal, { color: tokens.textPrimary }]}>{calculated.carbsG}g</Text>
+              <Text style={[styles.macroVal, { color: tokens.textPrimary }]}>{manualMode ? Math.round(manualCarbs) : calculated.carbsG}g</Text>
             </View>
             <View style={styles.macroCol}>
               <Text style={[styles.macroLabel, { color: tokens.textSecondary }]}>Fat</Text>
-              <Text style={[styles.macroVal, { color: tokens.textPrimary }]}>{calculated.fatG}g</Text>
+              <Text style={[styles.macroVal, { color: tokens.textPrimary }]}>{manualMode ? Math.round(manualFat) : calculated.fatG}g</Text>
             </View>
           </View>
         </Card>

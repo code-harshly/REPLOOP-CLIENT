@@ -13,6 +13,29 @@ export function formatPrescription(te: TemplateExercise): string {
 
 let setSeq = 0;
 
+/** Total planned sets across a template's exercises. */
+export function countTemplateSets(
+  exercises: Pick<TemplateExercise, 'plannedSets'>[] | undefined | null
+): number {
+  let total = 0;
+  for (const te of exercises || []) total += Math.max(0, te.plannedSets || 0);
+  return total;
+}
+
+/**
+ * Estimated session volume (kg) from prescriptions: sets × reps × weight
+ * per exercise. Unprescribed pieces contribute 0 — bodyweight work and
+ * open targets simply don't move the estimate.
+ */
+export function estimateTemplateVolume(
+  exercises: Pick<TemplateExercise, 'plannedSets' | 'plannedReps' | 'plannedWeightKg'>[] | undefined | null
+): number {
+  let total = 0;
+  for (const te of exercises || []) {
+    total += (te.plannedSets || 0) * (te.plannedReps || 0) * (te.plannedWeightKg || 0);
+  }
+  return Math.round(total);
+}
 /**
  * Build the opening sets for a session started from a template: one
  * LoggedSet per planned set of every template exercise, pre-filled with the

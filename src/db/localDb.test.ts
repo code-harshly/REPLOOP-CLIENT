@@ -590,4 +590,44 @@ describe('body measurements (coach weight graph)', () => {
     ]);
     expect(localDb.getBodyMeasurements()).toHaveLength(2);
   });
+
+  it('ignores a stale pulled user row so Home and Profile stay in step', () => {
+    localDb.setUser({ ...makeUser('u1', 'Alex'), weightKg: 77 });
+    localDb.applyPullRows([
+      { entity: 'user', data: { ...makeUser('u1', 'Alex'), weightKg: 80, updatedAt: '2000-01-01T00:00:00.000Z' }, serverSeq: 3, deletedAt: null },
+    ]);
+    expect(localDb.getUser()?.weightKg).toBe(77);
+    expect(localDb.getBodyMeasurements()).toHaveLength(1);
+    expect(localDb.getBodyMeasurements()[0].weightKg).toBe(77);
+  });
+
+  it('a newer pulled user row moves today\'s history point with it', () => {
+    localDb.setUser({ ...makeUser('u1', 'Alex'), weightKg: 77 });
+    localDb.applyPullRows([
+      { entity: 'user', data: { ...makeUser('u1', 'Alex'), weightKg: 80, updatedAt: '2999-01-01T00:00:00.000Z' }, serverSeq: 3, deletedAt: null },
+    ]);
+    expect(localDb.getUser()?.weightKg).toBe(80);
+    expect(localDb.getBodyMeasurements()).toHaveLength(1);
+    expect(localDb.getBodyMeasurements()[0].weightKg).toBe(80);
+  });
+
+  it('a newer pulled today-point moves the profile with it', () => {
+    localDb.setUser({ ...makeUser('u1', 'Alex'), weightKg: 80 });
+    const local = localDb.getBodyMeasurements()[0];
+    localDb.applyPullRows([
+      { entity: 'bodyMeasurement', data: { ...local, weightKg: 77, updatedAt: '2999-01-01T00:00:00.000Z' }, serverSeq: 3, deletedAt: null },
+    ]);
+    expect(localDb.getBodyMeasurements()[0].weightKg).toBe(77);
+    expect(localDb.getUser()?.weightKg).toBe(77);
+  });
+
+  it('an older pulled today-point leaves the profile alone', () => {
+    localDb.setUser({ ...makeUser('u1', 'Alex'), weightKg: 80 });
+    const local = localDb.getBodyMeasurements()[0];
+    localDb.applyPullRows([
+      { entity: 'bodyMeasurement', data: { ...local, weightKg: 77, updatedAt: '2000-01-01T00:00:00.000Z' }, serverSeq: 3, deletedAt: null },
+    ]);
+    expect(localDb.getBodyMeasurements()[0].weightKg).toBe(80);
+    expect(localDb.getUser()?.weightKg).toBe(80);
+  });
 });

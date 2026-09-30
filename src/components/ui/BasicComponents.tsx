@@ -327,6 +327,9 @@ export const Input: React.FC<{
   secure?: boolean;
   error?: string;
   autoFocus?: boolean;
+  multiline?: boolean;
+  numberOfLines?: number;
+  maxLength?: number;
   style?: StyleProp<ViewStyle>;
   className?: string;
 }> = ({
@@ -338,6 +341,9 @@ export const Input: React.FC<{
   secure = false,
   error,
   autoFocus = false,
+  multiline = false,
+  numberOfLines,
+  maxLength,
   style,
   className,
 }) => {
@@ -359,6 +365,10 @@ export const Input: React.FC<{
         secureTextEntry={secure}
         autoCapitalize={secure ? 'none' : 'sentences'}
         keyboardType={type === 'number' ? 'numeric' : 'default'}
+        multiline={multiline}
+        numberOfLines={numberOfLines}
+        maxLength={maxLength}
+        textAlignVertical={multiline ? 'top' : 'auto'}
         style={[
           styles.textInput,
           {
@@ -369,6 +379,7 @@ export const Input: React.FC<{
             paddingVertical: SPACING.md,
             paddingHorizontal: SPACING.lg,
           },
+          multiline && styles.textInputMultiline,
         ]}
       />
       {error ? (
@@ -635,6 +646,13 @@ const styles = StyleSheet.create({
     borderRadius: BORDER_RADIUS.md,
     borderWidth: 1,
     fontSize: 16,
+  },
+  textInputMultiline: {
+    height: undefined,
+    minHeight: 80,
+    paddingTop: SPACING.md,
+    fontSize: 14,
+    lineHeight: 20,
   },
   inputError: {
     fontSize: 11,

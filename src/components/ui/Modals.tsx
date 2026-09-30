@@ -11,6 +11,8 @@ import {
   DimensionValue,
   Animated,
   PanResponder,
+  Keyboard,
+  Platform,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../theme/tokens';
@@ -39,7 +41,12 @@ export const BottomSheet: React.FC<{
    * and fixed footers.
    */
   scroll?: boolean;
-}> = ({ isOpen, onClose, title, header, children, size = 'md', maxHeight, compact = false, scroll = true }) => {
+  /**
+   * Horizontal margin on both sides (floating-card look instead of
+   * edge-to-edge). 0 (default) keeps the classic full-width sheet.
+   */
+  sideMargin?: number;
+}> = ({ isOpen, onClose, title, header, children, size = 'md', maxHeight, compact = false, scroll = true, sideMargin = 0 }) => {
   const { tokens } = useTheme();
   const insets = useSafeAreaInsets();
 
@@ -51,6 +58,29 @@ export const BottomSheet: React.FC<{
   };
 
   const targetHeight = (maxHeight ?? (compact ? heightMap.sm : heightMap[size])) as number;
+
+  // Keyboard avoidance: a fixed-height sheet would sit behind the keyboard
+  // (search box pushed off-screen, footer covered). Shrink the sheet by the
+  // keyboard height instead — the sheet is bottom-anchored, so content stays
+  // visible above the keyboard on both platforms. Manual shrink (not
+  // KeyboardAvoidingView) avoids double-offsetting.
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  useEffect(() => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const showSub = Keyboard.addListener(showEvent, (e) => {
+      setKeyboardHeight(e.endCoordinates?.height ?? 0);
+    });
+    const hideSub = Keyboard.addListener(hideEvent, () => setKeyboardHeight(0));
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
+
+  const MIN_SHEET_HEIGHT = 320;
+  const sheetHeight =
+    keyboardHeight > 0 ? Math.max(MIN_SHEET_HEIGHT, targetHeight - keyboardHeight) : targetHeight;
 
   // Internal mount state so the exit animation can play before unmounting.
   const [rendered, setRendered] = useState(isOpen);
@@ -70,7 +100,7 @@ export const BottomSheet: React.FC<{
 
   const animateOut = () => {
     Animated.timing(translateY, {
-      toValue: targetHeight,
+      toValue: sheetHeight,
       duration: EXIT_DURATION,
       useNativeDriver: true,
     }).start(({ finished }) => {
@@ -90,7 +120,7 @@ export const BottomSheet: React.FC<{
       setRendered(true);
       translateY.stopAnimation();
       dragOffset.current = 0;
-      translateY.setValue(targetHeight);
+      translateY.setValue(sheetHeight);
       Animated.spring(translateY, { toValue: 0, ...ENTRY_SPRING }).start();
     } else if (rendered && !closingRef.current) {
       requestClose();
@@ -132,7 +162,7 @@ export const BottomSheet: React.FC<{
   // Animates the scrim token's own alpha (1 -> 0). Previously this multiplied a
   // separate constant against an opaque fill, which double-counted the alpha.
   const backdropOpacity = translateY.interpolate({
-    inputRange: [0, targetHeight],
+    inputRange: [0, sheetHeight],
     outputRange: [1, 0],
     extrapolate: 'clamp',
   });
@@ -157,16 +187,22 @@ export const BottomSheet: React.FC<{
           />
         </Animated.View>
         <Animated.View
-          style={[
-            styles.bottomSheetContainer,
-            {
-              backgroundColor: tokens.surface,
-              borderColor: tokens.border,
-              height: targetHeight,
-              maxHeight: targetHeight,
-              transform: [{ translateY }],
-            },
-          ]}
+            style={[
+              styles.bottomSheetContainer,
+              {
+                backgroundColor: tokens.surface,
+                borderColor: tokens.border,
+                height: sheetHeight,
+                maxHeight: sheetHeight,
+                transform: [{ translateY }],
+              },
+              sideMargin > 0 && {
+                marginHorizontal: sideMargin,
+                marginBottom: Math.max(insets.bottom, 12),
+                borderRadius: 24,
+                borderWidth: 1,
+              },
+            ]}
         >
           <View {...panResponder.panHandlers}>
             {/* Drag Handle */}

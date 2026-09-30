@@ -993,7 +993,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   strokeWidth={9}
                   progress={recovery ?? 0}
                   label={recovery == null ? '—' : `${Math.floor(recovery * 100)}%`}
-                  sublabel={recovery === 1 ? 'Recovered' : undefined}
                   color={recovery == null ? tokens.textDisabled : recoveryColor(recovery)}
                 />
                 <Text style={[styles.recoverySideTitle, { color: tokens.textPrimary }]}>

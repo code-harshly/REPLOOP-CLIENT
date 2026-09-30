@@ -5,8 +5,8 @@ import { safeStorage } from '../../storage/storageAdapter';
 import { ThemeProvider, DARK_THEME, LIGHT_THEME } from '../../theme/tokens';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { Dimensions } from 'react-native';
-import { AnchoredMenu, Dialog } from './Modals';
+import { Dimensions, Keyboard } from 'react-native';
+import { AnchoredMenu, BottomSheet, Dialog } from './Modals';
 
 /**
  * Regression cover for the "profile menu turns the screen solid black" report.
@@ -208,6 +208,114 @@ describe('backdrop style definition', () => {
     const block = src.slice(src.indexOf('  backdrop: {'), src.indexOf('  bottomSheetContainer:'));
     expect(block).toBeTruthy();
     expect(block).not.toMatch(/backgroundColor/);
+  });
+});
+
+describe('BottomSheet keyboard avoidance', () => {
+  const listeners: Record<string, Function> = {};
+  let spy: jest.SpyInstance;
+
+  beforeEach(() => {
+    for (const k of Object.keys(listeners)) delete listeners[k];
+    spy = jest.spyOn(Keyboard, 'addListener').mockImplementation(((event: string, cb: Function) => {
+      listeners[event] = cb;
+      return { remove: jest.fn() };
+    }) as any);
+  });
+
+  afterEach(() => {
+    spy.mockRestore();
+  });
+
+  const sheetHeightOf = (tree: any): number => {
+    const container = hostNodes(tree.toJSON()).find(
+      (n) => flat(n.props?.style).borderTopLeftRadius === 24
+    );
+    return flat(container.props.style).height;
+  };
+
+  const fireKeyboard = (height: number) => {
+    const showKey = Object.keys(listeners).find((k) => k.toLowerCase().includes('show'));
+    const hideKey = Object.keys(listeners).find((k) => k.toLowerCase().includes('hide'));
+    expect(showKey).toBeTruthy();
+    expect(hideKey).toBeTruthy();
+    act(() => {
+      if (height > 0) listeners[showKey!]({ endCoordinates: { height } });
+      else listeners[hideKey!]();
+    });
+  };
+
+  it('shrinks the sheet while the keyboard is open so inputs stay visible', async () => {
+    const tree = await render(
+      <BottomSheet isOpen onClose={() => {}} title="Search">
+        <></>
+      </BottomSheet>
+    );
+    const full = sheetHeightOf(tree);
+    expect(full).toBeGreaterThan(320);
+
+    fireKeyboard(300);
+    expect(sheetHeightOf(tree)).toBe(full - 300);
+
+    act(() => tree.unmount());
+  });
+
+  it('restores full height when the keyboard closes', async () => {
+    const tree = await render(
+      <BottomSheet isOpen onClose={() => {}} title="Search">
+        <></>
+      </BottomSheet>
+    );
+    const full = sheetHeightOf(tree);
+    fireKeyboard(300);
+    expect(sheetHeightOf(tree)).toBeLessThan(full);
+    fireKeyboard(0);
+    expect(sheetHeightOf(tree)).toBe(full);
+
+    act(() => tree.unmount());
+  });
+
+  it('never shrinks below a usable minimum', async () => {
+    const tree = await render(
+      <BottomSheet isOpen onClose={() => {}} title="Search">
+        <></>
+      </BottomSheet>
+    );
+    fireKeyboard(5000);
+    expect(sheetHeightOf(tree)).toBe(320);
+
+    act(() => tree.unmount());
+  });
+});
+
+describe('BottomSheet side margins', () => {
+  const containerOf = (tree: any) =>
+    hostNodes(tree.toJSON()).find((n) => flat(n.props?.style).borderTopLeftRadius === 24);
+
+  it('stays edge-to-edge by default', async () => {
+    const tree = await render(
+      <BottomSheet isOpen onClose={() => {}} title="Sheet">
+        <></>
+      </BottomSheet>
+    );
+    const style = flat(containerOf(tree).props.style);
+    expect(style.marginHorizontal).toBeUndefined();
+    expect(style.borderRadius).toBeUndefined();
+    act(() => tree.unmount());
+  });
+
+  it('floats with side margins when sideMargin is set', async () => {
+    const tree = await render(
+      <BottomSheet isOpen onClose={() => {}} title="Sheet" sideMargin={12}>
+        <></>
+      </BottomSheet>
+    );
+    const style = flat(containerOf(tree).props.style);
+    expect(style.marginHorizontal).toBe(12);
+    expect(style.borderRadius).toBe(24);
+    expect(style.borderWidth).toBe(1);
+    expect(style.marginBottom).toBeGreaterThanOrEqual(12);
+    act(() => tree.unmount());
   });
 });
 

@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { View, StyleSheet, Text } from 'react-native';
+import { View, StyleSheet, Text, BackHandler } from 'react-native';
 import { Image as ExpoImage } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '../src/theme/tokens';
@@ -13,14 +13,22 @@ import { SettingsScreen } from '../src/features/settings/SettingsScreen';
 import { MyCoachScreen } from '../src/features/mycoach/MyCoachScreen';
 import { CoachChatScreen } from '../src/features/mycoach/CoachChatScreen';
 import { MuscleAnalysisScreen } from '../src/features/workout/MuscleAnalysisScreen';
+import { ExploreScreen } from '../src/features/explore/ExploreScreen';
 import { ProfileScreen } from '../src/features/profile/ProfileScreen';
 import { AuthModal } from '../src/features/auth/AuthModal';
+import { OnboardingFlow } from '../src/features/onboarding/OnboardingFlow';
+import { hasCompletedOnboarding } from '../src/features/onboarding/onboardingService';
 import { getStoredSession, signOut } from '../src/features/auth/authService';
 import { localDb } from '../src/db/localDb';
 import { syncEngine } from '../src/sync/syncEngine';
+import { resolveHardwareBackTarget } from '../src/lib/backNav';
+import { toLocalDateKey } from '../src/lib/dates';
 import { User, WorkoutSession, MealSlot } from '../src/types';
 
 export default function MainApp() {
+  // TESTING ONLY — set true to force onboarding open on every boot.
+  // Production behavior (false): one-time flow after signup only.
+  const TEST_ALWAYS_SHOW_ONBOARDING = false;
   const { tokens } = useTheme();
   const [user, setUser] = useState<User | null>(localDb.getUser());
   const [currentTab, setCurrentTab] = useState<TabId>('home');
@@ -32,9 +40,12 @@ export default function MainApp() {
   const isCoachChatOpen = coachChatCtx !== null;
   const [isAuthOpen, setIsAuthOpen] = useState(false);
   const [isAiChatOpen, setIsAiChatOpen] = useState(false);
+  const [exploreCtx, setExploreCtx] = useState<{ tab: 'workouts' | 'meals'; date: string } | null>(null);
+  const isExploreOpen = exploreCtx !== null;
   const [addFoodCtx, setAddFoodCtx] = useState<{ slot: MealSlot; date: string } | null>(null);
   const isAddFoodOpen = addFoodCtx !== null;
   const [isBooting, setIsBooting] = useState(true);
+  const [isOnboardingOpen, setIsOnboardingOpen] = useState(false);
   const [activeSession, setActiveSession] = useState<WorkoutSession | null>(localDb.getActiveSession());
 
   // Mount-only-active: only the selected tab is mounted. This keeps tab
@@ -44,6 +55,7 @@ export default function MainApp() {
     setIsSettingsOpen(false);
     setIsMuscleAnalysisOpen(false);
     setIsAiChatOpen(false);
+    setExploreCtx(null);
     setIsProfileOpen(false);
     setIsMyCoachOpen(false);
     setCoachChatCtx(null);
@@ -65,6 +77,9 @@ export default function MainApp() {
 
   // Boot: restore persisted session (works offline) or force login.
   // No demo seed user — first launch requires online login.
+  // Onboarding guard: newly signed-up users (profileCompleted=false and no
+  // local flag) are forced through the one-time flow; afterwards they route
+  // straight to the dashboard. TEST flag forces it open every boot.
   useEffect(() => {
     (async () => {
       try {
@@ -76,6 +91,12 @@ export default function MainApp() {
           setIsAuthOpen(false);
           // Opportunistic sync (no-op when offline)
           syncEngine.triggerSync('app_boot');
+          if (TEST_ALWAYS_SHOW_ONBOARDING) {
+            setIsOnboardingOpen(true);
+          } else {
+            const done = await hasCompletedOnboarding();
+            if (!done) setIsOnboardingOpen(true);
+          }
         } else if (session && !localUser) {
           // Session exists but namespaced store empty (reinstall) — force login to rebuild
           setIsAuthOpen(true);
@@ -104,7 +125,53 @@ export default function MainApp() {
     setIsAuthOpen(true);
   };
 
-  const isOverlayOpen = isSettingsOpen || isMuscleAnalysisOpen || isAiChatOpen || isProfileOpen || isAddFoodOpen || isMyCoachOpen || isCoachChatOpen;
+  const handleAuthSuccess = async (u: User) => {
+    setUser(u);
+    setIsAuthOpen(false);
+    // Force newly signed-up users through onboarding once (dashboard after).
+    if (TEST_ALWAYS_SHOW_ONBOARDING) {
+      setIsOnboardingOpen(true);
+    } else {
+      const done = await hasCompletedOnboarding();
+      if (!done) setIsOnboardingOpen(true);
+    }
+  };
+
+  const isOverlayOpen = isSettingsOpen || isMuscleAnalysisOpen || isAiChatOpen || isExploreOpen || isProfileOpen || isAddFoodOpen || isMyCoachOpen || isCoachChatOpen || isOnboardingOpen;
+
+  // Android system back: overlays are plain Views (no nav stack), so without
+  // this the OS exits the app from anywhere. Close the topmost overlay
+  // first, then fall back to the home tab — exit only from home idle.
+  // No-op on iOS (the event never fires there).
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      const target = resolveHardwareBackTarget({
+        coachChatOpen: isCoachChatOpen,
+        myCoachOpen: isMyCoachOpen,
+        addFoodOpen: isAddFoodOpen,
+        aiChatOpen: isAiChatOpen,
+        profileOpen: isProfileOpen,
+        muscleAnalysisOpen: isMuscleAnalysisOpen,
+        settingsOpen: isSettingsOpen,
+        exploreOpen: isExploreOpen,
+        currentTab,
+        gated: !user || isOnboardingOpen,
+      });
+      switch (target) {
+        case 'coachChat': setCoachChatCtx(null); return true;
+        case 'myCoach': setIsMyCoachOpen(false); return true;
+        case 'addFood': setAddFoodCtx(null); return true;
+        case 'aiChat': setIsAiChatOpen(false); return true;
+        case 'profile': setIsProfileOpen(false); return true;
+        case 'muscleAnalysis': setIsMuscleAnalysisOpen(false); return true;
+        case 'settings': setIsSettingsOpen(false); return true;
+        case 'explore': setExploreCtx(null); return true;
+        case 'homeTab': handleSelectTab('home'); return true;
+        case 'exit': return false;
+      }
+    });
+    return () => sub.remove();
+  });
 
   const dimsBackground = isOverlayOpen;
 
@@ -128,7 +195,7 @@ export default function MainApp() {
             Sign in (internet required once) to start. Afterwards the app works fully offline.
           </Text>
         </View>
-        <AuthModal isOpen={isAuthOpen || !user} onClose={() => {}} onSuccess={(u) => { setUser(u); setIsAuthOpen(false); }} />
+        <AuthModal isOpen={isAuthOpen || !user} onClose={() => {}} onSuccess={handleAuthSuccess} />
       </SafeAreaView>
     );
   }
@@ -153,10 +220,13 @@ export default function MainApp() {
               />
           )}
           {currentTab === 'workout' && (
-              <WorkoutScreen />
+              <WorkoutScreen onOpenExplore={() => setExploreCtx({ tab: 'workouts', date: toLocalDateKey() })} />
           )}
           {currentTab === 'diet' && (
-              <DietScreen onOpenAddFood={handleOpenAddFood} />
+              <DietScreen
+                onOpenAddFood={handleOpenAddFood}
+                onOpenExplore={(date: string) => setExploreCtx({ tab: 'meals', date })}
+              />
           )}
           {currentTab === 'coach' && (
               <CoachScreen
@@ -189,6 +259,18 @@ export default function MainApp() {
         {isAiChatOpen && (
           <View style={[styles.overlay, { backgroundColor: tokens.bg }]}>
             <AiChatScreen onBack={() => setIsAiChatOpen(false)} />
+          </View>
+        )}
+
+        {/* Full-screen overlay: Explore (blank page for now) */}
+        {exploreCtx && (
+          <View style={[styles.overlay, { backgroundColor: tokens.bg }]}>
+            <ExploreScreen
+              key={`${exploreCtx.tab}-${exploreCtx.date}`}
+              initialTab={exploreCtx.tab}
+              date={exploreCtx.date}
+              onBack={() => setExploreCtx(null)}
+            />
           </View>
         )}
 
@@ -246,7 +328,9 @@ export default function MainApp() {
       </View>
 
       {/* Sheet-style modals rendered outside so they cover the full SafeAreaView */}
-      <AuthModal isOpen={isAuthOpen} onClose={() => setIsAuthOpen(false)} onSuccess={(u) => { setUser(u); setIsAuthOpen(false); }} />
+      <AuthModal isOpen={isAuthOpen} onClose={() => setIsAuthOpen(false)} onSuccess={handleAuthSuccess} />
+      {/* One-time post-signup onboarding (TEST flag forces every boot) */}
+      <OnboardingFlow isOpen={isOnboardingOpen} onDone={() => setIsOnboardingOpen(false)} />
     </SafeAreaView>
   );
 }

@@ -7,6 +7,7 @@ export type MealSlot = 'breakfast' | 'lunch' | 'dinner' | 'snack';
 export type DietGoal = 'fat_loss' | 'muscle_gain' | 'maintenance';
 export type ActivityLevel = 1 | 2 | 3 | 4 | 5; // 1.2, 1.375, 1.55, 1.725, 1.9
 export type FitnessGoal = 'muscle_gain' | 'fat_loss' | 'maintenance' | 'strength';
+export type FitnessLevel = 'beginner' | 'intermediate' | 'advanced';
 
 export interface ThemeTokens {
   bg: string;
@@ -48,6 +49,7 @@ export interface User {
   };
   // Complete-profile fields (optional so older stored users still parse).
   fitnessGoal?: FitnessGoal;
+  fitnessLevel?: FitnessLevel;
   activityLevel?: ActivityLevel;
   profileCompleted?: boolean;
   dobSet?: boolean;
@@ -56,6 +58,10 @@ export interface User {
   updatedAt: string;
   deletedAt?: string | null;
   serverSeq?: number;
+  /** Premium membership (stub billing — real Play Billing later). */
+  premiumPlan?: 'monthly' | 'yearly' | 'lifetime' | null;
+  /** ISO expiry; null for lifetime. Absent = never subscribed. */
+  premiumExpiresAt?: string | null;
 }
 
 export interface ConsentRecord {
@@ -188,6 +194,8 @@ export interface Recipe {
   serverSeq?: number;
   /** Coach user id when this recipe was assigned by a coach. */
   assignedBy?: string | null;
+  /** Optional user note saved with a self-made meal (≤500 chars). */
+  notes?: string | null;
 }
 
 export interface RecipeItem {
@@ -220,6 +228,8 @@ export interface FoodLog {
   updatedAt: string;
   deletedAt?: string | null;
   serverSeq?: number;
+  /** Optional note carried over when logging a meal with a note. */
+  notes?: string | null;
 }
 
 export interface WaterLog {

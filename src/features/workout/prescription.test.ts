@@ -1,4 +1,4 @@
-import { buildPlannedSets, formatPrescription } from './prescription';
+import { buildPlannedSets, countTemplateSets, estimateTemplateVolume, formatPrescription } from './prescription';
 import type { LoggedSet, TemplateExercise, WorkoutTemplate } from '../../types';
 
 const te = (over: Partial<TemplateExercise> = {}): TemplateExercise => ({
@@ -26,6 +26,42 @@ describe('formatPrescription', () => {
 
   it('falls back to 3 sets when unset', () => {
     expect(formatPrescription(te({ plannedSets: 0 } as Partial<TemplateExercise>))).toBe('3 sets');
+  });
+});
+
+describe('countTemplateSets', () => {
+  it('sums planned sets, ignoring blanks', () => {
+    expect(countTemplateSets([
+      te({ plannedSets: 3 }),
+      te({ plannedSets: 4 }),
+    ])).toBe(7);
+  });
+
+  it('returns 0 for empty or missing input', () => {
+    expect(countTemplateSets([])).toBe(0);
+    expect(countTemplateSets(null)).toBe(0);
+    expect(countTemplateSets(undefined)).toBe(0);
+  });
+});
+
+describe('estimateTemplateVolume', () => {
+  it('sums sets × reps × weight across exercises', () => {
+    expect(estimateTemplateVolume([
+      te({ plannedSets: 3, plannedReps: 8, plannedWeightKg: 60 }),
+      te({ plannedSets: 4, plannedReps: 10, plannedWeightKg: 40 }),
+    ])).toBe(3 * 8 * 60 + 4 * 10 * 40);
+  });
+
+  it('treats unprescribed pieces as zero', () => {
+    expect(estimateTemplateVolume([
+      te({ plannedSets: 3 }),
+      te({ plannedSets: 3, plannedReps: 8, plannedWeightKg: 0 }),
+    ])).toBe(0);
+  });
+
+  it('returns 0 for empty or missing input', () => {
+    expect(estimateTemplateVolume([])).toBe(0);
+    expect(estimateTemplateVolume(null)).toBe(0);
   });
 });
 

@@ -65,8 +65,9 @@ function storageKeyFor(userId: string | null | undefined): string {
   return userId ? `${STORAGE_KEY}:${userId}` : STORAGE_KEY;
 }
 
-// Seed default templates if database is fresh
-const DEFAULT_TEMPLATES: WorkoutTemplate[] = [
+// Seed default templates if database is fresh.
+// Standard (intermediate/advanced): Push / Pull / Legs split.
+const DEFAULT_TEMPLATES_STANDARD: WorkoutTemplate[] = [
   {
     id: 'tmpl_push_a',
     userId: 'default_user',
@@ -121,6 +122,37 @@ const DEFAULT_TEMPLATES: WorkoutTemplate[] = [
 // templates — including user-edited starters — must survive reloads.)
 
 /**
+ * Beginner starter: one very simple full-body routine (beginners see this
+ * ONLY — no Push/Pull/Legs split). 6 foundational moves, 2-3 sets each,
+ * all IDs exist in EXERCISE_LIBRARY.
+ */
+const DEFAULT_TEMPLATES_BEGINNER: WorkoutTemplate[] = [
+  {
+    id: 'tmpl_fullbody_beginner_a',
+    userId: 'default_user',
+    name: 'Full Body (Beginner)',
+    notes: 'Simple full-body 2-3x per week. Focus on form, rest 60-90s.',
+    sortOrder: 0,
+    exercises: [
+      { id: 'te_fb_1', templateId: 'tmpl_fullbody_beginner_a', exerciseId: 'ex_goblet_squat', plannedSets: 3, plannedReps: 12, sortOrder: 0 },
+      { id: 'te_fb_2', templateId: 'tmpl_fullbody_beginner_a', exerciseId: 'ex_db_bench', plannedSets: 3, plannedReps: 10, sortOrder: 1 },
+      { id: 'te_fb_3', templateId: 'tmpl_fullbody_beginner_a', exerciseId: 'ex_seated_cable_row', plannedSets: 3, plannedReps: 10, sortOrder: 2 },
+      { id: 'te_fb_4', templateId: 'tmpl_fullbody_beginner_a', exerciseId: 'ex_db_rdl', plannedSets: 2, plannedReps: 10, sortOrder: 3 },
+      { id: 'te_fb_5', templateId: 'tmpl_fullbody_beginner_a', exerciseId: 'ex_lat_pulldown', plannedSets: 2, plannedReps: 10, sortOrder: 4 },
+      { id: 'te_fb_6', templateId: 'tmpl_fullbody_beginner_a', exerciseId: 'ex_plank', plannedSets: 2, sortOrder: 5 },
+    ],
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  },
+];
+
+/** Back-compat alias: the standard PPL split remains the default. */
+const DEFAULT_TEMPLATES: WorkoutTemplate[] = DEFAULT_TEMPLATES_STANDARD;
+
+const STANDARD_STARTER_IDS = new Set(['tmpl_push_a', 'tmpl_pull_a', 'tmpl_legs_a']);
+const BEGINNER_STARTER_IDS = new Set(['tmpl_fullbody_beginner_a']);
+
+/**
  * No demo seed data: fresh users start with zero sessions and sets.
  * Workout templates above are starter structure only (no performed workouts).
  */
@@ -160,6 +192,19 @@ function stripLegacyDemoData(sessions: WorkoutSession[], sets: LoggedSet[]): { s
  */
 function cloneDefaultTemplates(): WorkoutTemplate[] {
   return DEFAULT_TEMPLATES.map((t) => ({ ...t, exercises: t.exercises.map((e) => ({ ...e })) }));
+}
+
+function cloneTemplates(source: WorkoutTemplate[]): WorkoutTemplate[] {
+  return source.map((t) => ({ ...t, exercises: t.exercises.map((e) => ({ ...e })) }));
+}
+
+/** Starter set branched by fitness level: beginners get full-body only. */
+export function getStarterTemplatesFor(
+  fitnessLevel?: string | null,
+  userId?: string | null,
+): WorkoutTemplate[] {
+  const source = fitnessLevel === 'beginner' ? DEFAULT_TEMPLATES_BEGINNER : DEFAULT_TEMPLATES_STANDARD;
+  return stampTemplateOwner(cloneTemplates(source), userId ?? null);
 }
 
 /** Starter templates ship with a placeholder owner; stamp the real user onto it. */
@@ -591,6 +636,37 @@ class LocalDatabase {
     this.persist();
   }
 
+  /**
+   * Branch starter templates by fitness level. Only replaces untouched
+   * starter seeds (never user-created or user-edited routines): beginners
+   * end up with the single full-body template, everyone else with PPL.
+   */
+  public seedTemplatesForLevel(userId: string, fitnessLevel?: string | null): void {
+    const wantBeginner = fitnessLevel === 'beginner';
+    const current = this.state.templates.filter((t) => !t.deletedAt);
+    const onlyUntouchedStarters =
+      current.length > 0 &&
+      current.every((t) => {
+        const isStarter = STANDARD_STARTER_IDS.has(t.id) || BEGINNER_STARTER_IDS.has(t.id);
+        if (!isStarter) return false;
+        return t.createdAt === t.updatedAt;
+      });
+    const alreadyCorrect =
+      wantBeginner
+        ? current.length === 1 && current[0].id === 'tmpl_fullbody_beginner_a'
+        : current.length === 3 && current.every((t) => STANDARD_STARTER_IDS.has(t.id));
+    if (alreadyCorrect) return;
+    // Fresh accounts (no templates) always get the right set.
+    // Accounts holding only untouched starters get swapped.
+    if (current.length !== 0 && !onlyUntouchedStarters) return;
+    const next = getStarterTemplatesFor(fitnessLevel, userId);
+    // Preserve coach-assigned rows (stamped assignedBy) across the swap.
+    const assigned = this.state.templates.filter((t) => (t as any).assignedBy && !t.deletedAt);
+    this.state.templates = [...next, ...assigned];
+    for (const t of next) this.enqueueMutation('template', t.id, 'upsert', t);
+    this.persist();
+  }
+
   public upsertTemplate(template: WorkoutTemplate) {
     const idx = this.state.templates.findIndex((t) => t.id === template.id);
     if (idx >= 0) {
@@ -937,14 +1013,37 @@ class LocalDatabase {
           }
           case 'bodyMeasurement': {
             if (!id) break;
+            let applied: BodyMeasurement | null = null;
             const idx = this.state.measurements.findIndex((m) => m.id === id);
             if (deletedAt) {
               if (idx >= 0) this.state.measurements[idx] = { ...this.state.measurements[idx], ...data, deletedAt };
             } else if (idx >= 0) {
               const cur = this.state.measurements[idx];
-              if (!updatedAt || updatedAt >= (cur.updatedAt || '')) this.state.measurements[idx] = { ...cur, ...data };
+              if (!updatedAt || updatedAt >= (cur.updatedAt || '')) {
+                this.state.measurements[idx] = { ...cur, ...data };
+                applied = this.state.measurements[idx];
+              }
             } else {
               this.state.measurements.push(data);
+              applied = data;
+            }
+            // A pulled point for today-or-later moves the profile too,
+            // mirroring recordBodyWeight — otherwise Home (latest point)
+            // and Profile/analysis (profile weight) show different numbers.
+            if (
+              applied &&
+              !applied.deletedAt &&
+              applied.weightKg > 0 &&
+              applied.date >= toLocalDateKey() &&
+              this.state.user &&
+              this.state.user.id === applied.userId &&
+              applied.weightKg !== this.state.user.weightKg &&
+              (!this.state.user.updatedAt || (applied.updatedAt || '') >= this.state.user.updatedAt)
+            ) {
+              const now = new Date().toISOString();
+              const updatedUser = { ...this.state.user, weightKg: applied.weightKg, updatedAt: now };
+              this.state.user = updatedUser;
+              this.enqueueMutation('user', updatedUser.id, 'upsert', updatedUser);
             }
             break;
           }
@@ -962,7 +1061,20 @@ class LocalDatabase {
           }
           case 'user': {
             if (!deletedAt && id && this.state.user && this.state.user.id === id) {
-              this.state.user = { ...this.state.user, ...data };
+              const cur = this.state.user;
+              // Last-write-wins like every other entity: a stale server row
+              // must not clobber a newer local profile (that split Home's
+              // latest-point weight vs Profile/analysis).
+              if (!updatedAt || updatedAt >= (cur.updatedAt || '')) {
+                const prevWeight = cur.weightKg;
+                const next = { ...cur, ...data };
+                this.state.user = next;
+                if (next.weightKg > 0 && next.weightKg !== prevWeight) {
+                  // Same coupling as setUser: a changed profile weight
+                  // starts (or updates) today's history point.
+                  this.recordBodyWeight(next.weightKg);
+                }
+              }
             }
             break;
           }

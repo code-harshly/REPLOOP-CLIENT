@@ -16,6 +16,8 @@ import {
 } from '../../components/ui/BasicComponents';
 import { SPACING, BORDER_RADIUS } from '../../theme/spacing';
 import { Dialog, BottomSheet } from '../../components/ui/Modals';
+import { PremiumSheet } from '../explore/PremiumSheet';
+import { FREE_TEMPLATE_LIMIT, isPremiumUser } from '../../lib/premium';
 import {
   RefreshCw,
   Trash2,
@@ -41,12 +43,16 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
 
   // Modals
+  const [showPremium, setShowPremium] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
   const [isDeleting, setIsDeleting] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [showLegalModal, setShowLegalModal] = useState<'disclaimer' | 'privacy' | 'terms' | 'licenses' | null>(null);
   const [showTargetsModal, setShowTargetsModal] = useState(false);
+  // Rerender when the store changes (e.g. premium activated in the sheet).
+  const [, setStoreTick] = useState(0);
+  useEffect(() => localDb.subscribe(() => setStoreTick((t) => t + 1)), []);
 
   // Targets state
   const [targetKcal, setTargetKcal] = useState(2400);
@@ -284,6 +290,15 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         <Card style={{ gap: SPACING.xs }}>
           <SectionHeader title="Account" />
           <ListRow title="Athlete Profile" onPress={onOpenProfile} />
+          <ListRow
+            title="Premium"
+            subtitle={
+              isPremiumUser(localDb.getUser())
+                ? 'Active — unlimited templates'
+                : `Up to ${FREE_TEMPLATE_LIMIT} templates free`
+            }
+            onPress={() => setShowPremium(true)}
+          />
           <ListRow title="My Coach" subtitle="Pairing, sharing & messages" onPress={onOpenMyCoach} />
           <ListRow title="Nutrition Targets" onPress={() => setShowTargetsModal(true)} />
           <ListRow
@@ -313,6 +328,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           </Button>
         </Card>
       </ScrollView>
+
+      <PremiumSheet isOpen={showPremium} onClose={() => setShowPremium(false)} />
 
       {/* Delete Dialog */}
       <Dialog

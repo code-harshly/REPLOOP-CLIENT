@@ -49,6 +49,27 @@ export const ExercisePickerModal: React.FC<ExercisePickerModalProps> = ({
     });
   }, [searchQuery, selectedMuscle, selectedEquipment]);
 
+  // Lag guard: the full 129-row library (SVG thumbnails included) only
+  // mounts once the athlete actually searches or picks a filter chip.
+  const hasActiveFilter =
+    searchQuery.trim() !== '' || selectedMuscle !== 'All' || selectedEquipment !== 'All';
+
+  // Cap rendered rows — even a broad query mounts dozens, never hundreds.
+  const MAX_VISIBLE_RESULTS = 40;
+  const visibleExercises = filteredExercises.slice(0, MAX_VISIBLE_RESULTS);
+
+  const resetPicker = () => {
+    setSearchQuery('');
+    setSelectedMuscle('All');
+    setSelectedEquipment('All');
+    setJustAddedId(null);
+  };
+
+  const handleClose = () => {
+    resetPicker();
+    onClose();
+  };
+
   const handleExerciseClick = (exercise: Exercise) => {
     onSelectExercise(exercise);
     setJustAddedId(exercise.id);
@@ -63,23 +84,28 @@ export const ExercisePickerModal: React.FC<ExercisePickerModalProps> = ({
       onClose={onClose}
       maxHeight={Math.round(SCREEN_HEIGHT * 0.88)}
       scroll={false}
+      sideMargin={12}
       header={
           <View style={[styles.header, { borderBottomColor: tokens.border }]}>
             <View>
               <Text style={[styles.headerTitle, { color: tokens.textPrimary }]}>{title}</Text>
               <Text style={[styles.headerSubtitle, { color: tokens.textSecondary }]}>
-                {filteredExercises.length} exercises available
+                {!hasActiveFilter
+                  ? `${EXERCISE_LIBRARY.length} exercises — search to browse`
+                  : filteredExercises.length > visibleExercises.length
+                    ? `Showing ${visibleExercises.length} of ${filteredExercises.length}`
+                    : `${filteredExercises.length} found`}
                 {selectedExerciseIds.length > 0 && ` • ${selectedExerciseIds.length} added`}
               </Text>
             </View>
             <View style={styles.headerActions}>
               <Pressable
-                onPress={onClose}
+                onPress={handleClose}
                 style={[styles.doneHeaderBtn, { backgroundColor: tokens.surfaceElevated, borderColor: tokens.border }]}
               >
                 <Text style={[styles.doneHeaderBtnText, { color: tokens.textPrimary }]}>Done</Text>
               </Pressable>
-              <Pressable onPress={onClose} style={styles.closeBtn}>
+              <Pressable onPress={handleClose} style={styles.closeBtn}>
                 <X size={22} color={tokens.textSecondary} />
               </Pressable>
             </View>
@@ -120,7 +146,7 @@ export const ExercisePickerModal: React.FC<ExercisePickerModalProps> = ({
                       }
                     ]}
                   >
-                    <Text style={[styles.filterChipText, { color: active ? '#FFFFFF' : tokens.textSecondary }]}>
+                    <Text style={[styles.filterChipText, { color: active ? tokens.onAccent : tokens.textSecondary }]}>
                       {m}
                     </Text>
                   </Pressable>
@@ -152,9 +178,17 @@ export const ExercisePickerModal: React.FC<ExercisePickerModalProps> = ({
             </ScrollView>
           </View>
 
-          {/* Exercise List */}
+          {/* Exercise List — mounted only while searching/filtering */}
           <ScrollView style={styles.listScroll} contentContainerStyle={styles.listContent}>
-            {filteredExercises.length === 0 ? (
+            {!hasActiveFilter ? (
+              <View style={styles.emptyState}>
+                <Dumbbell size={48} color={tokens.textSecondary} opacity={0.3} style={styles.emptyIcon} />
+                <Text style={[styles.emptyTitle, { color: tokens.textPrimary }]}>Find your exercise</Text>
+                <Text style={[styles.emptySubtitle, { color: tokens.textSecondary }]}>
+                  Search above or pick a muscle to browse {EXERCISE_LIBRARY.length} exercises
+                </Text>
+              </View>
+            ) : filteredExercises.length === 0 ? (
               <View style={styles.emptyState}>
                 <Dumbbell size={48} color={tokens.textSecondary} opacity={0.3} style={styles.emptyIcon} />
                 <Text style={[styles.emptyTitle, { color: tokens.textPrimary }]}>No exercises found</Text>
@@ -163,7 +197,8 @@ export const ExercisePickerModal: React.FC<ExercisePickerModalProps> = ({
                 </Text>
               </View>
             ) : (
-              filteredExercises.map((ex) => {
+              <>
+              {visibleExercises.map((ex) => {
                 const isAlreadyAdded = selectedExerciseIds.includes(ex.id);
                 const isJustAdded = justAddedId === ex.id;
 
@@ -209,22 +244,15 @@ export const ExercisePickerModal: React.FC<ExercisePickerModalProps> = ({
                     </View>
                   </Pressable>
                 );
-              })
+              })}
+              {filteredExercises.length > visibleExercises.length && (
+                <Text style={[styles.truncatedHint, { color: tokens.textSecondary }]}>
+                  Showing first {visibleExercises.length} of {filteredExercises.length} — keep typing to narrow
+                </Text>
+              )}
+              </>
             )}
           </ScrollView>
-
-          {/* Footer */}
-          <View style={[styles.footer, { backgroundColor: tokens.surfaceElevated, borderTopColor: tokens.border }]}>
-            <Text style={[styles.footerHint, { color: tokens.textSecondary }]}>
-              Tap to add exercises to your workout
-            </Text>
-            <Pressable
-              onPress={onClose}
-              style={[styles.doneFooterBtn, { backgroundColor: tokens.success }]}
-            >
-              <Text style={styles.doneFooterBtnText}>Finish Adding</Text>
-            </Pressable>
-          </View>
     </BottomSheet>
   );
 };
@@ -264,8 +292,9 @@ const styles = StyleSheet.create({
     padding: 4,
   },
   filtersContainer: {
-    padding: 16,
-    gap: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    gap: 8,
     borderBottomWidth: 1,
   },
   searchBox: {
@@ -288,19 +317,19 @@ const styles = StyleSheet.create({
     flexGrow: 0,
   },
   filterChip: {
-    paddingHorizontal: 14,
-    paddingVertical: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 4,
     borderRadius: 20,
     borderWidth: 1,
     marginRight: 8,
   },
   filterChipText: {
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '700',
   },
   equipChip: {
     paddingHorizontal: 10,
-    paddingVertical: 4,
+    paddingVertical: 3,
     borderRadius: 8,
     borderWidth: 1,
     marginRight: 8,
@@ -314,6 +343,13 @@ const styles = StyleSheet.create({
   },
   listContent: {
     paddingBottom: 20,
+  },
+  truncatedHint: {
+    fontSize: 11,
+    fontStyle: 'italic',
+    textAlign: 'center',
+    paddingVertical: 12,
+    paddingHorizontal: 16,
   },
   emptyState: {
     padding: 60,
@@ -396,27 +432,5 @@ const styles = StyleSheet.create({
   addText: {
     fontSize: 12,
     fontWeight: '700',
-  },
-  footer: {
-    padding: 16,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    borderTopWidth: 1,
-  },
-  footerHint: {
-    fontSize: 12,
-    flex: 1,
-    marginRight: 16,
-  },
-  doneFooterBtn: {
-    paddingHorizontal: 20,
-    paddingVertical: 12,
-    borderRadius: 14,
-  },
-  doneFooterBtnText: {
-    color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: '800',
   },
 });

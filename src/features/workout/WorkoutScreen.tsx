@@ -5,7 +5,6 @@ import {
   StyleSheet,
   ScrollView,
   Pressable,
-  TextInput,
 } from 'react-native';
 import { useTheme } from '../../theme/tokens';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -38,9 +37,12 @@ import {
   Trash2,
   Edit2,
   Dumbbell,
+  Compass,
 } from 'lucide-react-native';
 import { ActiveWorkoutView } from './ActiveWorkoutView';
 import { formatPrescription, buildPlannedSets } from './prescription';
+import { canCreateTemplate } from '../../lib/premium';
+import { PremiumSheet } from '../explore/PremiumSheet';
 import { ExercisePickerModal } from './ExercisePickerModal';
 import { ExerciseThumbnail } from './ExerciseThumbnail';
 
@@ -78,7 +80,11 @@ export function getLiveLinkedCoachIds(
   return ids;
 }
 
-export const WorkoutScreen: React.FC = () => {
+interface WorkoutScreenProps {
+  onOpenExplore: () => void;
+}
+
+export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({ onOpenExplore }) => {
   const { tokens } = useTheme();
   const insets = useSafeAreaInsets();
 
@@ -117,6 +123,7 @@ export const WorkoutScreen: React.FC = () => {
   const [isTemplateEditorOpen, setIsTemplateEditorOpen] = useState(false);
   const [editingTemplate, setEditingTemplate] = useState<WorkoutTemplate | null>(null);
   const [exercisePickerOpen, setExercisePickerOpen] = useState(false);
+  const [showPremium, setShowPremium] = useState(false);
   const [isWorkoutPreviewOpen, setIsWorkoutPreviewOpen] = useState(false);
   const [previewTemplate, setPreviewTemplate] = useState<WorkoutTemplate | null>(null);
 
@@ -249,7 +256,9 @@ export const WorkoutScreen: React.FC = () => {
     setActiveSession(null);
   };
 
-  // Add exercise to template being created or edited
+  // Add exercise to template being created or edited. Exercise-only:
+  // no rep/weight targets at creation — sets default to 3 and the athlete
+  // fills performance in during the workout.
   const handleAddExerciseToTemplate = (exercise: Exercise) => {
     if (!editingTemplate) return;
     const newExercise: TemplateExercise = {
@@ -300,13 +309,13 @@ export const WorkoutScreen: React.FC = () => {
         </View>
 
         <Button
-          onPress={() => handleOpenPreview()}
+          onPress={onOpenExplore}
           size="sm"
-          icon={<Play size={14} color="#000000" />}
+          icon={<Compass size={14} color="#000000" />}
           style={{ backgroundColor: '#22C55E', borderColor: '#22C55E' }}
           textColor="#000000"
         >
-          Quick Start
+          Explore
         </Button>
       </View>
 
@@ -338,6 +347,10 @@ export const WorkoutScreen: React.FC = () => {
               </Text>
               <Button
                 onPress={() => {
+                  if (!canCreateTemplate(localDb.getTemplates(), localDb.getUser())) {
+                    setShowPremium(true);
+                    return;
+                  }
                   setEditingTemplate({
                     id: generateId(),
                     userId: localDb.getUser()?.id || 'default_user',
@@ -538,7 +551,8 @@ export const WorkoutScreen: React.FC = () => {
         )}
       </ScrollView>
 
-      {/* Template Editor Modal */}
+      {/* Template Editor Modal — meal-builder style: name, add exercises
+          with stepper targets, live totals, pinned Save footer. */}
       {editingTemplate && (
         <BottomSheet
           isOpen={isTemplateEditorOpen}
@@ -548,139 +562,152 @@ export const WorkoutScreen: React.FC = () => {
           }}
           title={editingTemplate.name ? 'Edit Template' : 'New Workout Template'}
           size="lg"
+          scroll={false}
         >
-          <View style={styles.modalContent}>
-            <Input
-              label="Template Name"
-              placeholder="e.g. Upper Body Hypertrophy"
-              value={editingTemplate.name}
-              onChange={(val) => setEditingTemplate({ ...editingTemplate, name: val })}
-            />
-            <Input
-              label="Notes"
-              placeholder="Focus on high tension RDLs and paused bench"
-              value={editingTemplate.notes || ''}
-              onChange={(val) => setEditingTemplate({ ...editingTemplate, notes: val })}
-            />
+          <View style={styles.editorWrap}>
+            <ScrollView
+              style={styles.editorScroll}
+              contentContainerStyle={styles.editorScrollContent}
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+            >
+              <Input
+                label="Template Name"
+                placeholder="e.g. Upper Body Hypertrophy"
+                value={editingTemplate.name}
+                onChange={(val) => setEditingTemplate({ ...editingTemplate, name: val })}
+              />
+              <Input
+                label="Notes (optional)"
+                placeholder="Focus on high tension RDLs and paused bench"
+                value={editingTemplate.notes || ''}
+                onChange={(val) => setEditingTemplate({ ...editingTemplate, notes: val })}
+              />
 
-            <View style={styles.modalSubSection}>
-              <View style={styles.modalSubHeader}>
-                <Text style={[styles.sectionLabel, { color: tokens.textSecondary }]}>
-                  EXERCISES ({editingTemplate.exercises.length})
-                </Text>
-                <Pressable
-                  onPress={() => setExercisePickerOpen(true)}
-                  style={styles.addExerciseTrigger}
-                >
-                  <Plus size={14} color={tokens.accent} />
-                  <Text style={[styles.addExerciseText, { color: tokens.accent }]}>Add Exercise</Text>
-                </Pressable>
-              </View>
-
-              {editingTemplate.exercises.length === 0 ? (
-                <Pressable
-                  style={[
-                    styles.emptyExerciseArea,
-                    {
-                      borderColor: tokens.border,
-                      backgroundColor: tokens.surfaceElevated,
-                    },
-                  ]}
-                  onPress={() => setExercisePickerOpen(true)}
-                >
-                  <Dumbbell size={28} color={tokens.textDisabled} style={{ marginBottom: 8 }} />
-                  <Text style={[styles.emptyExerciseTitle, { color: tokens.textPrimary }]}>
-                    No exercises added yet
+              <View style={styles.modalSubSection}>
+                <View style={styles.modalSubHeader}>
+                  <Text style={[styles.sectionLabel, { color: tokens.textSecondary }]}>
+                    ADD EXERCISES ({editingTemplate.exercises.length})
                   </Text>
-                  <Text style={[styles.emptyExerciseSubtitle, { color: tokens.textSecondary }]}>
-                    Tap to browse 150+ exercises and build your custom routine.
-                  </Text>
-                </Pressable>
-              ) : (
-                <View style={styles.modalExerciseList}>
-                  {editingTemplate.exercises.map((te, index) => {
-                    const ex = EXERCISE_LIBRARY.find((e) => e.id === te.exerciseId);
-                    return (
-                      <View
-                        key={te.id || index}
-                        style={[
-                          styles.editorExRow,
-                          {
-                            backgroundColor: tokens.surfaceElevated,
-                            borderColor: tokens.border,
-                          },
-                        ]}
-                      >
-                        <View style={styles.editorExInfo}>
-                          <ExerciseThumbnail name={ex?.name || 'Exercise'} size={34} />
-                          <View style={styles.editorExText}>
-                            <Text numberOfLines={1} style={[styles.editorExName, { color: tokens.textPrimary }]}>
-                              {ex?.name || 'Exercise'}
-                            </Text>
-                            <Text style={[styles.editorExMeta, { color: tokens.textSecondary }]}>
-                              {ex?.primaryMuscle} • {ex?.equipment}
-                            </Text>
-                          </View>
-                        </View>
+                </View>
 
-                        <View style={styles.editorExControls}>
-                          <View style={styles.editorSetsContainer}>
-                            <Text style={[styles.editorSetsLabel, { color: tokens.textSecondary }]}>Sets:</Text>
-                            <TextInput
-                              keyboardType="numeric"
-                              value={String(te.plannedSets)}
-                              onChangeText={(val) => {
-                                const sets = Math.max(1, parseInt(val) || 1);
-                                const updated = [...editingTemplate.exercises];
-                                updated[index].plannedSets = sets;
-                                setEditingTemplate({ ...editingTemplate, exercises: updated });
-                              }}
-                              style={[styles.editorSetsInput, { color: tokens.textPrimary, backgroundColor: tokens.border }]}
-                            />
-                          </View>
-                          <IconButton
-                            size="sm"
-                            variant="destructive"
-                            label="Remove exercise"
-                            icon={<Trash2 size={14} color="#EF4444" />}
-                            onPress={() => {
-                              const updated = editingTemplate.exercises.filter((_, i) => i !== index);
-                              setEditingTemplate({ ...editingTemplate, exercises: updated });
-                            }}
-                          />
-                        </View>
-                      </View>
-                    );
-                  })}
-
+                {editingTemplate.exercises.length === 0 ? (
                   <Pressable
-                    onPress={() => setExercisePickerOpen(true)}
                     style={[
-                      styles.addAnotherButton,
+                      styles.emptyExerciseArea,
                       {
                         borderColor: tokens.border,
                         backgroundColor: tokens.surfaceElevated,
                       },
                     ]}
+                    onPress={() => setExercisePickerOpen(true)}
+                    accessibilityLabel="Add exercise"
                   >
-                    <Plus size={14} color={tokens.accent} />
-                    <Text style={[styles.addAnotherText, { color: tokens.accent }]}>Add Another Exercise</Text>
+                    <Dumbbell size={28} color={tokens.textDisabled} style={{ marginBottom: 8 }} />
+                    <Text style={[styles.emptyExerciseTitle, { color: tokens.textPrimary }]}>
+                      No exercises added yet
+                    </Text>
+                    <Text style={[styles.emptyExerciseSubtitle, { color: tokens.textSecondary }]}>
+                      Tap to browse 150+ exercises and build your custom routine.
+                    </Text>
                   </Pressable>
-                </View>
-              )}
-            </View>
+                ) : (
+                  <View style={styles.modalExerciseList}>
+                    {editingTemplate.exercises.map((te, index) => {
+                      const ex = EXERCISE_LIBRARY.find((e) => e.id === te.exerciseId);
+                      return (
+                        <View
+                          key={te.id || index}
+                          style={[
+                            styles.exerciseCard,
+                            {
+                              backgroundColor: tokens.surfaceElevated,
+                              borderColor: tokens.border,
+                            },
+                          ]}
+                        >
+                          <View style={styles.exerciseCardHeader}>
+                            <ExerciseThumbnail name={ex?.name || 'Exercise'} size={34} />
+                            <View style={styles.editorExText}>
+                              <Text numberOfLines={1} style={[styles.editorExName, { color: tokens.textPrimary }]}>
+                                {ex?.name || 'Exercise'}
+                              </Text>
+                              <Text style={[styles.editorExMeta, { color: tokens.textSecondary }]}>
+                                {ex?.primaryMuscle} • {ex?.equipment}
+                              </Text>
+                            </View>
+                            <IconButton
+                              size="sm"
+                              variant="destructive"
+                              label="Remove exercise"
+                              icon={<Trash2 size={14} color="#EF4444" />}
+                              onPress={() => {
+                                const updated = editingTemplate.exercises.filter((_, i) => i !== index);
+                                setEditingTemplate({ ...editingTemplate, exercises: updated });
+                              }}
+                            />
+                          </View>
 
-            <Button
-              fullWidth
-              disabled={!editingTemplate.name.trim()}
-              onPress={() => {
-                localDb.upsertTemplate(editingTemplate);
-                setIsTemplateEditorOpen(false);
-                setEditingTemplate(null);
-              }}
+                          <Text style={[styles.exercisePrescription, { color: tokens.textSecondary }]}>
+                            → {formatPrescription({ ...te, plannedSets: te.plannedSets || 3 })}
+                          </Text>
+                        </View>
+                      );
+                    })}
+                  </View>
+                )}
+
+                {editingTemplate.exercises.length > 0 && (
+                  <Pressable
+                    onPress={() => setExercisePickerOpen(true)}
+                    accessibilityLabel="Add exercise"
+                    style={({ pressed }) => [
+                      styles.addExerciseTrigger,
+                      {
+                        backgroundColor: tokens.surfaceElevated,
+                        borderColor: tokens.border,
+                        opacity: pressed ? 0.8 : 1,
+                      },
+                    ]}
+                  >
+                    <Plus size={18} color={tokens.textPrimary} />
+                    <Text style={[styles.addExerciseTriggerText, { color: tokens.textPrimary }]}>
+                      Add Exercise
+                    </Text>
+                  </Pressable>
+                )}
+
+                {editingTemplate.exercises.length > 0 && (
+                  <Card elevated style={styles.totalsPreview}>
+                    <Text style={[styles.totalsMain, { color: tokens.textPrimary }]}>
+                      {editingTemplate.exercises.length} exercise{editingTemplate.exercises.length === 1 ? '' : 's'}
+                    </Text>
+                  </Card>
+                )}
+              </View>
+            </ScrollView>
+
+            <View
+              style={[
+                styles.editorFooter,
+                {
+                  borderTopColor: tokens.border,
+                  backgroundColor: tokens.surface,
+                },
+              ]}
             >
-              Save Template
-            </Button>
+              <Button
+                fullWidth
+                disabled={!editingTemplate.name.trim()}
+                onPress={() => {
+                  localDb.upsertTemplate(editingTemplate);
+                  setIsTemplateEditorOpen(false);
+                  setEditingTemplate(null);
+                }}
+              >
+                Save Template
+              </Button>
+            </View>
           </View>
         </BottomSheet>
       )}
@@ -702,6 +729,8 @@ export const WorkoutScreen: React.FC = () => {
         templates={templates}
         onStartWorkout={(tmpl) => handleStartSession(tmpl)}
       />
+
+      <PremiumSheet isOpen={showPremium} onClose={() => setShowPremium(false)} />
     </Screen>
   );
 };
@@ -860,6 +889,20 @@ const styles = StyleSheet.create({
     gap: 16,
     paddingBottom: 20,
   },
+  editorWrap: {
+    flex: 1,
+  },
+  editorScroll: {
+    flex: 1,
+  },
+  editorScrollContent: {
+    gap: 16,
+    paddingBottom: SPACING.md,
+  },
+  editorFooter: {
+    paddingTop: SPACING.md,
+    borderTopWidth: 1,
+  },
   modalSubSection: {
     gap: 12,
     marginBottom: 8,
@@ -872,13 +915,45 @@ const styles = StyleSheet.create({
   addExerciseTrigger: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
+    justifyContent: 'center',
+    gap: SPACING.sm,
+    paddingVertical: SPACING.md,
+    paddingHorizontal: SPACING.lg,
+    borderRadius: BORDER_RADIUS.md,
+    borderWidth: 1,
+  },
+  addExerciseTriggerText: {
+    fontSize: 13,
+    fontWeight: '700',
   },
   addExerciseText: {
     fontSize: 12,
     fontWeight: '700',
+  },
+  exerciseCard: {
+    padding: SPACING.md,
+    borderRadius: BORDER_RADIUS.lg,
+    borderWidth: 1,
+    gap: SPACING.md,
+  },
+  exerciseCardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  exercisePrescription: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  totalsPreview: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    padding: SPACING.md,
+  },
+  totalsMain: {
+    fontSize: 14,
+    fontWeight: '800',
   },
   emptyExerciseArea: {
     alignItems: 'center',
@@ -900,20 +975,6 @@ const styles = StyleSheet.create({
   modalExerciseList: {
     gap: 8,
   },
-  editorExRow: {
-    padding: 10,
-    borderRadius: 12,
-    borderWidth: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  editorExInfo: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    flex: 1,
-  },
   editorExText: {
     flex: 1,
   },
@@ -923,44 +984,6 @@ const styles = StyleSheet.create({
   },
   editorExMeta: {
     fontSize: 10,
-  },
-  editorExControls: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  editorSetsContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  editorSetsLabel: {
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  editorSetsInput: {
-    width: 40,
-    height: 32,
-    borderRadius: 8,
-    textAlign: 'center',
-    fontSize: 13,
-    fontWeight: '700',
-    padding: 0,
-  },
-  addAnotherButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    paddingVertical: 12,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderStyle: 'dashed',
-    marginTop: 4,
-  },
-  addAnotherText: {
-    fontSize: 13,
-    fontWeight: '700',
   },
   historyDetailHeader: {
     flexDirection: 'row',

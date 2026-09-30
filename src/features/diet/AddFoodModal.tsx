@@ -16,6 +16,7 @@ import {
 } from '../../components/ui/BasicComponents';
 import { GlassToggle } from '../../components/ui/GlassToggle';
 import { BottomSheet } from '../../components/ui/Modals';
+import { ProgressRing } from '../../components/ui/DataVisuals';
 
 /** Split recipes into coach-assigned vs user-created (assignedBy stamp). */
 export function splitRecipes(recipes: Recipe[]): { assigned: Recipe[]; mine: Recipe[] } {
@@ -109,6 +110,7 @@ export const AddFoodForm: React.FC<AddFoodFormProps> = ({
 
   // Make a meal states (Issue 2 & 3: smart macro handling)
   const [newMealName, setNewMealName] = useState('');
+  const [newMealNotes, setNewMealNotes] = useState('');
   const [ingredients, setIngredients] = useState<Array<{
     foodName: string;
     grams: number;
@@ -129,6 +131,8 @@ export const AddFoodForm: React.FC<AddFoodFormProps> = ({
   const [ingredientGrams, setIngredientGrams] = useState<number>(100);
   const [showIngredientSearch, setShowIngredientSearch] = useState(false);
   const [showCustomMacroInputModal, setShowCustomMacroInputModal] = useState(false);
+  /** Recipe opened in the detail popup (tap a saved/assigned meal to preview). */
+  const [detailRecipe, setDetailRecipe] = useState<Recipe | null>(null);
   const [pendingIngredientName, setPendingIngredientName] = useState('');
   const [ingredientCustomMacros, setIngredientCustomMacros] = useState({
     kcalPer100g: 200,
@@ -167,6 +171,7 @@ export const AddFoodForm: React.FC<AddFoodFormProps> = ({
     if (!newMealName.trim() || ingredients.length === 0) return null;
     const now = new Date().toISOString();
     const recipeId = generateId();
+    const trimmedNotes = newMealNotes.trim().slice(0, 500);
     return {
       id: recipeId,
       userId: localDb.getUser()?.id || 'default_user',
@@ -176,6 +181,7 @@ export const AddFoodForm: React.FC<AddFoodFormProps> = ({
       totalProteinG: newMealTotals.totalProteinG,
       totalCarbsG: newMealTotals.totalCarbsG,
       totalFatG: newMealTotals.totalFatG,
+      notes: trimmedNotes ? trimmedNotes : undefined,
       items: ingredients.map((it, idx) => ({
         id: generateId(),
         recipeId,
@@ -220,6 +226,7 @@ export const AddFoodForm: React.FC<AddFoodFormProps> = ({
       proteinG: recipe.totalProteinG,
       carbsG: recipe.totalCarbsG,
       fatG: recipe.totalFatG,
+      notes: recipe.notes ?? undefined,
       loggedAt: now,
       createdAt: now,
       updatedAt: now,
@@ -244,12 +251,20 @@ export const AddFoodForm: React.FC<AddFoodFormProps> = ({
       proteinG: recipe.totalProteinG,
       carbsG: recipe.totalCarbsG,
       fatG: recipe.totalFatG,
+      notes: recipe.notes ?? undefined,
       loggedAt: now,
       createdAt: now,
       updatedAt: now,
     };
     localDb.upsertFoodLog(log);
     onClose();
+  };
+
+  /** Log from the detail popup: close the popup, then log + close the form. */
+  const handleConfirmDetailLog = () => {
+    const recipe = detailRecipe;
+    setDetailRecipe(null);
+    if (recipe) handleLogRecipe(recipe);
   };
 
   // Coach-assigned vs user-created meals (synced rows stamped with assignedBy).
@@ -520,8 +535,8 @@ export const AddFoodForm: React.FC<AddFoodFormProps> = ({
             </Button>
             <Button
               size="sm"
-              variant="secondary"
-              onPress={() => setMode('assigned')}
+              variant={mode === 'make_meal' ? 'primary' : 'secondary'}
+              onPress={() => setMode('make_meal')}
               style={styles.modeButton}
             >
               + Make Meal
@@ -545,7 +560,7 @@ export const AddFoodForm: React.FC<AddFoodFormProps> = ({
                   {assignedRecipes.map((r) => (
                     <Pressable
                       key={r.id}
-                      onPress={() => handleLogRecipe(r)}
+                      onPress={() => setDetailRecipe(r)}
                       style={({ pressed }) => [
                         styles.itemRow,
                         {
@@ -576,7 +591,7 @@ export const AddFoodForm: React.FC<AddFoodFormProps> = ({
                       </View>
                       <View style={styles.itemActions}>
                         <Text style={[styles.itemKcal, { color: tokens.textPrimary }]}>{r.totalKcal} kcal</Text>
-                        <Button size="sm" onPress={() => handleLogRecipe(r)}>Log</Button>
+                        <Button size="sm" onPress={() => setDetailRecipe(r)}>Log</Button>
                       </View>
                     </Pressable>
                   ))}
@@ -609,7 +624,7 @@ export const AddFoodForm: React.FC<AddFoodFormProps> = ({
                   {myRecipes.map((r) => (
                     <Pressable
                       key={r.id}
-                      onPress={() => handleLogRecipe(r)}
+                      onPress={() => setDetailRecipe(r)}
                       style={({ pressed }) => [
                         styles.itemRow,
                         {
@@ -624,10 +639,18 @@ export const AddFoodForm: React.FC<AddFoodFormProps> = ({
                         <Text style={[styles.itemMeta, { color: tokens.textSecondary }]}>
                           {r.items.length} items • P: {r.totalProteinG}g | C: {r.totalCarbsG}g | F: {r.totalFatG}g
                         </Text>
+                        {!!r.notes && (
+                          <Text
+                            style={[styles.itemNote, { color: tokens.textSecondary }]}
+                            numberOfLines={2}
+                          >
+                            {r.notes}
+                          </Text>
+                        )}
                       </View>
                       <View style={styles.itemActions}>
                         <Text style={[styles.itemKcal, { color: tokens.textPrimary }]}>{r.totalKcal} kcal</Text>
-                        <Button size="sm" onPress={() => handleLogRecipe(r)}>Log</Button>
+                        <Button size="sm" onPress={() => setDetailRecipe(r)}>Log</Button>
                       </View>
                     </Pressable>
                   ))}
@@ -646,6 +669,15 @@ export const AddFoodForm: React.FC<AddFoodFormProps> = ({
                 placeholder="e.g. Post-Workout Oats & Shake"
                 value={newMealName}
                 onChange={setNewMealName}
+              />
+              <Input
+                label="Note (optional)"
+                placeholder="e.g. Cook oats in milk, add honey after…"
+                value={newMealNotes}
+                onChange={setNewMealNotes}
+                multiline
+                numberOfLines={3}
+                maxLength={500}
               />
 
               {/* Ingredient Search & Selection */}
@@ -1195,6 +1227,152 @@ export const AddFoodForm: React.FC<AddFoodFormProps> = ({
           )}
         </View>
 
+      {/* Meal detail popup - tap a saved/assigned meal to preview ingredients, then log */}
+      <BottomSheet
+        isOpen={!!detailRecipe}
+        onClose={() => setDetailRecipe(null)}
+        title={detailRecipe?.name ?? 'Meal Details'}
+        size="md"
+        scroll={false}
+      >
+        {detailRecipe && (
+          <View style={styles.detailFooterWrap}>
+            <ScrollView
+              style={styles.detailScroll}
+              contentContainerStyle={styles.detailScrollContent}
+              showsVerticalScrollIndicator={false}
+            >
+            {detailRecipe.assignedBy ? (
+              <View
+                style={{
+                  alignSelf: 'flex-start',
+                  borderWidth: 1, borderRadius: 999,
+                  paddingHorizontal: 8, paddingVertical: 2,
+                  borderColor: tokens.border,
+                }}
+              >
+                <Text style={{ fontSize: 9, fontWeight: '800', letterSpacing: 0.5, color: tokens.textSecondary }}>
+                  FROM COACH
+                </Text>
+              </View>
+            ) : null}
+
+            {/* 1. Main energy ring (compact version of the homescreen ring) */}
+            <Card style={styles.detailRingCard}>
+              <ProgressRing
+                size={120}
+                strokeWidth={10}
+                progress={1}
+                label={`${Math.round(detailRecipe.totalKcal)}`}
+                sublabel="kcal"
+                color="#EC4899"
+              />
+            </Card>
+
+            {/* 2. Smaller macro rings */}
+            <View style={styles.detailMacroRow}>
+              <Card compact style={styles.detailMacroCard}>
+                <Text style={[styles.detailMacroName, { color: tokens.textPrimary }]}>Protein</Text>
+                <ProgressRing
+                  size={64}
+                  strokeWidth={7}
+                  progress={1}
+                  label={`${Math.round(detailRecipe.totalProteinG)}`}
+                  sublabel="g"
+                  color={tokens.success}
+                />
+              </Card>
+              <Card compact style={styles.detailMacroCard}>
+                <Text style={[styles.detailMacroName, { color: tokens.textPrimary }]}>Carbs</Text>
+                <ProgressRing
+                  size={64}
+                  strokeWidth={7}
+                  progress={1}
+                  label={`${Math.round(detailRecipe.totalCarbsG)}`}
+                  sublabel="g"
+                  color="#0EA5E9"
+                />
+              </Card>
+              <Card compact style={styles.detailMacroCard}>
+                <Text style={[styles.detailMacroName, { color: tokens.textPrimary }]}>Fat</Text>
+                <ProgressRing
+                  size={64}
+                  strokeWidth={7}
+                  progress={1}
+                  label={`${Math.round(detailRecipe.totalFatG)}`}
+                  sublabel="g"
+                  color="#F59E0B"
+                />
+              </Card>
+            </View>
+
+            {!!detailRecipe.notes && (
+              <Text style={[styles.detailNotes, { color: tokens.textSecondary }]}>
+                {detailRecipe.notes}
+              </Text>
+            )}
+
+            <Text style={[styles.sectionLabel, { color: tokens.textSecondary }]}>
+              Ingredients ({detailRecipe.items.length})
+            </Text>
+            {detailRecipe.items.length === 0 ? (
+              <Text style={[styles.emptyIngredientsHint, { color: tokens.textSecondary }]}>
+                No ingredient breakdown saved for this meal.
+              </Text>
+            ) : (
+              <View style={styles.detailIngredientsList}>
+                {detailRecipe.items.map((it) => (
+                  <View
+                    key={it.id}
+                    style={[
+                      styles.detailIngredientRow,
+                      {
+                        backgroundColor: tokens.surfaceElevated,
+                        borderColor: tokens.border,
+                      },
+                    ]}
+                  >
+                    <View style={{ flex: 1, marginRight: 8 }}>
+                      <Text
+                        style={[styles.addedIngredientName, { color: tokens.textPrimary }]}
+                        numberOfLines={1}
+                      >
+                        {it.foodName}
+                      </Text>
+                      <Text style={[styles.addedIngredientMeta, { color: tokens.textSecondary }]}>
+                        {it.grams}g · P: {Math.round(it.proteinPer100g * it.grams / 100 * 10) / 10}g | C: {Math.round(it.carbsPer100g * it.grams / 100 * 10) / 10}g | F: {Math.round(it.fatPer100g * it.grams / 100 * 10) / 10}g
+                      </Text>
+                    </View>
+                    <Text style={[styles.itemKcal, { color: tokens.textPrimary }]}>
+                      {Math.round((it.kcalPer100g * it.grams) / 100)}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            )}
+            </ScrollView>
+
+            <View
+              style={[
+                styles.detailFooter,
+                {
+                  borderTopColor: tokens.border,
+                  backgroundColor: tokens.surface,
+                },
+              ]}
+            >
+              <Button
+                onPress={handleConfirmDetailLog}
+                fullWidth
+                icon={<Plus size={18} color={tokens.onAccent} />}
+              >
+                Log to {mealSlot.charAt(0).toUpperCase() + mealSlot.slice(1)}
+              </Button>
+            </View>
+          </View>
+        )}
+      </BottomSheet>
+
       {/* Custom Macro Input Modal - for food NOT in database */}
       <BottomSheet
         isOpen={showCustomMacroInputModal}
@@ -1460,6 +1638,67 @@ const styles = StyleSheet.create({
   itemMeta: {
     fontSize: 10,
     marginTop: 2,
+  },
+  itemNote: {
+    fontSize: 11,
+    marginTop: 4,
+    fontStyle: 'italic',
+    lineHeight: 15,
+  },
+  detailFooterWrap: {
+    flex: 1,
+  },
+  detailScroll: {
+    flex: 1,
+  },
+  detailScrollContent: {
+    paddingHorizontal: 20,
+    paddingTop: 16,
+    paddingBottom: SPACING.md,
+    gap: SPACING.md,
+  },
+  detailFooter: {
+    paddingHorizontal: 20,
+    paddingTop: SPACING.md,
+    borderTopWidth: 1,
+  },
+  detailRingCenter: {
+    alignItems: 'center',
+  },
+  detailRingCard: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: SPACING.lg,
+  },
+  detailMacroRow: {
+    flexDirection: 'row',
+    gap: SPACING.sm,
+  },
+  detailMacroCard: {
+    flex: 1,
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: SPACING.md,
+  },
+  detailMacroName: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  detailNotes: {
+    fontSize: 13,
+    fontStyle: 'italic',
+    lineHeight: 18,
+  },
+  detailIngredientsList: {
+    gap: SPACING.sm,
+  },
+  detailIngredientRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    padding: SPACING.md,
+    borderRadius: BORDER_RADIUS.md,
+    borderWidth: 1,
   },
   itemActions: {
     alignItems: 'center',
