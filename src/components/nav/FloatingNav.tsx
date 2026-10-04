@@ -26,12 +26,93 @@ const TABS: { id: TabId; label: string; icon: React.ComponentType<{ size?: numbe
   { id: 'coach', label: 'Coach', icon: Compass },
 ];
 
-export const FloatingNav: React.FC<FloatingNavProps> = ({
+/**
+ * Absolute-fill frosted layer. Childless + memoized on theme values only, so
+ * tab switches (which re-render the pill content) never tear down and
+ * rebuild the Android blur surface mid-indicator-animation.
+ */
+const PillBlur = React.memo(function PillBlur({
+  tint,
+  backgroundColor,
+}: {
+  tint: 'dark' | 'light';
+  backgroundColor: string;
+}) {
+  return (
+    <BlurView
+      intensity={85}
+      tint={tint}
+      style={[StyleSheet.absoluteFill, { backgroundColor }]}
+    />
+  );
+});
+
+/** AI button: none of its visuals depend on the active tab, so memoize the
+ * whole button — it skips re-render on tab switches entirely. */
+const AiButton = React.memo(function AiButton({
+  onPress,
+  borderColor,
+  tint,
+  backgroundColor,
+  accent,
+}: {
+  onPress: () => void;
+  borderColor: string;
+  tint: 'dark' | 'light';
+  backgroundColor: string;
+  accent: string;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityLabel="AI Coach Assistant"
+      style={({ pressed }) => [
+        styles.aiButton,
+        {
+          backgroundColor: 'transparent',
+          borderColor,
+          opacity: pressed ? 0.8 : 1,
+          overflow: 'hidden',
+        },
+      ]}
+    >
+      <BlurView
+        intensity={85}
+        tint={tint}
+        style={[StyleSheet.absoluteFill, { backgroundColor }]}
+      />
+      <View
+        style={[
+          styles.aiButtonInner,
+          {
+            backgroundColor: '#000000',
+            borderColor: accent,
+          },
+        ]}
+      >
+        <ExpoImage
+          source={require('../../../assets/splash.png')}
+          style={{ width: 28, height: 28, borderRadius: 14 }}
+          contentFit="contain"
+          accessibilityLabel="REPLOOP AI"
+        />
+      </View>
+    </Pressable>
+  );
+});
+
+/**
+ * Memoized: the parent re-renders on every store notification and overlay
+ * change, but the nav must only re-render when its own props change.
+ * Without this, each MainApp render re-inflates 2 Android BlurViews in the
+ * same commit as a tab unmount/mount — the hitch felt in the indicator.
+ */
+export const FloatingNav: React.FC<FloatingNavProps> = React.memo(({
   currentTab,
   onSelectTab,
   onOpenAiSheet,
   visible = true,
-}) => {
+}: FloatingNavProps) => {
   const { tokens, resolvedMode } = useTheme();
   const insets = useSafeAreaInsets();
 
@@ -42,6 +123,12 @@ export const FloatingNav: React.FC<FloatingNavProps> = ({
   const [tabOffsets, setTabOffsets] = React.useState<{ [key: number]: number }>({});
   const indicatorX = React.useRef(new Animated.Value(0)).current;
   const isFirstRender = React.useRef(true);
+  // Last target an animation was commanded to. The optimistic press path and
+  // the currentTab effect below both consult it, so an in-flight glide is
+  // never stopped and restarted toward the same position — on Android,
+  // stopAnimation() on a native-driven value is a bridge round-trip and each
+  // restart reads as a stutter of the indicator.
+  const commandedTarget = React.useRef<number | null>(null);
 
   const tabs = TABS;
 
@@ -54,35 +141,66 @@ export const FloatingNav: React.FC<FloatingNavProps> = ({
     });
   }, []);
 
+  const targetXForIndex = React.useCallback((index: number): number | null => {
+    if (tabOffsets[index] !== undefined) return tabOffsets[index];
+    if (pillWidth > 0) {
+      const availableWidth = pillWidth - PILL_PADDING_H * 2;
+      const tabWidth = availableWidth / tabs.length;
+      return Math.round(PILL_PADDING_H + index * tabWidth + (tabWidth - INDICATOR_SIZE) / 2);
+    }
+    return null;
+  }, [tabOffsets, pillWidth, tabs]);
+
+  // Single driver for the glide: command an animation only when the target
+  // actually changed. Sub-pixel layout settling (font loads, late onLayout
+  // passes) recomputes effectively the same target — restarting there is what
+  // stuttered on Android, so those no-op.
+  const animateIndicatorTo = React.useCallback((targetX: number) => {
+    if (commandedTarget.current !== null && Math.abs(commandedTarget.current - targetX) < 0.5) {
+      return;
+    }
+    commandedTarget.current = targetX;
+    isFirstRender.current = false;
+    // Timing (not spring) on Android: fixed 180ms, no physics overshoot,
+    // cheaper while the target tab is mounting on the JS thread.
+    indicatorX.stopAnimation();
+    Animated.timing(indicatorX, {
+      toValue: targetX,
+      duration: 180,
+      useNativeDriver: true,
+    }).start();
+  }, [indicatorX]);
+
+  // Optimistic indicator: start gliding on press, before the parent's heavy
+  // unmount/mount commit lands. The currentTab effect below recomputes the
+  // same target and no-ops via commandedTarget — the animation leads the
+  // content instead of trailing it, with no restart.
+  const handlePressTab = React.useCallback((index: number, id: TabId) => {
+    const targetX = targetXForIndex(index);
+    if (targetX !== null) {
+      animateIndicatorTo(targetX);
+    }
+    onSelectTab(id);
+  }, [targetXForIndex, animateIndicatorTo, onSelectTab]);
+
   React.useEffect(() => {
     const tabIndex = tabs.findIndex((t) => t.id === currentTab);
     if (tabIndex === -1) return;
 
-    let targetX: number;
-    if (tabOffsets[tabIndex] !== undefined) {
-      targetX = tabOffsets[tabIndex];
-    } else if (pillWidth > 0) {
-      const availableWidth = pillWidth - PILL_PADDING_H * 2;
-      const tabWidth = availableWidth / tabs.length;
-      targetX = Math.round(PILL_PADDING_H + tabIndex * tabWidth + (tabWidth - INDICATOR_SIZE) / 2);
-    } else {
-      return;
-    }
+    const targetX = targetXForIndex(tabIndex);
+    if (targetX === null) return;
 
     if (isFirstRender.current) {
       indicatorX.setValue(targetX);
+      commandedTarget.current = targetX;
       isFirstRender.current = false;
     } else {
-      // Timing (not spring) on Android: fixed 180ms, no physics overshoot,
-      // cheaper while the target tab is mounting on the JS thread.
-      indicatorX.stopAnimation();
-      Animated.timing(indicatorX, {
-        toValue: targetX,
-        duration: 180,
-        useNativeDriver: true,
-      }).start();
+      // Covers non-press changes (e.g. hardware-back routing home): the
+      // press path already commanded press-driven changes, so this no-ops
+      // for those and never restarts an in-flight glide.
+      animateIndicatorTo(targetX);
     }
-  }, [currentTab, pillWidth, tabOffsets]);
+  }, [currentTab, targetXForIndex, animateIndicatorTo, indicatorX]);
 
   if (!visible) return null;
 
@@ -95,16 +213,19 @@ export const FloatingNav: React.FC<FloatingNavProps> = ({
       ]}
     >
       <View style={styles.navRow}>
-        {/* Main Pill Bar (4 Tabs) */}
-        <BlurView
-          intensity={85}
-          tint={resolvedMode === 'dark' ? 'dark' : 'light'}
+        {/* Main Pill Bar (4 Tabs) — plain View container (cheap re-render)
+            with a memoized absolute blur behind the content. */}
+        <View
           style={[
             styles.pillBar,
-            { backgroundColor: resolvedMode === 'dark' ? 'rgba(0,0,0,0.5)' : 'rgba(255,255,255,0.7)', borderColor: tokens.border },
+            { borderColor: tokens.border },
           ]}
           onLayout={(e) => setPillWidth(e.nativeEvent.layout.width)}
         >
+          <PillBlur
+            tint={resolvedMode === 'dark' ? 'dark' : 'light'}
+            backgroundColor={resolvedMode === 'dark' ? 'rgba(0,0,0,0.5)' : 'rgba(255,255,255,0.7)'}
+          />
           {/* Animated active circle indicator */}
           <Animated.View
             pointerEvents="none"
@@ -124,7 +245,7 @@ export const FloatingNav: React.FC<FloatingNavProps> = ({
             return (
               <Pressable
                 key={tab.id}
-                onPress={() => onSelectTab(tab.id)}
+                onPress={() => handlePressTab(index, tab.id)}
                 onLayout={(e) => handleTabLayout(index, e)}
                 style={({ pressed }) => [
                   styles.tabItem,
@@ -152,48 +273,21 @@ export const FloatingNav: React.FC<FloatingNavProps> = ({
               </Pressable>
             );
           })}
-        </BlurView>
+        </View>
 
-        {/* AI Chatbot Circular Button (64x64) */}
-        <Pressable
+        {/* AI Chatbot Circular Button (64x64) — fully memoized, skips
+            re-render on tab switches. */}
+        <AiButton
           onPress={onOpenAiSheet}
-          accessibilityLabel="AI Coach Assistant"
-          style={({ pressed }) => [
-            styles.aiButton,
-            {
-              backgroundColor: 'transparent',
-              borderColor: tokens.border,
-              opacity: pressed ? 0.8 : 1,
-              overflow: 'hidden',
-            },
-          ]}
-        >
-          <BlurView
-            intensity={85}
-            tint={resolvedMode === 'dark' ? 'dark' : 'light'}
-            style={[StyleSheet.absoluteFill, { backgroundColor: resolvedMode === 'dark' ? 'rgba(0,0,0,0.5)' : 'rgba(255,255,255,0.7)' }]}
-          />
-          <View
-            style={[
-              styles.aiButtonInner,
-              {
-                backgroundColor: '#000000',
-                borderColor: tokens.accent,
-              },
-            ]}
-          >
-            <ExpoImage
-              source={require('../../../assets/splash.png')}
-              style={{ width: 28, height: 28, borderRadius: 14 }}
-              contentFit="contain"
-              accessibilityLabel="REPLOOP AI"
-            />
-          </View>
-        </Pressable>
+          borderColor={tokens.border}
+          tint={resolvedMode === 'dark' ? 'dark' : 'light'}
+          backgroundColor={resolvedMode === 'dark' ? 'rgba(0,0,0,0.5)' : 'rgba(255,255,255,0.7)'}
+          accent={tokens.accent}
+        />
       </View>
     </View>
   );
-};
+});
 
 const styles = StyleSheet.create({
   container: {

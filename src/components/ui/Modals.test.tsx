@@ -212,12 +212,12 @@ describe('backdrop style definition', () => {
 });
 
 describe('BottomSheet keyboard avoidance', () => {
-  const listeners: Record<string, Function> = {};
+  const listeners: Record<string, (event?: unknown) => void> = {};
   let spy: jest.SpyInstance;
 
   beforeEach(() => {
     for (const k of Object.keys(listeners)) delete listeners[k];
-    spy = jest.spyOn(Keyboard, 'addListener').mockImplementation(((event: string, cb: Function) => {
+    spy = jest.spyOn(Keyboard, 'addListener').mockImplementation(((event: string, cb: (event?: unknown) => void) => {
       listeners[event] = cb;
       return { remove: jest.fn() };
     }) as any);

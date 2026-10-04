@@ -5,12 +5,11 @@ import {
   ScrollView,
   Pressable,
   TextInput,
-  KeyboardAvoidingView,
-  Platform,
 } from 'react-native';
 import { useTheme } from '../../theme/tokens';
 import { Screen } from '../../components/ui/BasicComponents';
 import { SPACING, BORDER_RADIUS } from '../../theme/spacing';
+import { useKeyboardHeight } from '../../lib/useKeyboardHeight';
 import {
   fetchCoachThread,
   fetchMyLinks,
@@ -42,6 +41,7 @@ export const CoachChatScreen: React.FC<CoachChatScreenProps> = ({ coachId, coach
   // read-only history (RLS rejects sends too — this is just the UI half).
   const [canSend, setCanSend] = useState(true);
   const scrollRef = useRef<ScrollView | null>(null);
+  const keyboardHeight = useKeyboardHeight();
 
   useEffect(() => {
     let cancelled = false;
@@ -107,10 +107,11 @@ export const CoachChatScreen: React.FC<CoachChatScreenProps> = ({ coachId, coach
 
   return (
     <Screen style={{ paddingTop: 4 }}>
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        style={{ flex: 1 }}
-        keyboardVerticalOffset={Platform.OS === 'ios' ? 80 : 0}
+      {/* Measured-height padding lifts the composer fully above the keyboard.
+          KeyboardAvoidingView under-shifted inside absolute-fill overlays. */}
+      <View
+        testID="coach-chat-body"
+        style={{ flex: 1, paddingBottom: keyboardHeight > 0 ? keyboardHeight + 8 : 0 }}
       >
         {/* Header */}
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingBottom: SPACING.xs }}>
@@ -140,6 +141,7 @@ export const CoachChatScreen: React.FC<CoachChatScreenProps> = ({ coachId, coach
           showsVerticalScrollIndicator={false}
           contentContainerStyle={{ gap: 8, paddingVertical: 12, flexGrow: 1 }}
           onContentSizeChange={scrollToEnd}
+          keyboardShouldPersistTaps="handled"
         >
           {messages.length === 0 && pending.length === 0 ? (
             <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 48 }}>
@@ -216,6 +218,7 @@ export const CoachChatScreen: React.FC<CoachChatScreenProps> = ({ coachId, coach
           <TextInput
             value={draft}
             onChangeText={setDraft}
+            onFocus={scrollToEnd}
             placeholder="Message your coach…"
             placeholderTextColor={tokens.textDisabled}
             multiline
@@ -264,7 +267,7 @@ export const CoachChatScreen: React.FC<CoachChatScreenProps> = ({ coachId, coach
           </Text>
         </View>
         )}
-      </KeyboardAvoidingView>
+      </View>
     </Screen>
   );
 };

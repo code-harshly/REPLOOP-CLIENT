@@ -38,6 +38,10 @@ export interface ExploreMeal {
   /** Catchy one-liner shown on the card. */
   notes: string;
   items: ExploreMealItem[];
+  /** Short goal tag shown as a chip (Cut / Mass / Protein / Fuel / Pro). */
+  tag?: string;
+  /** Estimated prep time in minutes. */
+  minutes?: number;
 }
 
 const item = (
@@ -88,6 +92,8 @@ export const EXPLORE_MEALS: ExploreMeal[] = [
     pack: 'fatloss',
     premium: false,
     name: '40g Protein Under 500 kcal',
+    tag: 'Cut',
+    minutes: 15,
     notes: '40g+ protein that cuts hunger, not muscle.',
     items: [
       item('Chicken Breast, cooked, grilled', 130, 165, 31.0, 0, 3.6),
@@ -100,6 +106,8 @@ export const EXPLORE_MEALS: ExploreMeal[] = [
     pack: 'fatloss',
     premium: false,
     name: '300-Calorie Veggie Omelette',
+    tag: 'Cut',
+    minutes: 10,
     notes: 'Diner-style breakfast, cut-friendly macros.',
     items: [
       item('Omelette, 2-egg with oil', 120, 180, 12.0, 2.0, 14.0),
@@ -113,6 +121,8 @@ export const EXPLORE_MEALS: ExploreMeal[] = [
     pack: 'bulking',
     premium: false,
     name: '900 kcal Mass Bowl',
+    tag: 'Mass',
+    minutes: 20,
     notes: '900+ kcal that goes down easy on rest days.',
     items: [
       item('White Rice, cooked', 300, 130, 2.7, 28.2, 0.3),
@@ -125,6 +135,8 @@ export const EXPLORE_MEALS: ExploreMeal[] = [
     pack: 'bulking',
     premium: false,
     name: 'Peanut Butter Mass Shake',
+    tag: 'Mass',
+    minutes: 5,
     notes: 'Liquid calories that never fill you up.',
     items: [
       item('Milk, whole (3.25% milkfat)', 300, 61, 3.2, 4.8, 3.3),
@@ -139,6 +151,8 @@ export const EXPLORE_MEALS: ExploreMeal[] = [
     pack: 'highprotein',
     premium: false,
     name: '60g Protein Chicken Plate',
+    tag: 'Protein',
+    minutes: 20,
     notes: '60g protein · the meal-prep classic.',
     items: [
       item('Chicken Breast, cooked, grilled', 150, 165, 31.0, 0, 3.6),
@@ -151,6 +165,8 @@ export const EXPLORE_MEALS: ExploreMeal[] = [
     pack: 'highprotein',
     premium: false,
     name: '50g Veg Protein Thali',
+    tag: 'Protein',
+    minutes: 25,
     notes: '50g veg protein — no chicken needed.',
     items: [
       item('Paneer, whole milk', 100, 265, 18.0, 3.6, 20.0),
@@ -164,6 +180,8 @@ export const EXPLORE_MEALS: ExploreMeal[] = [
     pack: 'highcarbs',
     premium: false,
     name: 'Best Pre-Workout Meal',
+    tag: 'Fuel',
+    minutes: 10,
     notes: 'Eat 90–120 min before training · fast + slow carbs.',
     items: [
       item('Rolled Oats / Oatmeal, dry', 60, 389, 16.9, 66.3, 6.9),
@@ -176,6 +194,8 @@ export const EXPLORE_MEALS: ExploreMeal[] = [
     pack: 'highcarbs',
     premium: false,
     name: 'High-Protein Post-Workout Meal',
+    tag: 'Fuel',
+    minutes: 5,
     notes: '42g protein to close the anabolic window.',
     items: [
       item('Whey Protein Powder, unflavored isolate', 30, 375, 90.0, 2.0, 1.0),
@@ -189,6 +209,8 @@ export const EXPLORE_MEALS: ExploreMeal[] = [
     pack: 'premium',
     premium: true,
     name: 'Shredder Pro Cut Bowl',
+    tag: 'Pro Cut',
+    minutes: 20,
     notes: 'Contest-prep staple · high volume, low cal.',
     items: [
       item('Tandoori Chicken', 150, 150, 25.0, 2.0, 5.0),
@@ -201,6 +223,8 @@ export const EXPLORE_MEALS: ExploreMeal[] = [
     pack: 'premium',
     premium: true,
     name: 'Midnight Mass Gainer',
+    tag: 'Pro Mass',
+    minutes: 8,
     notes: 'Drink before bed, wake up heavier.',
     items: [
       item('Milk, whole (3.25% milkfat)', 250, 61, 3.2, 4.8, 3.3),

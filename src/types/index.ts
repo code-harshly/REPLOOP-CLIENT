@@ -97,6 +97,12 @@ export interface WorkoutTemplate {
   serverSeq?: number;
   /** Coach user id when this template was assigned by a coach. */
   assignedBy?: string | null;
+  /**
+   * Explore catalog id when this template was copied from Explore
+   * (e.g. 'explore_home_push_power'). Unset for user-created templates.
+   * Used to mark catalog items as already added and guard duplicates.
+   */
+  sourceExploreId?: string | null;
 }
 
 export interface TemplateExercise {

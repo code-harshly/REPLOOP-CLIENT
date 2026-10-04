@@ -10,18 +10,27 @@ import {
   SegmentedControl,
   ListRow,
   SectionHeader,
-  Input,
   NumberInput,
   Screen,
 } from '../../components/ui/BasicComponents';
 import { SPACING, BORDER_RADIUS } from '../../theme/spacing';
-import { Dialog, BottomSheet } from '../../components/ui/Modals';
+import { BottomSheet } from '../../components/ui/Modals';
 import { PremiumSheet } from '../explore/PremiumSheet';
 import { FREE_TEMPLATE_LIMIT, isPremiumUser } from '../../lib/premium';
 import {
   RefreshCw,
-  Trash2,
   LogOut,
+  Wifi,
+  WifiOff,
+  User,
+  Crown,
+  Users,
+  Target,
+  Download,
+  FileText,
+  ShieldAlert,
+  ScrollText,
+  AlertTriangle,
 } from 'lucide-react-native';
 
 interface SettingsScreenProps {
@@ -44,9 +53,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
 
   // Modals
   const [showPremium, setShowPremium] = useState(false);
-  const [showDeleteModal, setShowDeleteModal] = useState(false);
-  const [deleteConfirmText, setDeleteConfirmText] = useState('');
-  const [isDeleting, setIsDeleting] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [showLegalModal, setShowLegalModal] = useState<'disclaimer' | 'privacy' | 'terms' | 'licenses' | null>(null);
   const [showTargetsModal, setShowTargetsModal] = useState(false);
@@ -167,32 +173,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
     }
   };
 
-  const handleDeleteAccount = async () => {
-    if (deleteConfirmText.toLowerCase() !== 'delete') return;
-    setIsDeleting(true);
-    // Erase cloud data first (RLS scopes it to the signed-in athlete), then
-    // wipe the device. Both are best-effort so a flaky connection can never
-    // strand the local copy.
-    let cloudMessage = '';
-    try {
-      const { deleteCloudAccount } = await import('../../sync/supabaseBackend');
-      const result = await deleteCloudAccount();
-      if (!result.ok) cloudMessage = ` Cloud deletion incomplete: ${result.message}`;
-    } catch (e: any) {
-      cloudMessage = ' Cloud deletion failed (you appear to be offline).';
-    }
-    try {
-      const { signOut } = await import('../auth/authService');
-      await signOut();
-    } catch { /* ignore */ }
-    await localDb.wipe();
-    setIsDeleting(false);
-    setShowDeleteModal(false);
-    setDeleteConfirmText('');
-    setSyncMessage(`Account deleted.${cloudMessage}`);
-    setTimeout(() => setSyncMessage(null), 6000);
-  };
-
   const handleSaveTargets = () => {
     const current = localDb.getDietProfile();
     const now = new Date().toISOString();
@@ -209,6 +189,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
       createdAt: current?.createdAt || now,
       updatedAt: now,
     });
+    // Diet-target edits must reach the cloud like every other path —
+    // without this the settings edit drifts from other devices.
+    syncEngine.triggerSync('settings_targets').catch(() => {});
     setShowTargetsModal(false);
   };
 
@@ -241,17 +224,43 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         {/* Sync */}
         <Card style={{ gap: SPACING.elementGap }}>
           <SectionHeader title="Sync" subtitle="Offline-first status" />
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 2 }}>
-            <Text style={{ fontSize: 12, color: tokens.textSecondary }}>Connectivity</Text>
-            <Text style={{ fontSize: 12, fontWeight: '700', color: isAirplane ? tokens.destructive : tokens.textPrimary }}>
-              {isAirplane ? 'Offline' : 'Online'}
-            </Text>
-          </View>
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 2 }}>
-            <Text style={{ fontSize: 12, color: tokens.textSecondary }}>Pending upload</Text>
-            <Text style={{ fontSize: 12, fontWeight: '700', color: syncStatus.pendingCount > 0 ? tokens.destructive : tokens.textPrimary }}>
-              {syncStatus.pendingCount} change{syncStatus.pendingCount === 1 ? '' : 's'}
-            </Text>
+          {/* Status hero */}
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 12,
+              padding: SPACING.md,
+              borderRadius: BORDER_RADIUS.md,
+              borderWidth: 1,
+              borderColor: tokens.border,
+              backgroundColor: tokens.surfaceElevated,
+            }}
+          >
+            <View
+              style={{
+                width: 44,
+                height: 44,
+                borderRadius: 14,
+                alignItems: 'center',
+                justifyContent: 'center',
+                backgroundColor: isAirplane ? tokens.destructive : tokens.success,
+              }}
+            >
+              {isAirplane
+                ? <WifiOff size={20} color="#FFFFFF" />
+                : <Wifi size={20} color="#FFFFFF" />}
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={{ fontSize: 15, fontWeight: '800', color: tokens.textPrimary }}>
+                {isAirplane ? 'Offline' : 'Online'}
+              </Text>
+              <Text style={{ fontSize: 12, marginTop: 2, color: tokens.textSecondary }}>
+                {syncStatus.pendingCount > 0
+                  ? `${syncStatus.pendingCount} change${syncStatus.pendingCount === 1 ? '' : 's'} waiting to upload`
+                  : 'Everything is synced'}
+              </Text>
+            </View>
           </View>
           {syncStatus.lastSyncAt && (
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 2 }}>
@@ -262,9 +271,12 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             </View>
           )}
           {syncStatus.lastError && (
-            <View style={{ backgroundColor: tokens.surfaceElevated, borderColor: tokens.destructive, borderWidth: 1, padding: SPACING.elementGap, borderRadius: BORDER_RADIUS.md }}>
-              <Text style={{ fontSize: 11, fontWeight: '700', color: tokens.destructive }}>Sync error: {syncStatus.lastError}</Text>
-              <Text style={{ fontSize: 11, marginTop: 4, color: tokens.textSecondary }}>Your data is safe on this device. Fix the error, then tap Sync — do not log out before pending changes reach 0.</Text>
+            <View style={{ flexDirection: 'row', gap: 10, backgroundColor: tokens.surfaceElevated, borderColor: tokens.destructive, borderWidth: 1, padding: SPACING.elementGap, borderRadius: BORDER_RADIUS.md }}>
+              <AlertTriangle size={16} color={tokens.destructive} />
+              <View style={{ flex: 1 }}>
+                <Text style={{ fontSize: 11, fontWeight: '700', color: tokens.destructive }}>Sync error: {syncStatus.lastError}</Text>
+                <Text style={{ fontSize: 11, marginTop: 4, color: tokens.textSecondary }}>Your data is safe on this device. Fix the error, then tap Sync — do not log out before pending changes reach 0.</Text>
+              </View>
             </View>
           )}
           {syncMessage && (
@@ -272,24 +284,33 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               <Text style={{ fontSize: 12, fontWeight: '500', color: tokens.textPrimary }}>{syncMessage}</Text>
             </View>
           )}
+          <Button
+            size="sm"
+            fullWidth
+            onPress={handleManualSync}
+            disabled={isAirplane || syncStatus.isSyncing}
+            icon={<RefreshCw size={14} color={tokens.onAccent} />}
+          >
+            {syncStatus.isSyncing ? 'Syncing…' : 'Sync Now'}
+          </Button>
           <View style={{ flexDirection: 'row', gap: SPACING.sm }}>
             <Button size="sm" variant="secondary" fullWidth onPress={handleToggleAirplane}>
               {isAirplane ? 'Go Online' : 'Go Offline'}
             </Button>
-            <Button size="sm" fullWidth onPress={handleManualSync} disabled={isAirplane || syncStatus.isSyncing}>
-              <RefreshCw size={14} color="white" />
-              <Text style={{ color: 'white', marginLeft: 8, fontWeight: '600', fontSize: 12 }}>Sync</Text>
+            <Button size="sm" variant="secondary" fullWidth onPress={handleTestCloud} disabled={isAirplane}>
+              Test cloud
             </Button>
           </View>
-          <Button size="sm" variant="secondary" fullWidth onPress={handleTestCloud} disabled={isAirplane}>
-            Test cloud connection
-          </Button>
         </Card>
 
         {/* Account */}
         <Card style={{ gap: SPACING.xs }}>
           <SectionHeader title="Account" />
-          <ListRow title="Athlete Profile" onPress={onOpenProfile} />
+          <ListRow
+            title="Athlete Profile"
+            icon={<User size={18} color={tokens.textPrimary} />}
+            onPress={onOpenProfile}
+          />
           <ListRow
             title="Premium"
             subtitle={
@@ -297,12 +318,23 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 ? 'Active — unlimited templates'
                 : `Up to ${FREE_TEMPLATE_LIMIT} templates free`
             }
+            icon={<Crown size={18} color={tokens.premium ?? tokens.accent} />}
             onPress={() => setShowPremium(true)}
           />
-          <ListRow title="My Coach" subtitle="Pairing, sharing & messages" onPress={onOpenMyCoach} />
-          <ListRow title="Nutrition Targets" onPress={() => setShowTargetsModal(true)} />
+          <ListRow
+            title="My Coach"
+            subtitle="Pairing, sharing & messages"
+            icon={<Users size={18} color={tokens.textPrimary} />}
+            onPress={onOpenMyCoach}
+          />
+          <ListRow
+            title="Nutrition Targets"
+            icon={<Target size={18} color={tokens.textPrimary} />}
+            onPress={() => setShowTargetsModal(true)}
+          />
           <ListRow
             title={isExporting ? 'Preparing export…' : 'Export Data'}
+            icon={<Download size={18} color={tokens.textPrimary} />}
             onPress={handleExportCSV}
             borderBottom={false}
           />
@@ -311,44 +343,38 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         {/* Legal */}
         <Card style={{ gap: SPACING.xs }}>
           <SectionHeader title="Legal" />
-          <ListRow title="Medical Disclaimer" onPress={() => setShowLegalModal('disclaimer')} />
-          <ListRow title="Privacy Policy" onPress={() => setShowLegalModal('privacy')} />
-          <ListRow title="Terms of Service" onPress={() => setShowLegalModal('terms')} borderBottom={false} />
+          <ListRow
+            title="Medical Disclaimer"
+            icon={<ShieldAlert size={18} color={tokens.textPrimary} />}
+            onPress={() => setShowLegalModal('disclaimer')}
+          />
+          <ListRow
+            title="Privacy Policy"
+            icon={<FileText size={18} color={tokens.textPrimary} />}
+            onPress={() => setShowLegalModal('privacy')}
+          />
+          <ListRow
+            title="Terms of Service"
+            icon={<ScrollText size={18} color={tokens.textPrimary} />}
+            onPress={() => setShowLegalModal('terms')}
+            borderBottom={false}
+          />
         </Card>
 
-        {/* Danger */}
+        {/* Sign out */}
         <Card style={{ gap: SPACING.elementGap }}>
-          <Button variant="secondary" fullWidth onPress={onLogout}>
-            <LogOut size={16} color={tokens.textPrimary} />
-            <Text style={{ marginLeft: 8, fontWeight: '700', color: tokens.textPrimary }}>Sign Out</Text>
-          </Button>
-          <Button variant="destructive" fullWidth onPress={() => setShowDeleteModal(true)}>
-            <Trash2 size={16} color="white" />
-            <Text style={{ marginLeft: 8, fontWeight: '700', color: 'white' }}>Delete Account</Text>
+          <Button
+            variant="secondary"
+            fullWidth
+            onPress={onLogout}
+            icon={<LogOut size={16} color={tokens.textPrimary} />}
+          >
+            Sign Out
           </Button>
         </Card>
       </ScrollView>
 
       <PremiumSheet isOpen={showPremium} onClose={() => setShowPremium(false)} />
-
-      {/* Delete Dialog */}
-      <Dialog
-        isOpen={showDeleteModal}
-        onClose={() => setShowDeleteModal(false)}
-        title="Delete Account?"
-        description="This action is irreversible. Your cloud data and this device's copy are both erased."
-        confirmText={isDeleting ? 'Deleting…' : 'Confirm'}
-        confirmVariant="destructive"
-        onConfirm={handleDeleteAccount}
-      >
-        <View style={{ marginTop: SPACING.lg }}>
-          <Input
-            placeholder="Type DELETE to confirm"
-            value={deleteConfirmText}
-            onChange={setDeleteConfirmText}
-          />
-        </View>
-      </Dialog>
 
       {/* Targets Modal */}
       {showTargetsModal && (

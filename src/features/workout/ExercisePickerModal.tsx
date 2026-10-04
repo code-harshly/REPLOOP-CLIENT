@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { View, Text, StyleSheet, Pressable, TextInput, ScrollView, Dimensions } from 'react-native';
+import { View, Text, StyleSheet, Pressable, TextInput, ScrollView, Dimensions, Keyboard } from 'react-native';
 import { useTheme } from '../../theme/tokens';
 import { BottomSheet } from '../../components/ui/Modals';
 import { Exercise } from '../../types';
@@ -29,6 +29,10 @@ export const ExercisePickerModal: React.FC<ExercisePickerModalProps> = ({
   const [selectedMuscle, setSelectedMuscle] = useState<string>('All');
   const [selectedEquipment, setSelectedEquipment] = useState<string>('All');
   const [justAddedId, setJustAddedId] = useState<string | null>(null);
+  // While the keyboard is open the sheet shrinks — hide the chip rows so the
+  // result list keeps a usable height. Text search already matches muscles
+  // and equipment, so nothing is lost; chips return on dismiss.
+  const [searchFocused, setSearchFocused] = useState(false);
 
   const muscleList = ['All', 'Chest', 'Back', 'Shoulders', 'Quads', 'Hamstrings', 'Glutes', 'Biceps', 'Triceps', 'Core'];
   const equipmentList = ['All', 'Barbell', 'Dumbbell', 'Machine', 'Cable', 'Bodyweight'];
@@ -63,9 +67,11 @@ export const ExercisePickerModal: React.FC<ExercisePickerModalProps> = ({
     setSelectedMuscle('All');
     setSelectedEquipment('All');
     setJustAddedId(null);
+    setSearchFocused(false);
   };
 
   const handleClose = () => {
+    Keyboard.dismiss();
     resetPicker();
     onClose();
   };
@@ -122,6 +128,10 @@ export const ExercisePickerModal: React.FC<ExercisePickerModalProps> = ({
                 placeholderTextColor={tokens.textDisabled}
                 value={searchQuery}
                 onChangeText={setSearchQuery}
+                onFocus={() => setSearchFocused(true)}
+                onBlur={() => setSearchFocused(false)}
+                returnKeyType="search"
+                onSubmitEditing={() => Keyboard.dismiss()}
                 style={[styles.searchInput, { color: tokens.textPrimary }]}
               />
               {searchQuery !== '' && (
@@ -131,7 +141,13 @@ export const ExercisePickerModal: React.FC<ExercisePickerModalProps> = ({
               )}
             </View>
 
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterScroll}>
+            {!searchFocused && (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                style={styles.filterScroll}
+                keyboardShouldPersistTaps="handled"
+              >
               {muscleList.map((m) => {
                 const active = selectedMuscle === m;
                 return (
@@ -153,8 +169,15 @@ export const ExercisePickerModal: React.FC<ExercisePickerModalProps> = ({
                 );
               })}
             </ScrollView>
+            )}
 
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterScroll}>
+            {!searchFocused && (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                style={styles.filterScroll}
+                keyboardShouldPersistTaps="handled"
+              >
               {equipmentList.map((eq) => {
                 const active = selectedEquipment === eq;
                 return (
@@ -176,10 +199,15 @@ export const ExercisePickerModal: React.FC<ExercisePickerModalProps> = ({
                 );
               })}
             </ScrollView>
+            )}
           </View>
 
           {/* Exercise List — mounted only while searching/filtering */}
-          <ScrollView style={styles.listScroll} contentContainerStyle={styles.listContent}>
+          <ScrollView
+            style={styles.listScroll}
+            contentContainerStyle={styles.listContent}
+            keyboardShouldPersistTaps="handled"
+          >
             {!hasActiveFilter ? (
               <View style={styles.emptyState}>
                 <Dumbbell size={48} color={tokens.textSecondary} opacity={0.3} style={styles.emptyIcon} />

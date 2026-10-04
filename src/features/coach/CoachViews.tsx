@@ -29,6 +29,11 @@ import {
   type CoachReview,
 } from '../../types';
 import { GlassToggle } from '../../components/ui/GlassToggle';
+import { safeStorage } from '../../storage/storageAdapter';
+import { isPremiumUser } from '../../lib/premium';
+import { PremiumSheet } from '../explore/PremiumSheet';
+import { apiUrl, authHeaders, isApiConfigured } from '../../lib/apiConfig';
+import { useKeyboardHeight } from '../../lib/useKeyboardHeight';
 
 /** One directory row: public card + aggregates + my relationship to them. */
 export interface DirectoryEntry {
@@ -494,10 +499,10 @@ const CoachCard: React.FC<{
               onPress={onConnect}
               disabled={busy}
               className="flex-1 py-2 rounded-xl flex-row items-center justify-center"
-              style={{ backgroundColor: tokens.accent, opacity: busy ? 0.6 : 1 }}
+              style={{ backgroundColor: '#22C55E', opacity: busy ? 0.6 : 1 }}
             >
-              <UserPlus size={12} color={tokens.onAccent} />
-              <Text className="text-[10px] font-bold ml-1" style={{ color: tokens.onAccent }}>
+              <UserPlus size={12} color="#000000" />
+              <Text className="text-[10px] font-bold ml-1" style={{ color: '#000000' }}>
                 Connect
               </Text>
             </Pressable>
@@ -506,12 +511,12 @@ const CoachCard: React.FC<{
               disabled={busy}
               className="flex-1 py-2 rounded-xl flex-row items-center justify-center border"
               style={{
-                backgroundColor: entry.followed ? tokens.surfaceElevated : 'transparent',
-                borderColor: tokens.border,
+                backgroundColor: entry.followed ? tokens.surfaceElevated : '#3B82F6',
+                borderColor: entry.followed ? tokens.border : '#3B82F6',
                 opacity: busy ? 0.6 : 1,
               }}
             >
-              <Text className="text-[10px] font-bold" style={{ color: entry.followed ? tokens.textPrimary : tokens.textSecondary }}>
+              <Text className="text-[10px] font-bold" style={{ color: entry.followed ? tokens.textPrimary : '#FFFFFF' }}>
                 {entry.followed ? 'Following' : 'Follow'}
               </Text>
             </Pressable>
@@ -749,10 +754,10 @@ const CoachDetailModal: React.FC<{
               <Pressable
                 onPress={onMessage}
                 className="py-3 rounded-xl border flex-row items-center justify-center mb-3"
-                style={{ backgroundColor: tokens.surface, borderColor: tokens.border }}
+                style={{ backgroundColor: '#22C55E', borderColor: '#22C55E' }}
               >
-                <MessageCircle size={16} color={tokens.textPrimary} />
-                <Text className="ml-2 font-bold text-xs" style={{ color: tokens.textPrimary }}>Message</Text>
+                <MessageCircle size={16} color="#000000" />
+                <Text className="ml-2 font-bold text-xs" style={{ color: '#000000' }}>Message</Text>
               </Pressable>
             )}
             <View className="flex-row gap-3">
@@ -761,10 +766,10 @@ const CoachDetailModal: React.FC<{
                   onPress={onConnect}
                   disabled={busy}
                   className="flex-1 py-3 rounded-xl flex-row items-center justify-center"
-                  style={{ backgroundColor: tokens.accent, opacity: busy ? 0.6 : 1 }}
+                  style={{ backgroundColor: '#22C55E', opacity: busy ? 0.6 : 1 }}
                 >
-                  <UserPlus size={16} color={tokens.onAccent} />
-                  <Text className="ml-2 font-bold text-xs" style={{ color: tokens.onAccent }}>Connect</Text>
+                  <UserPlus size={16} color="#000000" />
+                  <Text className="ml-2 font-bold text-xs" style={{ color: '#000000' }}>Connect</Text>
                 </Pressable>
               ) : (
                 <View
@@ -781,9 +786,9 @@ const CoachDetailModal: React.FC<{
                 onPress={onFollow}
                 disabled={busy}
                 className="flex-1 py-3 rounded-xl border flex-row items-center justify-center"
-                style={{ backgroundColor: entry.followed ? tokens.surfaceElevated : 'transparent', borderColor: tokens.border, opacity: busy ? 0.6 : 1 }}
+                style={{ backgroundColor: entry.followed ? tokens.surfaceElevated : '#3B82F6', borderColor: entry.followed ? tokens.border : '#3B82F6', opacity: busy ? 0.6 : 1 }}
               >
-                <Text className="font-bold text-xs" style={{ color: entry.followed ? tokens.textPrimary : tokens.textSecondary }}>
+                <Text className="font-bold text-xs" style={{ color: entry.followed ? tokens.textPrimary : '#FFFFFF' }}>
                   {entry.followed ? 'Following' : 'Follow'}
                 </Text>
               </Pressable>
@@ -858,9 +863,9 @@ const ConnectSheet: React.FC<{
           onPress={() => onSend(message)}
           disabled={busy}
           className="py-3 rounded-xl flex-row items-center justify-center"
-          style={{ backgroundColor: tokens.accent, opacity: busy ? 0.6 : 1 }}
+          style={{ backgroundColor: '#22C55E', opacity: busy ? 0.6 : 1 }}
         >
-          <Text className="font-bold text-xs" style={{ color: tokens.onAccent }}>
+          <Text className="font-bold text-xs" style={{ color: '#000000' }}>
             {busy ? 'Sending…' : 'Send Request'}
           </Text>
         </Pressable>
@@ -1019,7 +1024,11 @@ const RateSheet: React.FC<{
   );
 };
 
-type ChatMessage = { role: 'user' | 'assistant'; content: string };
+type ChatMessage = { role: 'user' | 'assistant'; content: string; paywall?: boolean };
+
+/** Shown instead of an AI answer when the athlete holds no membership. */
+export const AI_MEMBERSHIP_PROMPT =
+  'REPLOOP AI is a member-only feature. Get a membership to keep chatting with your AI coach.';
 
 /** Generous enough for a cold Gemini call, short enough to not hang the UI. */
 const CHAT_TIMEOUT_MS = 30000;
@@ -1081,26 +1090,77 @@ function buildCoachContext() {
   };
 }
 
+const AI_CHAT_GREETING: ChatMessage = {
+  role: 'assistant',
+  content: 'Hello! I am your REPLOOP AI Coach. How can I help you today?',
+};
+/** Bound so reinstall-scale histories can't bloat the persisted blob. */
+const AI_CHAT_MAX_MESSAGES = 50;
+const chatKeyFor = (userId: string | null | undefined) => `reploop_ai_chat_v1:${userId || 'guest'}`;
+
+async function loadAiChat(userId: string | null | undefined): Promise<ChatMessage[] | null> {
+  try {
+    const raw = await safeStorage.getItem(chatKeyFor(userId));
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return null;
+    const clean: ChatMessage[] = [];
+    for (const m of parsed) {
+      if (!m || (m.role !== 'user' && m.role !== 'assistant') || typeof m.content !== 'string') continue;
+      clean.push(m.paywall === true ? { role: m.role, content: m.content, paywall: true } : { role: m.role, content: m.content });
+    }
+    return clean.length > 0 ? clean.slice(-AI_CHAT_MAX_MESSAGES) : null;
+  } catch {
+    return null;
+  }
+}
+
 const useAiChat = () => {
-  const [messages, setMessages] = useState<ChatMessage[]>([
-    { role: 'assistant', content: 'Hello! I am your REPLOOP AI Coach. How can I help you today?' },
-  ]);
+  const [messages, setMessages] = useState<ChatMessage[]>([AI_CHAT_GREETING]);
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  // Hydration gate: the persist effect below must not run until the stored
+  // history has loaded, or the greeting would overwrite it.
+  const [hydrated, setHydrated] = useState(false);
+  const chatKey = useRef(chatKeyFor(localDb.getUser()?.id));
 
-  const handleSend = async () => {
-    if (!input.trim() || isLoading) return;
-    const userMsg = input.trim();
+  // Restore history (including the first exchange) across close/reopen and
+  // app restarts. Fresh accounts keep just the greeting.
+  useEffect(() => {
+    let cancelled = false;
+    void loadAiChat(localDb.getUser()?.id).then((saved) => {
+      if (cancelled) return;
+      if (saved) setMessages(saved);
+      setHydrated(true);
+    });
+    return () => { cancelled = true; };
+  }, []);
+
+  // Persist every change (capped) so nothing is lost on refresh.
+  useEffect(() => {
+    if (!hydrated) return;
+    void safeStorage.setItem(chatKey.current, JSON.stringify(messages.slice(-AI_CHAT_MAX_MESSAGES))).catch(() => {});
+  }, [messages, hydrated]);
+
+  const sendText = async (raw: string) => {
+    const userMsg = raw.trim();
+    if (!userMsg || isLoading) return;
     const nextMessages: ChatMessage[] = [...messages, { role: 'user', content: userMsg }];
     setInput('');
     setMessages(nextMessages);
+    // Membership gate: non-members get the paywall reply (with a button to
+    // open the membership modal) instead of a network call — checked live on
+    // every send so expiry mid-chat gates too.
+    if (!isPremiumUser(localDb.getUser())) {
+      setMessages((prev) => [...prev, { role: 'assistant', content: AI_MEMBERSHIP_PROMPT, paywall: true }]);
+      return;
+    }
     setIsLoading(true);
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), CHAT_TIMEOUT_MS);
 
     try {
-      const { apiUrl, authHeaders, isApiConfigured } = await import('../../lib/apiConfig');
       if (!isApiConfigured()) {
         setMessages((prev) => [
           ...prev,
@@ -1141,75 +1201,164 @@ const useAiChat = () => {
     }
   };
 
-  return { messages, input, setInput, isLoading, handleSend };
+  const handleSend = () => {
+    void sendText(input);
+  };
+
+  return { messages, input, setInput, isLoading, handleSend, sendPreset: sendText };
 };
 
-const AiChatThread: React.FC<ReturnType<typeof useAiChat>> = ({
+const AI_SUGGESTIONS = ['Plan a push day', 'Fix my bench stall', 'What should I eat today?'];
+
+const AiChatThread: React.FC<ReturnType<typeof useAiChat> & { onGetMembership: () => void }> = ({
   messages,
   input,
   setInput,
   isLoading,
   handleSend,
+  sendPreset,
+  onGetMembership,
 }) => {
   const { tokens } = useTheme();
   const scrollRef = useRef<ScrollView>(null);
+  const scrollToEnd = () => scrollRef.current?.scrollToEnd({ animated: true });
+  const showSuggestions = messages.length <= 1 && !isLoading;
 
   return (
     <View style={{ flex: 1 }}>
       <ScrollView
         ref={scrollRef}
-        onContentSizeChange={() => scrollRef.current?.scrollToEnd({ animated: true })}
-        className="flex-1"
+        onContentSizeChange={scrollToEnd}
+        style={{ flex: 1 }}
+        contentContainerStyle={{ paddingVertical: 4, flexGrow: 1 }}
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
       >
-        {messages.map((m, i) => (
-          <View key={i} className={`mb-4 flex-row ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-            <View
-              className={`max-w-[80%] px-4 py-3 rounded-2xl ${
-                m.role === 'user' ? 'rounded-tr-none' : 'rounded-tl-none border'
-              }`}
-              style={{
-                backgroundColor: m.role === 'user' ? tokens.accent : tokens.surfaceElevated,
-                borderColor: m.role === 'user' ? undefined : tokens.border,
-              }}
-            >
-              <Text style={{ color: m.role === 'user' ? tokens.onAccent : tokens.textPrimary }} className="text-sm leading-relaxed">
-                {m.content}
-              </Text>
+        {messages.map((m, i) => {
+          if (m.role === 'user') {
+            return (
+              <View key={i} style={{ flexDirection: 'row', justifyContent: 'flex-end', marginBottom: 12 }}>
+                <View
+                  style={{
+                    maxWidth: '80%',
+                    paddingHorizontal: 14,
+                    paddingVertical: 10,
+                    borderRadius: 18,
+                    borderTopRightRadius: 6,
+                    backgroundColor: tokens.accent,
+                  }}
+                >
+                  <Text style={{ color: tokens.onAccent, fontSize: 14, lineHeight: 20 }}>
+                    {m.content}
+                  </Text>
+                </View>
+              </View>
+            );
+          }
+          return (
+            <View key={i} style={{ flexDirection: 'row', justifyContent: 'flex-start', alignItems: 'flex-end', marginBottom: 12, gap: 8 }}>
+              <ExpoImage
+                source={require('../../../assets/splash.png')}
+                style={{ width: 28, height: 28, borderRadius: 8 }}
+                contentFit="contain"
+                accessibilityLabel="REPLOOP AI avatar"
+              />
+              <View
+                style={{
+                  maxWidth: '78%',
+                  paddingHorizontal: 14,
+                  paddingVertical: 10,
+                  borderRadius: 18,
+                  borderTopLeftRadius: 6,
+                  backgroundColor: tokens.surfaceElevated,
+                  borderWidth: 1,
+                  borderColor: tokens.border,
+                }}
+              >
+                <Text style={{ color: tokens.textPrimary, fontSize: 14, lineHeight: 20 }}>
+                  {m.content}
+                </Text>
+                {m.paywall ? (
+                  <Pressable
+                    onPress={onGetMembership}
+                    accessibilityLabel="Get Membership"
+                    style={{ marginTop: 12, backgroundColor: '#22C55E', borderRadius: 999, paddingVertical: 10, paddingHorizontal: 16, alignItems: 'center' }}
+                  >
+                    <Text style={{ color: '#000000', fontSize: 14, fontWeight: '800' }}>Get Membership</Text>
+                  </Pressable>
+                ) : null}
+              </View>
             </View>
-          </View>
-        ))}
+          );
+        })}
         {isLoading && (
-          <View className="flex-row justify-start mb-4">
-            <View className="px-4 py-3 rounded-2xl rounded-tl-none border" style={{ backgroundColor: tokens.surfaceElevated, borderColor: tokens.border }}>
+          <View style={{ flexDirection: 'row', justifyContent: 'flex-start', alignItems: 'center', marginBottom: 12, gap: 8 }}>
+            <ExpoImage
+              source={require('../../../assets/splash.png')}
+              style={{ width: 28, height: 28, borderRadius: 8 }}
+              contentFit="contain"
+              accessibilityLabel="REPLOOP AI avatar"
+            />
+            <View style={{ paddingHorizontal: 14, paddingVertical: 12, borderRadius: 18, borderTopLeftRadius: 6, backgroundColor: tokens.surfaceElevated, borderWidth: 1, borderColor: tokens.border }}>
               <ActivityIndicator size="small" color={tokens.textSecondary} />
             </View>
           </View>
         )}
       </ScrollView>
 
-      <View className="flex-row items-center gap-2 pt-4 border-t" style={{ borderColor: tokens.border }}>
-        <TextInput
-          value={input}
-          onChangeText={setInput}
-          placeholder="Ask anything..."
-          placeholderTextColor={tokens.textDisabled}
-          className="flex-1 p-3 rounded-xl border"
-          style={{ backgroundColor: tokens.surfaceElevated, borderColor: tokens.border, color: tokens.textPrimary }}
-        />
-        <Pressable
-          onPress={handleSend}
-          disabled={!input.trim() || isLoading}
-          className="w-12 h-12 rounded-xl items-center justify-center opacity-90"
-          style={{ backgroundColor: '#000000' }}
+      {showSuggestions ? (
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingVertical: 10 }}>
+          {AI_SUGGESTIONS.map((s) => (
+            <Pressable
+              key={s}
+              onPress={() => void sendPreset(s)}
+              accessibilityLabel={`Ask: ${s}`}
+              style={{ paddingHorizontal: 14, paddingVertical: 9, borderRadius: 999, borderWidth: 1, borderColor: tokens.border, backgroundColor: tokens.surfaceElevated }}
+            >
+              <Text style={{ fontSize: 12, fontWeight: '700', color: tokens.textPrimary }}>{s}</Text>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
+
+      <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8, paddingTop: 10, borderTopWidth: 1, borderColor: tokens.border }}>
+        <View
+          style={{
+            flex: 1,
+            flexDirection: 'row',
+            alignItems: 'flex-end',
+            borderRadius: 22,
+            borderWidth: 1,
+            borderColor: tokens.border,
+            backgroundColor: tokens.surfaceElevated,
+            paddingLeft: 14,
+            paddingRight: 6,
+            paddingVertical: 6,
+          }}
         >
-          <ExpoImage
-            source={require('../../../assets/splash.png')}
-            style={{ width: 26, height: 26, borderRadius: 7 }}
-            contentFit="contain"
-            accessibilityLabel="Send message"
+          <TextInput
+            value={input}
+            onChangeText={setInput}
+            onFocus={scrollToEnd}
+            onSubmitEditing={handleSend}
+            placeholder="Ask anything..."
+            placeholderTextColor={tokens.textDisabled}
+            multiline
+            style={{ flex: 1, minHeight: 32, maxHeight: 110, fontSize: 15, color: tokens.textPrimary, paddingVertical: 6 }}
           />
-        </Pressable>
+          <Pressable
+            onPress={handleSend}
+            disabled={!input.trim() || isLoading}
+            style={{ width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: '#000000', opacity: !input.trim() || isLoading ? 0.45 : 1 }}
+          >
+            <ExpoImage
+              source={require('../../../assets/splash.png')}
+              style={{ width: 24, height: 24, borderRadius: 7 }}
+              contentFit="contain"
+              accessibilityLabel="Send message"
+            />
+          </Pressable>
+        </View>
       </View>
     </View>
   );
@@ -1220,13 +1369,38 @@ export const AiChatModal: React.FC<{
   onClose: () => void;
 }> = ({ isOpen, onClose }) => {
   const chat = useAiChat();
+  const [showPremium, setShowPremium] = useState(false);
 
   return (
-    <BottomSheet isOpen={isOpen} onClose={onClose} title="AI Coach Assistant">
-      <View style={{ height: Dimensions.get('window').height * 0.6 }}>
-        <AiChatThread {...chat} />
-      </View>
-    </BottomSheet>
+    <>
+      <BottomSheet isOpen={isOpen} onClose={onClose} title="AI Coach Assistant">
+        <View style={{ height: Dimensions.get('window').height * 0.6 }}>
+          <AiChatThread {...chat} onGetMembership={() => setShowPremium(true)} />
+        </View>
+      </BottomSheet>
+      <PremiumSheet isOpen={showPremium} onClose={() => setShowPremium(false)} />
+    </>
+  );
+};
+
+const ChatBody: React.FC<{
+  insetsBottom: number;
+  chat: ReturnType<typeof useAiChat>;
+  onGetMembership: () => void;
+}> = ({ insetsBottom, chat, onGetMembership }) => {
+  const keyboardHeight = useKeyboardHeight();
+  return (
+    <View
+      testID="ai-chat-body"
+      style={{
+        flex: 1,
+        paddingHorizontal: 16,
+        paddingTop: 16,
+        paddingBottom: keyboardHeight > 0 ? keyboardHeight + 8 : insetsBottom,
+      }}
+    >
+      <AiChatThread {...chat} onGetMembership={onGetMembership} />
+    </View>
   );
 };
 
@@ -1236,6 +1410,7 @@ export const AiChatScreen: React.FC<{
   const { tokens } = useTheme();
   const insets = useSafeAreaInsets();
   const chat = useAiChat();
+  const [showPremium, setShowPremium] = useState(false);
 
   return (
     <View style={{ flex: 1, backgroundColor: tokens.bg }}>
@@ -1279,23 +1454,28 @@ export const AiChatScreen: React.FC<{
           <Text style={{ fontSize: 17, fontWeight: '800', color: tokens.textPrimary }}>
             REPLOOP AI
           </Text>
-          <Text style={{ fontSize: 12, color: tokens.textSecondary }}>
-            Your personal training assistant
-          </Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 }}>
+            <View
+              style={{
+                width: 8,
+                height: 8,
+                borderRadius: 4,
+                backgroundColor: chat.isLoading ? '#F59E0B' : '#22C55E',
+              }}
+            />
+            <Text style={{ fontSize: 12, color: tokens.textSecondary }}>
+              {chat.isLoading ? 'Thinking…' : 'Online • Your personal training assistant'}
+            </Text>
+          </View>
         </View>
       </View>
 
-      {/* Chat */}
-      <View
-        style={{
-          flex: 1,
-          paddingHorizontal: 16,
-          paddingTop: 16,
-          paddingBottom: Math.max(insets.bottom, 12) + 8,
-        }}
-      >
-        <AiChatThread {...chat} />
-      </View>
+      {/* Chat — the container pads itself by the measured keyboard height so
+          the composer always sits fully above it. The bottom-sheet modal
+          intentionally shares no wrapper: BottomSheet already shrinks for
+          the keyboard and a second offset would double-shift. */}
+      <ChatBody insetsBottom={Math.max(insets.bottom, 12) + 8} chat={chat} onGetMembership={() => setShowPremium(true)} />
+      <PremiumSheet isOpen={showPremium} onClose={() => setShowPremium(false)} />
     </View>
   );
 };

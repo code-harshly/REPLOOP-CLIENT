@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
+import NetInfo from '@react-native-community/netinfo';
 import { View, Text, ScrollView, Pressable, StyleSheet, Dimensions } from 'react-native';
 import { Image as ExpoImage } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -29,9 +30,13 @@ import {
   Calendar,
   Flame,
   Award,
+  User as UserIcon,
+  Settings,
+  LogOut,
 } from 'lucide-react-native';
 import { WorkoutPreviewModal } from '../workout/WorkoutPreviewModal';
 import { MotivationQuotesModal } from './MotivationQuotesModal';
+import { syncProfileToCloud } from '../auth/authService';
 import { safeStorage } from '../../storage/storageAdapter';
 
 interface HomeScreenProps {
@@ -61,6 +66,14 @@ interface TopLiftData {
 // Quote text -> author resolution now lives in src/data/quotes.ts (single source of truth).
 // HomeScreen uses parseQuoteText() from the dataset — no duplicate author map.
 const getQuoteAndAuthor = parseQuoteText;
+
+// Indexed exercise lookup: the memos below resolve metadata per logged set,
+// and Array.find over the library on every hit is O(n*m). The library is
+// static, so one module-level map serves every mount (also survives the
+// mount-only-active tab unmounts).
+const EXERCISE_BY_ID: Map<string, Exercise> = new Map(
+  EXERCISE_LIBRARY.map((e) => [e.id, e])
+);
 
 // Quote-of-the-day storage: one pinned quote per calendar date.
 // Module-level cache: survives Home unmounts (mount-only-active tabs), so
@@ -146,12 +159,19 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const [isWeightOpen, setIsWeightOpen] = useState(false);
   const [weightDate, setWeightDate] = useState(() => toLocalDateKey());
   const [weightInput, setWeightInput] = useState(0);
+  const [weightSaving, setWeightSaving] = useState(false);
+  const [weightSyncMsg, setWeightSyncMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  // Below-fold sections (PR grid) render one frame after first paint so the
+  // Home tab answers the tap immediately on low-end Android; the user is at
+  // the top of the list and never sees the deferred commit.
+  const [belowFoldReady, setBelowFoldReady] = useState(false);
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => setBelowFoldReady(true));
+    return () => cancelAnimationFrame(raf);
+  }, []);
 
   // ── Live step counter (real device pedometer) ──────────────────────
-  const { weeklySteps, todaySteps: liveTodaySteps, weeklyTotal, stepGoal, setStepGoal } = useWeeklySteps();
-  // TEMP demo override for style testing — set to null to restore live data.
-  const DEMO_TODAY_STEPS: number | null = 5530;
-  const todaySteps = DEMO_TODAY_STEPS ?? liveTodaySteps;
+  const { weeklySteps, todaySteps, weeklyTotal, stepGoal, setStepGoal, isLive: stepsLive } = useWeeklySteps();
   const stepProgress = Math.min(todaySteps / stepGoal, 1);
 
   // ── Muscle recovery (24h from last workout end) ────────────────
@@ -359,13 +379,16 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const weightDeltaKg = prevWeightKg != null && currentWeightKg > 0
     ? Math.round((currentWeightKg - prevWeightKg) * 10) / 10
     : null;
-  const weightSeries = useMemo(
-    () =>
-      fillWeightSeries(
-        sortedMeasurements.map((m) => ({ date: m.date, weightKg: m.weightKg }))
-      ).map((p) => ({ date: p.date, value: toDisplayWeight(p.value) })),
+  const weightSeries = useMemo(() => {
+    // Only the Weight BottomSheet consumes this — skip the day-by-day
+    // expansion (up to ~3660 iterations) on mount while the sheet is closed.
+    if (!isWeightOpen) return [];
+    return fillWeightSeries(
+      sortedMeasurements.map((m) => ({ date: m.date, weightKg: m.weightKg }))
+    ).map((p) => ({ date: p.date, value: toDisplayWeight(p.value) }));
+  },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [sortedMeasurements, weightUnit]
+    [sortedMeasurements, weightUnit, isWeightOpen]
   );
 
   // Seed the first history point from the profile once, so existing users
@@ -383,6 +406,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     const dayPoint = sortedMeasurements.find((m) => m.date === weightDate);
     const kg = dayPoint?.weightKg ?? currentWeightKg;
     setWeightInput(kg > 0 ? toDisplayWeight(kg) : 0);
+    setWeightSyncMsg(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isWeightOpen, weightDate]);
 
@@ -392,15 +416,54 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   // an edit (same stable row is overwritten, never duplicated).
   const weightDateHasPoint = sortedMeasurements.some((m) => m.date === weightDate);
 
-  const handleSaveWeight = () => {
-    if (!(weightInput > 0)) return;
+  /** Local-first connectivity check: never attempt cloud writes offline. */
+  const isOnline = async (): Promise<boolean> => {
+    try {
+      const state = await NetInfo.fetch();
+      if (state.isConnected === false) return false;
+    } catch {
+      // Native module missing (e.g. Expo Go) — fall through to navigator.
+    }
+    if (typeof navigator !== 'undefined' && typeof navigator.onLine === 'boolean' && !navigator.onLine) {
+      return false;
+    }
+    return true;
+  };
+
+  const handleSaveWeight = async () => {
+    if (!(weightInput > 0) || weightSaving) return;
     const kg = weightUnit === 'lb' ? Math.round(lbToKg(weightInput) * 10) / 10 : weightInput;
     if (!(kg > 0)) return;
+    // Step 1 — always save to the local DB first (works fully offline).
     localDb.recordBodyWeight(kg, weightDate);
-    // Push immediately so the coach graph reflects it without waiting for
-    // the debounced background sync (requires the v3 RLS migration so the
-    // coach is allowed to read bodyMeasurement rows).
-    void syncEngine.triggerSync('weight_log');
+    setWeightSaving(true);
+    setWeightSyncMsg(null);
+    try {
+      // Step 2 — only touch the online DB when there is internet. The
+      // debounced background sync picks up the outbox later if we are offline.
+      if (!(await isOnline())) {
+        setWeightSyncMsg({ ok: false, text: 'Saved on device • will sync when online' });
+        return;
+      }
+      // Keep the cloud profile mirror truthful too: the outbox sync covers
+      // sync_records, but profiles.weight_kg is only written by explicit
+      // mirrors — without this it would keep the stale signup default and a
+      // later re-login could restore the wrong weight.
+      const updatedUser = localDb.getUser();
+      if (updatedUser) await syncProfileToCloud(updatedUser);
+      // Push immediately so the online database reflects it without waiting
+      // for the debounced background sync (and the coach graph follows).
+      const res = await syncEngine.triggerSync('weight_log');
+      if (res.success) {
+        setWeightSyncMsg({ ok: true, text: 'Saved • synced to cloud' });
+      } else {
+        setWeightSyncMsg({ ok: false, text: res.message || 'Saved on device • will sync when online' });
+      }
+    } catch {
+      setWeightSyncMsg({ ok: false, text: 'Saved on device • will sync when online' });
+    } finally {
+      setWeightSaving(false);
+    }
   };
 
   const personalRecords = useMemo(() => {
@@ -415,7 +478,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         exerciseId: item.id,
         exerciseName: item.displayName,
         shortLabel: item.label,
-        muscle: EXERCISE_LIBRARY.find((e) => e.id === item.id)?.primaryMuscle || 'Strength',
+        muscle: EXERCISE_BY_ID.get(item.id)?.primaryMuscle || 'Strength',
         maxWeightKg: 0,
         maxReps: 0,
         date: '—',
@@ -443,7 +506,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     });
 
     return bigThree.map((item) => {
-      const exercise = EXERCISE_LIBRARY.find((e) => e.id === item.id);
+      const exercise = EXERCISE_BY_ID.get(item.id);
       const pr = prMap.get(item.id);
 
       return {
@@ -458,9 +521,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     });
   }, [allSets, sessions]);
 
+  const hasLoggedSets = allSets.some((s) => s.type !== 'warmup');
+
   // Construct lift data and progression history for any selected exercise
   const getLiftDataForExercise = (exerciseId: string): TopLiftData | null => {
-    const exercise = EXERCISE_LIBRARY.find((e) => e.id === exerciseId);
+    const exercise = EXERCISE_BY_ID.get(exerciseId);
     if (!exercise) return null;
 
     const sessionMap = new Map<string, WorkoutSession>();
@@ -549,12 +614,18 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   }, [personalRecords]);
 
   const completedWorkoutsList = useMemo(() => {
+    // Only the Workout History modal consumes this — skip the filter/sort
+    // on mount while it is closed.
+    if (!isWorkoutHistoryOpen) return [];
     return sessions
       .filter((s) => s.status === 'completed')
       .sort((a, b) => new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime());
-  }, [sessions]);
+  }, [sessions, isWorkoutHistoryOpen]);
 
   const allPrHistory = useMemo(() => {
+    // Only the PR History modal consumes this — skip the full set scan +
+    // per-set e1rm math on mount while it is closed.
+    if (!isPrHistoryOpen) return [];
     const workingSets = allSets.filter((s) => s.type !== 'warmup');
     const sessionMap = new Map<string, WorkoutSession>();
     sessions.forEach((s) => sessionMap.set(s.id, s));
@@ -589,7 +660,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     }[] = [];
 
     prMap.forEach((val, exerciseId) => {
-      const ex = EXERCISE_LIBRARY.find((e) => e.id === exerciseId);
+      const ex = EXERCISE_BY_ID.get(exerciseId);
       results.push({
         exerciseId,
         exerciseName: ex?.name || 'Exercise',
@@ -603,9 +674,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     });
 
     return results.sort((a, b) => b.maxWeightKg - a.maxWeightKg);
-  }, [allSets, sessions]);
+  }, [allSets, sessions, isPrHistoryOpen]);
 
   const setsByDateData = useMemo(() => {
+    // Only the Total Sets modal consumes this — skip the scan on mount
+    // while it is closed.
+    if (!isTotalSetsGraphOpen) return [];
     const sessionMap = new Map<string, WorkoutSession>();
     sessions.forEach((s) => sessionMap.set(s.id, s));
 
@@ -626,7 +700,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       date,
       value: dateMap.get(date) || 0,
     }));
-  }, [allSets, sessions]);
+  }, [allSets, sessions, isTotalSetsGraphOpen]);
 
   // Consecutive days with a completed workout (today counts if trained).
   const workoutStreak = useMemo(() => {
@@ -719,10 +793,38 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             isOpen={isMenuOpen}
             onClose={() => setIsMenuOpen(false)}
             anchorRef={avatarButtonRef}
+            header={
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                <View
+                  style={{
+                    width: 38,
+                    height: 38,
+                    borderRadius: 19,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    backgroundColor: tokens.accent,
+                  }}
+                >
+                  <Text style={{ fontWeight: '800', fontSize: 13, color: tokens.onAccent }}>
+                    {getInitials(user?.name)}
+                  </Text>
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontSize: 14, fontWeight: '800', color: tokens.textPrimary }} numberOfLines={1}>
+                    {user?.name?.trim() || 'Athlete'}
+                  </Text>
+                  {user?.email ? (
+                    <Text style={{ fontSize: 11, marginTop: 1, color: tokens.textSecondary }} numberOfLines={1}>
+                      {user.email}
+                    </Text>
+                  ) : null}
+                </View>
+              </View>
+            }
             items={[
-              { label: 'Profile', onPress: onOpenProfile },
-              { label: 'Settings', onPress: onOpenSettings },
-              { label: 'Logout', destructive: true, onPress: onLogout },
+              { label: 'Profile', icon: <UserIcon size={15} color={tokens.textPrimary} />, onPress: onOpenProfile },
+              { label: 'Settings', icon: <Settings size={15} color={tokens.textPrimary} />, onPress: onOpenSettings },
+              { label: 'Logout', icon: <LogOut size={15} color={tokens.destructive} />, destructive: true, onPress: onLogout },
             ]}
           />
         </View>
@@ -1015,6 +1117,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 <Text style={[styles.recoverySideTitle, { color: tokens.textPrimary }]}>
                   Steps
                 </Text>
+                {!stepsLive && (
+                  <Text style={[styles.snapshotSub, { color: tokens.textSecondary }]}>
+                    Pedometer unavailable
+                  </Text>
+                )}
               </Card>
             </Pressable>
           </View>
@@ -1066,7 +1173,29 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           />
 
           <View style={styles.prCardsGrid}>
-            {personalRecords.map((pr) => (
+            {!hasLoggedSets ? (
+              <Pressable
+                onPress={onNavigateToWorkout}
+                accessibilityRole="button"
+                accessibilityLabel="Log your first workout"
+                style={({ pressed }) => [
+                  styles.prCtaCard,
+                  {
+                    backgroundColor: tokens.surfaceElevated,
+                    borderColor: tokens.border,
+                    opacity: pressed ? 0.85 : 1,
+                  },
+                ]}
+              >
+                <Text style={[styles.prCtaTitle, { color: tokens.textPrimary }]}>
+                  Log your first workout
+                </Text>
+                <Text style={[styles.prCtaSub, { color: tokens.textSecondary }]}>
+                  Your bench, squat and deadlift PRs will show up here.
+                </Text>
+              </Pressable>
+            ) : (
+            belowFoldReady ? personalRecords.map((pr) => (
               <Pressable
                 key={pr.exerciseId}
                 onPress={() => {
@@ -1107,8 +1236,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 <Text style={[styles.prCardSubtext, { color: tokens.textSecondary }]} numberOfLines={1}>
                   {pr.maxReps} reps • 1RM {displayWeightValue(Math.round(pr.maxWeightKg * 1.15))} {weightUnit}
                 </Text>
-              </Pressable>
-            ))}
+                </Pressable>
+              )) : null)}
           </View>
 
           <Button
@@ -1179,14 +1308,29 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             <NumberInput
               label={`Weight (${weightUnit})`}
               value={weightInput}
-              onChange={setWeightInput}
+              onChange={(v) => { setWeightInput(v); setWeightSyncMsg(null); }}
               step={0.1}
               min={weightUnit === 'lb' ? 66 : 30}
               max={weightUnit === 'lb' ? 660 : 300}
             />
-            <Button fullWidth onPress={handleSaveWeight} disabled={!(weightInput > 0)}>
-              {weightDateHasPoint ? 'Edit Weight' : 'Save Weight'}
+            {weightDate !== weightTodayKey ? (
+              <Text style={[styles.modalStatLabel, { color: tokens.textSecondary }]}>
+                Past-day entries update history only — log today&apos;s weight to move your profile.
+              </Text>
+            ) : null}
+            <Button fullWidth onPress={handleSaveWeight} disabled={!(weightInput > 0) || weightSaving}>
+              {weightSaving ? 'Saving…' : weightDateHasPoint ? 'Edit Weight' : 'Save Weight'}
             </Button>
+            {weightSyncMsg ? (
+              <Text
+                style={[
+                  styles.modalStatLabel,
+                  { color: weightSyncMsg.ok ? tokens.success : tokens.destructive, textAlign: 'center' },
+                ]}
+              >
+                {weightSyncMsg.text}
+              </Text>
+            ) : null}
             <Button variant="secondary" fullWidth onPress={() => setIsWeightOpen(false)}>
               Close
             </Button>
@@ -1937,6 +2081,18 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     gap: 3,
   },
+  prCtaCard: {
+    flex: 1,
+    paddingVertical: 16,
+    paddingHorizontal: 14,
+    borderRadius: BORDER_RADIUS.lg,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    gap: 4,
+    alignItems: 'center',
+  },
+  prCtaTitle: { fontSize: 14, fontWeight: '800' },
+  prCtaSub: { fontSize: 12, fontWeight: '500', textAlign: 'center' },
   prCardTop: {
     flexDirection: 'row',
     alignItems: 'center',

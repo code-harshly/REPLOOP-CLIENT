@@ -3,6 +3,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ThemeProvider } from '../../theme/tokens';
 import { ExploreScreen, type ExploreTab } from './ExploreScreen';
 import { Button } from '../../components/ui/BasicComponents';
+import { Dialog } from '../../components/ui/Modals';
 import { GlassToggle } from '../../components/ui/GlassToggle';
 import { localDb } from '../../db/localDb';
 import type { User } from '../../types';
@@ -16,7 +17,7 @@ function textOf(tree: ReturnType<typeof create>): string {
   return JSON.stringify(tree.toJSON());
 }
 
-function mountExplore(props: { initialTab?: ExploreTab; date?: string } = {}): ReturnType<typeof create> {
+function mountExplore(props: { initialTab?: ExploreTab; date?: string; onStartWorkout?: () => void } = {}): ReturnType<typeof create> {
   let tree: ReturnType<typeof create> | undefined;
   act(() => {
     tree = create(
@@ -72,11 +73,14 @@ function allText(inst: { children?: unknown }): string {
 
 function pressByText(tree: ReturnType<typeof create>, label: string) {
   const nodes = tree.root.findAll(
-    (n: any) => typeof n.props?.onPress === 'function' && allText(n) === label
+    (n: any) => typeof n.props?.onPress === 'function' && allText(n).includes(label)
   );
-  expect(nodes.length).toBeGreaterThan(0);
+  // Prefer the filter chip (accessibilityLabel) when several nodes contain the label.
+  const chip = nodes.find((n: any) => n.props?.accessibilityLabel === `Filter ${label}`);
+  const target = chip ?? nodes[0];
+  expect(target).toBeTruthy();
   act(() => {
-    nodes[0].props.onPress();
+    target.props.onPress();
   });
 }
 
@@ -138,7 +142,7 @@ describe('ExploreScreen', () => {
       return acc;
     };
     const chip = tree.root.findAll(
-      (n: any) => typeof n.props?.onPress === 'function' && allText(n) === 'Dumbbell'
+      (n: any) => n.props?.accessibilityLabel === 'Filter Dumbbell'
     )[0];
     expect(flat(chip.props.style).backgroundColor).toBe('#0EA5E9');
     act(() => tree.unmount());
@@ -155,7 +159,7 @@ describe('ExploreScreen', () => {
     act(() => tree.unmount());
   });
 
-  it('opens locked premium packs in the paywall instead of detail', () => {
+  it('opens locked premium packs as a teaser preview with an unlock path', () => {
     const tree = mountExplore();
     const card = tree.root.findAll(
       (n: any) => typeof n.props?.onPress === 'function' && allText(n).includes('Golden Era: Chest & Back')
@@ -164,6 +168,10 @@ describe('ExploreScreen', () => {
     act(() => {
       card[0].props.onPress();
     });
+    // Teaser detail shows a preview + unlock CTA instead of the full paywall.
+    expect(textOf(tree)).toContain('preview');
+    expect(textOf(tree)).toContain('Unlock Premium');
+    pressButtonContaining(tree, 'Unlock Premium');
     expect(textOf(tree)).toContain('Go Premium');
     act(() => tree.unmount());
   });
@@ -192,6 +200,48 @@ describe('ExploreScreen', () => {
     const saved = localDb.getTemplates().find((t) => t.name === 'Dumbbell Upper Body');
     expect(saved).toBeTruthy();
     expect(saved!.exercises.length).toBeGreaterThan(0);
+    act(() => tree.unmount());
+  });
+
+  it('asks before adding a duplicate explore workout', () => {
+    // Seeds count toward the free cap — clear them so creation is allowed.
+    act(() => {
+      localDb.getTemplates().forEach((t) => localDb.deleteTemplate(t.id));
+    });
+    const tree = mountExplore();
+    pressByText(tree, 'Dumbbell');
+    const openCard = () => {
+      const card = tree.root.findAll(
+        (n: any) => typeof n.props?.onPress === 'function' && allText(n).includes('Dumbbell Upper Body')
+      );
+      expect(card.length).toBeGreaterThan(0);
+      act(() => {
+        card[0].props.onPress();
+      });
+    };
+    const liveCopies = () =>
+      localDb.getTemplates().filter((t) => t.name === 'Dumbbell Upper Body' && !t.deletedAt);
+
+    openCard();
+    pressButtonContaining(tree, 'Add to My Templates');
+    expect(liveCopies()).toHaveLength(1);
+    expect(liveCopies()[0].sourceExploreId).toBeTruthy();
+
+    // Second attempt raises the confirm instead of copying.
+    openCard();
+    pressButtonContaining(tree, 'Add Again');
+    expect(liveCopies()).toHaveLength(1);
+    const dialog = tree.root
+      .findAllByType(Dialog)
+      .find((d) => d.props.title === 'Already in My Templates');
+    expect(dialog).toBeTruthy();
+
+    // Confirming creates exactly one more stamped copy.
+    act(() => {
+      dialog!.props.onConfirm();
+    });
+    expect(liveCopies()).toHaveLength(2);
+    expect(liveCopies().every((t) => t.sourceExploreId)).toBe(true);
     act(() => tree.unmount());
   });
 
@@ -291,11 +341,121 @@ describe('ExploreScreen', () => {
     act(() => tree.unmount());
   });
 
-  it('opens locked diet packs in the paywall instead of detail', () => {
+  it('opens locked diet packs as a teaser preview with an unlock path', () => {
     const tree = mountExplore({ initialTab: 'meals' });
     pressByText(tree, 'Premium');
     openMealCard(tree, 'Shredder Pro Cut Bowl');
+    expect(textOf(tree)).toContain('preview');
+    expect(textOf(tree)).toContain('Unlock Premium');
+    pressButtonContaining(tree, 'Unlock Premium');
     expect(textOf(tree)).toContain('Go Premium');
+    act(() => tree.unmount());
+  });
+
+  it('searches workouts by muscle or goal', () => {
+    const tree = mountExplore();
+    const search = tree.root.findAll(
+      (n: any) => n.props?.accessibilityLabel === 'Explore search'
+    )[0];
+    expect(search).toBeTruthy();
+    act(() => {
+      search.props.onChangeText('dumbbell');
+    });
+    const text = textOf(tree);
+    expect(text).toContain('Dumbbell Upper Body');
+    expect(text).not.toContain('Home Push-Up Power');
+    act(() => tree.unmount());
+  });
+
+  it('sorts workouts and shows new meta (level, minutes)', () => {
+    const tree = mountExplore();
+    const text = textOf(tree);
+    expect(text).toContain('Beginner');
+    expect(text).toContain('FEATURED');
+    act(() => tree.unmount());
+  });
+
+  it('shows Start on free workouts while under the template cap', () => {
+    // Starter seeds count toward the free cap — clear them so Start shows.
+    act(() => {
+      localDb.getTemplates().forEach((t) => localDb.deleteTemplate(t.id));
+    });
+    const tree = mountExplore();
+    const starters = tree.root.findAll(
+      (n: any) => typeof n.props?.accessibilityLabel === 'string' && n.props.accessibilityLabel.startsWith('Start ')
+    );
+    expect(starters.length).toBeGreaterThan(0);
+    // Premium packs never get a quick start.
+    expect(
+      tree.root.findAll((n: any) => n.props?.accessibilityLabel === 'Start Golden Era: Chest & Back')
+    ).toHaveLength(0);
+    act(() => tree.unmount());
+  });
+
+  it('hides Start once the user holds 3 templates', () => {
+    const now = new Date().toISOString();
+    act(() => {
+      for (let i = 0; i < 3; i++) {
+        localDb.upsertTemplate({
+          id: `seed_${i}`,
+          userId: 'u1',
+          name: `Seed ${i}`,
+          sortOrder: i,
+          exercises: [],
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
+    });
+    const tree = mountExplore();
+    expect(
+      tree.root.findAll(
+        (n: any) => typeof n.props?.accessibilityLabel === 'string' && n.props.accessibilityLabel.startsWith('Start ')
+      )
+    ).toHaveLength(0);
+    expect(textOf(tree)).not.toContain('Start Workout');
+    act(() => tree.unmount());
+  });
+
+  it('starts a session from a free workout and notifies the host', () => {
+    act(() => {
+      localDb.getTemplates().forEach((t) => localDb.deleteTemplate(t.id));
+    });
+    let started = 0;
+    const tree = mountExplore({ onStartWorkout: () => { started += 1; } });
+    const starter = tree.root.findAll(
+      (n: any) => n.props?.accessibilityLabel === 'Start Dumbbell Upper Body'
+    )[0];
+    expect(starter).toBeTruthy();
+    act(() => {
+      starter.props.onPress();
+    });
+    const saved = localDb.getTemplates().find((t) => t.name === 'Dumbbell Upper Body');
+    expect(saved).toBeTruthy();
+    const active = localDb.getActiveSession();
+    expect(active).toBeTruthy();
+    expect(active!.status).toBe('in_progress');
+    expect(active!.templateId).toBe(saved!.id);
+    expect(localDb.getSets().filter((s) => s.sessionId === active!.id).length).toBeGreaterThan(0);
+    expect(started).toBe(1);
+    act(() => tree.unmount());
+  });
+
+  it('offers Start Workout inside the free workout detail sheet', () => {
+    act(() => {
+      localDb.getTemplates().forEach((t) => localDb.deleteTemplate(t.id));
+    });
+    const tree = mountExplore();
+    pressByText(tree, 'Dumbbell');
+    const card = tree.root.findAll(
+      (n: any) => typeof n.props?.onPress === 'function' && allText(n).includes('Dumbbell Upper Body')
+    );
+    act(() => {
+      card[0].props.onPress();
+    });
+    expect(textOf(tree)).toContain('Start Workout');
+    pressButtonContaining(tree, 'Start Workout');
+    expect(localDb.getActiveSession()).toBeTruthy();
     act(() => tree.unmount());
   });
 });

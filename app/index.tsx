@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { View, StyleSheet, Text, BackHandler } from 'react-native';
 import { Image as ExpoImage } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -51,7 +51,36 @@ export default function MainApp() {
   // Mount-only-active: only the selected tab is mounted. This keeps tab
   // switches fast on low-end Android (Expo Go) — hidden tabs unmount so
   // their subscriptions, timers and sensors stop instead of piling up.
-  const handleSelectTab = (tab: TabId) => {
+  // Stable identity (useCallback with empty deps + state refs) + memoized
+  // FloatingNav: the nav skips re-render on parent renders and tab switches,
+  // so its indicator animation and BlurViews aren't re-inflated mid-switch
+  // (the stutter felt on Android). Reading state through refs keeps the
+  // identity stable — listing the states as deps would mint a new callback
+  // every switch and defeat the memo.
+  const tabSelectState = useRef({ currentTab, isSettingsOpen, isMuscleAnalysisOpen, isAiChatOpen, exploreCtx, isProfileOpen, addFoodCtx, isMyCoachOpen, coachChatCtx, isOnboardingOpen });
+  tabSelectState.current = { currentTab, isSettingsOpen, isMuscleAnalysisOpen, isAiChatOpen, exploreCtx, isProfileOpen, addFoodCtx, isMyCoachOpen, coachChatCtx, isOnboardingOpen };
+  const handleSelectTab = useCallback((tab: TabId) => {
+    const s = tabSelectState.current;
+    // Re-selecting the active tab with no overlay open is a no-op — bail
+    // before touching state to avoid a wasted unmount/remount of the whole
+    // tab (felt as lag on Android). When an overlay IS open the calls below
+    // still run so e.g. Explore closes correctly even on the same tab.
+    if (
+      tab === s.currentTab &&
+      !s.isSettingsOpen &&
+      !s.isMuscleAnalysisOpen &&
+      !s.isAiChatOpen &&
+      !s.exploreCtx &&
+      !s.isProfileOpen &&
+      !s.addFoodCtx &&
+      !s.isMyCoachOpen &&
+      !s.coachChatCtx &&
+      !s.isOnboardingOpen
+    ) {
+      return;
+    }
+    // Phase 1 (this frame): close overlays — cheap, lets the press ripple
+    // and nav indicator own the frame.
     setIsSettingsOpen(false);
     setIsMuscleAnalysisOpen(false);
     setIsAiChatOpen(false);
@@ -60,8 +89,13 @@ export default function MainApp() {
     setIsMyCoachOpen(false);
     setCoachChatCtx(null);
     setAddFoodCtx(null);
-    setCurrentTab(tab);
-  };
+    if (tab === s.currentTab) return;
+    // Phase 2 (next frame): the heavy unmount/remount lands after the nav
+    // has started animating instead of competing with it.
+    requestAnimationFrame(() => setCurrentTab(tab));
+  }, []);
+
+  const handleOpenAiSheet = useCallback(() => setIsAiChatOpen(true), []);
 
   const handleOpenAddFood = (slot: MealSlot, date: string) => {
     setAddFoodCtx({ slot, date });
@@ -270,6 +304,7 @@ export default function MainApp() {
               initialTab={exploreCtx.tab}
               date={exploreCtx.date}
               onBack={() => setExploreCtx(null)}
+              onStartWorkout={() => handleSelectTab('workout')}
             />
           </View>
         )}
@@ -322,7 +357,7 @@ export default function MainApp() {
         <FloatingNav
           currentTab={currentTab}
           onSelectTab={handleSelectTab}
-          onOpenAiSheet={() => setIsAiChatOpen(true)}
+          onOpenAiSheet={handleOpenAiSheet}
           visible={!activeSession && !isOverlayOpen}
         />
       </View>

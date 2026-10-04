@@ -5,7 +5,7 @@ import { SPACING, BORDER_RADIUS } from '../../theme/spacing';
 import { Button, Card } from '../../components/ui/BasicComponents';
 import { BottomSheet } from '../../components/ui/Modals';
 import { localDb } from '../../db/localDb';
-import { Crown, Check } from 'lucide-react-native';
+import { Crown, Check, Dumbbell, UtensilsCrossed, Infinity as InfinityIcon } from 'lucide-react-native';
 import {
   FREE_TEMPLATE_LIMIT,
   PREMIUM_PLANS,
@@ -58,42 +58,66 @@ export const PremiumSheet: React.FC<PremiumSheetProps> = ({ isOpen, onClose }) =
     >
       <View style={styles.content}>
         <View style={[styles.hero, { backgroundColor: tokens.surfaceElevated, borderColor: tokens.border }]}>
-          <Crown size={28} color={tokens.premium ?? tokens.accent} />
+          <View style={[styles.crownWrap, { backgroundColor: `${tokens.premium ?? tokens.accent}1A`, borderColor: `${tokens.premium ?? tokens.accent}44` }]}>
+            <Crown size={28} color={tokens.premium ?? tokens.accent} />
+          </View>
           <Text style={[styles.heroTitle, { color: tokens.textPrimary }]}>
-            {active ? 'Premium active' : 'Unlock unlimited templates'}
+            {active ? 'Premium active' : 'Unlock the full Explore shelf'}
           </Text>
           <Text style={[styles.heroSubtitle, { color: tokens.textSecondary }]}>
             {active
-              ? 'You can create as many templates as you like.'
-              : `Free plans hold ${FREE_TEMPLATE_LIMIT} templates. Premium removes the limit plus unlocks premium workout packs.`}
+              ? 'Unlimited templates, all premium workouts and meals.'
+              : `Free holds ${FREE_TEMPLATE_LIMIT} templates. Premium unlocks Golden Era, Pro meals + unlimited saves.`}
           </Text>
+          {!active && (
+            <View style={styles.benefits}>
+              {[
+                { icon: <Dumbbell size={13} color={tokens.premium ?? tokens.accent} />, label: 'Golden Era Arnold Split + all future packs' },
+                { icon: <UtensilsCrossed size={13} color={tokens.premium ?? tokens.accent} />, label: 'Pro cut & mass meals with full macros' },
+                { icon: <InfinityIcon size={13} color={tokens.premium ?? tokens.accent} />, label: 'Unlimited templates & meal saves' },
+              ].map((b) => (
+                <View key={b.label} style={styles.benefitRow}>
+                  {b.icon}
+                  <Text style={[styles.benefitText, { color: tokens.textPrimary }]}>{b.label}</Text>
+                </View>
+              ))}
+            </View>
+          )}
         </View>
 
         {PREMIUM_PLANS.map((plan) => {
           const isCurrent = user?.premiumPlan === plan.id && active;
+          const popular = plan.id === 'yearly' && !active;
           return (
-            <Card key={plan.id} style={styles.planCard}>
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.planLabel, { color: tokens.textPrimary }]}>
-                  {plan.label}
+            <View key={plan.id} style={{ gap: 0 }}>
+              {popular && (
+                <View style={[styles.popularTag, { backgroundColor: tokens.premium ?? tokens.accent }]}>
+                  <Text style={styles.popularText}>MOST POPULAR</Text>
+                </View>
+              )}
+              <Card style={[styles.planCard, popular ? { borderColor: tokens.premium ?? tokens.accent, borderWidth: 1.5 } : null]}>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.planLabel, { color: tokens.textPrimary }]}>
+                    {plan.label}
+                  </Text>
+                  <Text style={[styles.planDetail, { color: tokens.textSecondary }]}>
+                    {plan.detail}
+                  </Text>
+                </View>
+                <Text style={[styles.planPrice, { color: tokens.textPrimary }]}>
+                  {plan.price}
                 </Text>
-                <Text style={[styles.planDetail, { color: tokens.textSecondary }]}>
-                  {plan.detail}
-                </Text>
-              </View>
-              <Text style={[styles.planPrice, { color: tokens.textPrimary }]}>
-                {plan.price}
-              </Text>
-              <Button
-                size="sm"
-                variant={isCurrent ? 'secondary' : 'primary'}
-                disabled={!!busyId || isCurrent}
-                onPress={() => handleChoose(plan.id)}
-                icon={isCurrent ? <Check size={14} color={tokens.textPrimary} /> : undefined}
-              >
-                {isCurrent ? 'Active' : busyId === plan.id ? '…' : 'Choose'}
-              </Button>
-            </Card>
+                <Button
+                  size="sm"
+                  variant={isCurrent ? 'secondary' : 'primary'}
+                  disabled={!!busyId || isCurrent}
+                  onPress={() => handleChoose(plan.id)}
+                  icon={isCurrent ? <Check size={14} color={tokens.textPrimary} /> : undefined}
+                >
+                  {isCurrent ? 'Active' : busyId === plan.id ? '…' : 'Choose'}
+                </Button>
+              </Card>
+            </View>
           );
         })}
 
@@ -118,6 +142,44 @@ const styles = StyleSheet.create({
     borderRadius: BORDER_RADIUS.lg,
     borderWidth: 1,
     gap: SPACING.sm,
+  },
+  crownWrap: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  benefits: {
+    gap: 8,
+    marginTop: 4,
+    alignSelf: 'stretch',
+  },
+  benefitRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  benefitText: {
+    fontSize: 12,
+    fontWeight: '600',
+    flex: 1,
+  },
+  popularTag: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderTopLeftRadius: 8,
+    borderTopRightRadius: 8,
+    marginLeft: 8,
+    marginBottom: -2,
+  },
+  popularText: {
+    fontSize: 9,
+    fontWeight: '800',
+    letterSpacing: 0.8,
+    color: '#000000',
   },
   heroTitle: {
     fontSize: 17,

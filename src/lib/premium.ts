@@ -53,3 +53,89 @@ export function expiryForPlan(planId: PremiumPlanId, from: Date = new Date()): s
   d.setMonth(d.getMonth() + plan.months);
   return d.toISOString();
 }
+
+// ── Coach membership tiers (client seats) ──────────────────────
+// Free: up to 3 active clients. Standard (4–5 clients): ₹2,000/month or
+// ₹20,000/year. Pro (6+ clients): ₹5,000/month or ₹50,000/year.
+
+/** Free tier: at most this many active clients without paying. */
+export const COACH_FREE_CLIENT_LIMIT = 3;
+/** Standard tier ceiling: past this many active clients Pro is required. */
+export const COACH_STANDARD_CLIENT_LIMIT = 5;
+
+export type CoachPlanId = 'standard_monthly' | 'standard_yearly' | 'pro_monthly' | 'pro_yearly';
+
+export type CoachTier = 'free' | 'standard' | 'pro';
+
+export interface CoachPlan {
+  id: CoachPlanId;
+  tier: Exclude<CoachTier, 'free'>;
+  label: string;
+  price: string;
+  detail: string;
+  /** Plan length in months (billing stub — real Play Billing later). */
+  months: number;
+  /** Max active clients, or null for unlimited. */
+  maxClients: number | null;
+}
+
+export const COACH_PLANS: CoachPlan[] = [
+  { id: 'standard_monthly', tier: 'standard', label: 'Standard · Monthly', price: '₹2,000', detail: 'Up to 5 clients · billed every month', months: 1, maxClients: COACH_STANDARD_CLIENT_LIMIT },
+  { id: 'standard_yearly', tier: 'standard', label: 'Standard · Yearly', price: '₹20,000', detail: 'Up to 5 clients · billed every year', months: 12, maxClients: COACH_STANDARD_CLIENT_LIMIT },
+  { id: 'pro_monthly', tier: 'pro', label: 'Pro · Monthly', price: '₹5,000', detail: 'Unlimited clients · billed every month', months: 1, maxClients: null },
+  { id: 'pro_yearly', tier: 'pro', label: 'Pro · Yearly', price: '₹50,000', detail: 'Unlimited clients · billed every year', months: 12, maxClients: null },
+];
+
+/** Tier a plan id belongs to (unknown ids count as free). */
+export function coachTierForPlan(planId: string | null | undefined): CoachTier {
+  const plan = COACH_PLANS.find((p) => p.id === planId);
+  return plan ? plan.tier : 'free';
+}
+
+/** Unexpired plan id on the coach's profile, or null for free/expired. */
+export function activeCoachPlanId(
+  user: Pick<User, 'premiumPlan' | 'premiumExpiresAt'> | null | undefined,
+  now: Date = new Date()
+): CoachPlanId | null {
+  if (!user || !user.premiumPlan) return null;
+  if (!COACH_PLANS.some((p) => p.id === (user.premiumPlan as string))) return null;
+  if (!user.premiumExpiresAt) return null;
+  if (new Date(user.premiumExpiresAt).getTime() <= now.getTime()) return null;
+  return user.premiumPlan as CoachPlanId;
+}
+
+/**
+ * Max active clients the given plan allows: null plan id = free tier,
+ * null maxClients = unlimited (Pro). Unknown ids fail closed to free.
+ */
+export function maxClientsForPlan(planId: CoachPlanId | null): number | null {
+  if (!planId) return COACH_FREE_CLIENT_LIMIT;
+  const plan = COACH_PLANS.find((p) => p.id === planId);
+  if (!plan) return COACH_FREE_CLIENT_LIMIT;
+  return plan.maxClients;
+}
+
+/**
+ * May this coach take one more active client right now? Taking means the
+ * resulting count (active + 1): 1–3 always free, 4–5 needs Standard, 6+
+ * needs Pro. Existing clients are never revoked — only new adds are gated.
+ */
+export function canCoachTakeClient(
+  activeCount: number,
+  user: Pick<User, 'premiumPlan' | 'premiumExpiresAt'> | null | undefined,
+  now: Date = new Date()
+): { ok: true } | { ok: false; need: Exclude<CoachTier, 'free'> } {
+  const resulting = Math.max(0, activeCount) + 1;
+  const allowed = maxClientsForPlan(activeCoachPlanId(user, now));
+  if (allowed === null || resulting <= allowed) return { ok: true };
+  return { ok: false, need: resulting <= COACH_STANDARD_CLIENT_LIMIT ? 'standard' : 'pro' };
+}
+
+/** Expiry ISO for a new coach plan. */
+export function expiryForCoachPlan(planId: CoachPlanId, from: Date = new Date()): string | null {
+  const plan = COACH_PLANS.find((p) => p.id === planId);
+  if (!plan) return null;
+  const d = new Date(from);
+  d.setMonth(d.getMonth() + plan.months);
+  return d.toISOString();
+}

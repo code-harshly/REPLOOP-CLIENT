@@ -5,13 +5,28 @@ import {
   Pressable,
   TextInput,
   StyleSheet,
+  Animated,
   StyleProp,
   ViewStyle,
 } from 'react-native';
+import { BlurView } from 'expo-blur';
+import { ChevronRight } from 'lucide-react-native';
 import { useTheme } from '../../theme/tokens';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SPACING, BORDER_RADIUS } from '../../theme/spacing';
 import { useFrostedSurface } from './FrostedOverlay';
+
+// Glass toggle metrics — mirrors GlassToggle/FloatingNav pill so every
+// segmented toggle in the app shares one frosted-glass language.
+const SEGMENTED_HEIGHT = 48;
+const SEGMENTED_PADDING = 4;
+
+// GlassSwitch metrics: 46x26 frosted track, 20px knob sliding 2px <-> 24px.
+const SWITCH_TRACK_WIDTH = 46;
+const SWITCH_TRACK_HEIGHT = 26;
+const SWITCH_KNOB_SIZE = 20;
+const SWITCH_OFF_X = 2;
+const SWITCH_ON_X = SWITCH_TRACK_WIDTH - SWITCH_KNOB_SIZE - 2;
 
 export const Screen: React.FC<{
   children: React.ReactNode;
@@ -391,6 +406,122 @@ export const Input: React.FC<{
   );
 };
 
+/**
+ * Date-of-birth entry in day → month → year order.
+ *
+ * Storage stays ISO `YYYY-MM-DD` (drives validateDob/calculateAge), so this
+ * component speaks ISO on its value/onChange boundary and only presents the
+ * three boxes in DD / MM / YYYY order. Emits '' until all three parts are
+ * filled, so the validator reports "enter your date of birth" for partial
+ * input instead of a confusing format error.
+ */
+const splitIsoDob = (iso: string): { day: string; month: string; year: string } => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso.trim());
+  return m ? { year: m[1], month: m[2], day: m[3] } : { year: '', month: '', day: '' };
+};
+
+const composeIsoDob = (day: string, month: string, year: string): string => {
+  if (!day || !month || !year) return '';
+  return `${year.padStart(4, '0')}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`;
+};
+
+export const DobInput: React.FC<{
+  label?: string;
+  value: string;
+  onChange: (iso: string) => void;
+  style?: StyleProp<ViewStyle>;
+}> = ({ label = 'Date of Birth', value, onChange, style }) => {
+  const { tokens } = useTheme();
+  const [day, setDay] = React.useState(() => splitIsoDob(value).day);
+  const [month, setMonth] = React.useState(() => splitIsoDob(value).month);
+  const [year, setYear] = React.useState(() => splitIsoDob(value).year);
+  const monthRef = React.useRef<TextInput>(null);
+  const yearRef = React.useRef<TextInput>(null);
+
+  // External value changed (e.g. profile loaded) — adopt it unless it is
+  // just the echo of our own in-progress typing.
+  React.useEffect(() => {
+    if (value !== composeIsoDob(day, month, year)) {
+      const p = splitIsoDob(value);
+      setDay(p.day);
+      setMonth(p.month);
+      setYear(p.year);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value]);
+
+  const digitsOnly = (v: string, max: number) => v.replace(/[^0-9]/g, '').slice(0, max);
+
+  const boxStyle = {
+    backgroundColor: tokens.surfaceElevated,
+    color: tokens.textPrimary,
+    borderColor: tokens.border,
+    borderRadius: BORDER_RADIUS.md,
+  };
+
+  const onDay = (v: string) => {
+    const d = digitsOnly(v, 2);
+    setDay(d);
+    onChange(composeIsoDob(d, month, year));
+    if (d.length === 2) monthRef.current?.focus();
+  };
+  const onMonth = (v: string) => {
+    const m = digitsOnly(v, 2);
+    setMonth(m);
+    onChange(composeIsoDob(day, m, year));
+    if (m.length === 2) yearRef.current?.focus();
+  };
+  const onYear = (v: string) => {
+    const y = digitsOnly(v, 4);
+    setYear(y);
+    onChange(composeIsoDob(day, month, y));
+  };
+
+  return (
+    <View style={[styles.inputContainer, style]}>
+      <Text style={[styles.inputLabel, { color: tokens.textSecondary }]}>
+        {label}
+      </Text>
+      <View style={{ flexDirection: 'row', gap: 8 }}>
+        <TextInput
+          value={day}
+          onChangeText={onDay}
+          placeholder="DD"
+          placeholderTextColor={tokens.textDisabled}
+          keyboardType="numeric"
+          maxLength={2}
+          returnKeyType="next"
+          onSubmitEditing={() => monthRef.current?.focus()}
+          style={[styles.textInput, boxStyle, { flex: 1, textAlign: 'center', paddingHorizontal: 8 }]}
+        />
+        <TextInput
+          ref={monthRef}
+          value={month}
+          onChangeText={onMonth}
+          placeholder="MM"
+          placeholderTextColor={tokens.textDisabled}
+          keyboardType="numeric"
+          maxLength={2}
+          returnKeyType="next"
+          onSubmitEditing={() => yearRef.current?.focus()}
+          style={[styles.textInput, boxStyle, { flex: 1, textAlign: 'center', paddingHorizontal: 8 }]}
+        />
+        <TextInput
+          ref={yearRef}
+          value={year}
+          onChangeText={onYear}
+          placeholder="YYYY"
+          placeholderTextColor={tokens.textDisabled}
+          keyboardType="numeric"
+          maxLength={4}
+          returnKeyType="done"
+          style={[styles.textInput, boxStyle, { flex: 1.6, textAlign: 'center', paddingHorizontal: 8 }]}
+        />
+      </View>
+    </View>
+  );
+};
+
 export const NumberInput: React.FC<{
   label?: string;
   value: number;
@@ -470,33 +601,84 @@ export const SegmentedControl = <T extends string | number>({
   onChange: (val: T) => void;
   style?: StyleProp<ViewStyle>;
 }) => {
-  const { tokens } = useTheme();
+  const { tokens, resolvedMode } = useTheme();
+  const [trackWidth, setTrackWidth] = React.useState(0);
+  const indicatorX = React.useRef(new Animated.Value(SEGMENTED_PADDING)).current;
+  const isFirstRender = React.useRef(true);
+
+  const activeIndex = Math.max(
+    0,
+    options.findIndex((o) => o.value === value)
+  );
+  const segWidth =
+    trackWidth > 0 && options.length > 0
+      ? (trackWidth - SEGMENTED_PADDING * 2) / options.length
+      : 0;
+
+  React.useEffect(() => {
+    if (trackWidth <= 0 || segWidth <= 0) return;
+    const targetX = SEGMENTED_PADDING + activeIndex * segWidth;
+    if (isFirstRender.current) {
+      indicatorX.setValue(targetX);
+      isFirstRender.current = false;
+    } else {
+      Animated.spring(indicatorX, {
+        toValue: targetX,
+        damping: 22,
+        stiffness: 260,
+        mass: 0.6,
+        useNativeDriver: true,
+      }).start();
+    }
+  }, [activeIndex, trackWidth, segWidth, indicatorX]);
 
   return (
-    <View
+    <BlurView
+      intensity={85}
+      tint={resolvedMode === 'dark' ? 'dark' : 'light'}
       style={[
         styles.segmentedContainer,
         {
-          backgroundColor: tokens.surfaceElevated,
+          backgroundColor:
+            resolvedMode === 'dark' ? 'rgba(0,0,0,0.5)' : 'rgba(255,255,255,0.7)',
           borderColor: tokens.border,
         },
         style,
       ]}
+      onLayout={(e) => {
+        const w = Math.round(e.nativeEvent.layout.width);
+        if (w !== trackWidth) setTrackWidth(w);
+      }}
     >
+      {/* Sliding active indicator */}
+      {segWidth > 0 && (
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.segmentedIndicator,
+            {
+              width: segWidth,
+              backgroundColor: tokens.accent,
+              transform: [{ translateX: indicatorX }],
+            },
+          ]}
+        />
+      )}
       {options.map((opt) => {
         const isSelected = opt.value === value;
         return (
           <Pressable
             key={String(opt.value)}
             onPress={() => onChange(opt.value)}
-            style={[
+            accessibilityRole="tab"
+            accessibilityState={{ selected: isSelected }}
+            style={({ pressed }) => [
               styles.segmentedOption,
-              {
-                backgroundColor: isSelected ? tokens.accent : 'transparent',
-              },
+              { opacity: pressed ? 0.7 : 1 },
             ]}
           >
             <Text
+              numberOfLines={1}
               style={[
                 styles.segmentedOptionText,
                 {
@@ -510,7 +692,71 @@ export const SegmentedControl = <T extends string | number>({
           </Pressable>
         );
       })}
-    </View>
+    </BlurView>
+  );
+};
+
+/**
+ * Frosted-glass on/off switch: blurred translucent track with a sliding
+ * solid knob. On = accent knob, off = neutral knob. Matches the
+ * SegmentedControl/GlassToggle/FloatingNav glass language.
+ */
+export const GlassSwitch: React.FC<{
+  value: boolean;
+  onChange: (val: boolean) => void;
+  accessibilityLabel?: string;
+}> = ({ value, onChange, accessibilityLabel }) => {
+  const { tokens, resolvedMode } = useTheme();
+  const knobX = React.useRef(new Animated.Value(value ? SWITCH_ON_X : SWITCH_OFF_X)).current;
+  const isFirstRender = React.useRef(true);
+
+  React.useEffect(() => {
+    const targetX = value ? SWITCH_ON_X : SWITCH_OFF_X;
+    if (isFirstRender.current) {
+      knobX.setValue(targetX);
+      isFirstRender.current = false;
+    } else {
+      Animated.spring(knobX, {
+        toValue: targetX,
+        damping: 22,
+        stiffness: 300,
+        mass: 0.6,
+        useNativeDriver: true,
+      }).start();
+    }
+  }, [value, knobX]);
+
+  return (
+    <Pressable
+      onPress={() => onChange(!value)}
+      accessibilityRole="switch"
+      accessibilityState={{ checked: value }}
+      accessibilityLabel={accessibilityLabel}
+      style={({ pressed }) => [{ opacity: pressed ? 0.8 : 1 }]}
+    >
+      <BlurView
+        intensity={85}
+        tint={resolvedMode === 'dark' ? 'dark' : 'light'}
+        style={[
+          styles.switchTrack,
+          {
+            backgroundColor:
+              resolvedMode === 'dark' ? 'rgba(0,0,0,0.5)' : 'rgba(255,255,255,0.7)',
+            borderColor: value ? tokens.accent : tokens.border,
+          },
+        ]}
+      >
+        <Animated.View
+          style={[
+            styles.switchKnob,
+            {
+              backgroundColor: value ? tokens.accent : tokens.textSecondary,
+              transform: [{ translateX: knobX }],
+            },
+          ]}
+        />
+      </BlurView>
+    </Pressable>
   );
 };
 
@@ -518,10 +764,12 @@ export const ListRow: React.FC<{
   title: string;
   subtitle?: string;
   value?: string;
+  /** Optional leading icon rendered in a tinted tile. */
+  icon?: React.ReactNode;
   onPress?: () => void;
   borderBottom?: boolean;
   style?: StyleProp<ViewStyle>;
-}> = ({ title, subtitle, value, onPress, borderBottom = true, style }) => {
+}> = ({ title, subtitle, value, icon, onPress, borderBottom = true, style }) => {
   const { tokens } = useTheme();
 
   const content = (
@@ -535,6 +783,16 @@ export const ListRow: React.FC<{
         style,
       ]}
     >
+      {icon ? (
+        <View
+          style={[
+            styles.listRowIcon,
+            { backgroundColor: tokens.surfaceElevated, borderColor: tokens.border },
+          ]}
+        >
+          {icon}
+        </View>
+      ) : null}
       <View style={{ flex: 1, paddingRight: 12 }}>
         <Text style={[styles.listRowTitle, { color: tokens.textPrimary }]}>
           {title}
@@ -549,6 +807,9 @@ export const ListRow: React.FC<{
         <Text style={[styles.listRowValue, { color: tokens.textSecondary }]}>
           {value}
         </Text>
+      ) : null}
+      {onPress ? (
+        <ChevronRight size={16} color={tokens.textDisabled} />
       ) : null}
     </View>
   );
@@ -692,26 +953,60 @@ const styles = StyleSheet.create({
     marginLeft: SPACING.xs,
   },
   segmentedContainer: {
-    flexDirection: 'row',
-    borderRadius: BORDER_RADIUS.md,
+    height: SEGMENTED_HEIGHT,
+    borderRadius: SEGMENTED_HEIGHT / 2,
     borderWidth: 1,
-    padding: 3,
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    paddingHorizontal: SEGMENTED_PADDING,
+    overflow: 'hidden',
+  },
+  segmentedIndicator: {
+    position: 'absolute',
+    top: SEGMENTED_PADDING,
+    left: 0,
+    height: SEGMENTED_HEIGHT - SEGMENTED_PADDING * 2,
+    borderRadius: (SEGMENTED_HEIGHT - SEGMENTED_PADDING * 2) / 2,
+    zIndex: 0,
   },
   segmentedOption: {
     flex: 1,
-    paddingVertical: 8,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 9,
+    zIndex: 1,
+    paddingHorizontal: 4,
   },
   segmentedOptionText: {
     fontSize: 12,
+    letterSpacing: -0.2,
+    textAlign: 'center',
   },
-  listRow: {
+  switchTrack: {
+    width: SWITCH_TRACK_WIDTH,
+    height: SWITCH_TRACK_HEIGHT,
+    borderRadius: SWITCH_TRACK_HEIGHT / 2,
+    borderWidth: 1,
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  switchKnob: {
+    width: SWITCH_KNOB_SIZE,
+    height: SWITCH_KNOB_SIZE,
+    borderRadius: SWITCH_KNOB_SIZE / 2,
+  },  listRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingVertical: SPACING.lg,   // 16px — generous tap target
+    gap: 12,
+  },
+  listRowIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   listRowTitle: {
     fontSize: 14,

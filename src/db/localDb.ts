@@ -213,6 +213,50 @@ function stampTemplateOwner(templates: WorkoutTemplate[], userId: string | null 
   return templates.map((t) => (t.userId === userId ? t : { ...t, userId }));
 }
 
+/**
+ * Validate a pulled `user` row before adopting it into an empty store
+ * (re-login restore). Pulls are RLS-scoped to the signed-in athlete and this
+ * only runs right after switchUser loaded their (empty) namespace, so id
+ * agreement with the pulled row is inherent — but the shape is still checked
+ * so a malformed row can never become the profile.
+ */
+function coercePulledUser(id: string, data: any): User | null {
+  try {
+    if (!data || typeof data !== 'object') return null;
+    const weightKg = Number(data.weightKg);
+    const heightCm = Number(data.heightCm);
+    if (!Number.isFinite(weightKg) || weightKg <= 0) return null;
+    if (!Number.isFinite(heightCm) || heightCm <= 0) return null;
+    const now = new Date().toISOString();
+    return {
+      id,
+      email: typeof data.email === 'string' ? data.email : '',
+      name: typeof data.name === 'string' && data.name.trim() ? data.name : 'Athlete',
+      dob: typeof data.dob === 'string' ? data.dob : '2000-01-01',
+      sex: data.sex === 'female' ? 'female' : 'male',
+      heightCm,
+      weightKg,
+      unitPrefs: data.unitPrefs?.weight === 'lb' || data.unitPrefs?.weight === 'kg'
+        ? data.unitPrefs
+        : { weight: 'kg', height: 'cm', water: 'ml' },
+      fitnessGoal: data.fitnessGoal,
+      fitnessLevel: data.fitnessLevel,
+      activityLevel: data.activityLevel,
+      profileCompleted: data.profileCompleted === true,
+      dobSet: data.dobSet === true,
+      sexSet: data.sexSet === true,
+      createdAt: typeof data.createdAt === 'string' ? data.createdAt : now,
+      updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : now,
+      deletedAt: data.deletedAt ?? null,
+      serverSeq: typeof data.serverSeq === 'number' ? data.serverSeq : undefined,
+      premiumPlan: data.premiumPlan ?? null,
+      premiumExpiresAt: data.premiumExpiresAt ?? null,
+    };
+  } catch {
+    return null;
+  }
+}
+
 class LocalDatabase {
   private state: LocalDatabaseState;
   private listeners: Set<() => void> = new Set();
@@ -399,6 +443,7 @@ class LocalDatabase {
     const userId = this.state.user?.id;
     if (!userId) return this.writeChain;
     const snapshot = JSON.stringify(this.state);
+    const bytes = snapshot.length;
     this.writeChain = this.writeChain
       .then(() =>
         Promise.all([
@@ -408,7 +453,14 @@ class LocalDatabase {
       )
       .then(() => undefined)
       .catch((e) => {
-        console.error('Error persisting local DB', e);
+        // A failed snapshot write rolls the WHOLE store back to the previous
+        // snapshot on next boot (e.g. weight "resetting" to an older value),
+        // so log enough to diagnose it instead of swallowing it silently.
+        console.error(
+          `[localDb] persist failed for user ${userId} (${bytes} bytes, ` +
+          `${this.state.outbox.length} outbox):`,
+          e
+        );
       });
     return this.writeChain;
   }
@@ -678,6 +730,27 @@ class LocalDatabase {
     this.persist();
   }
 
+  /**
+   * One-time backfill: stamp pre-existing copies with their explore source
+   * id by exact name match. Only touches templates that lack the field, so
+   * renamed copies and user-created templates are never mislabeled. Returns
+   * the number of stamped rows.
+   */
+  public backfillTemplateSources(items: { id: string; name: string }[]): number {
+    let stamped = 0;
+    for (const t of this.state.templates) {
+      if (t.deletedAt || t.sourceExploreId) continue;
+      const match = items.find((it) => it.name === t.name);
+      if (!match) continue;
+      t.sourceExploreId = match.id;
+      t.updatedAt = new Date().toISOString();
+      this.enqueueMutation('template', t.id, 'upsert', t);
+      stamped++;
+    }
+    if (stamped > 0) this.persist();
+    return stamped;
+  }
+
   public deleteTemplate(templateId: string) {
     const idx = this.state.templates.findIndex((t) => t.id === templateId);
     if (idx >= 0) {
@@ -924,7 +997,9 @@ class LocalDatabase {
               });
             } else if (idx >= 0) {
               const cur = this.state.sessions[idx];
-              if (!updatedAt || updatedAt >= (cur.updatedAt || '')) this.state.sessions[idx] = { ...cur, ...data };
+              // Fail closed when the row carries no timestamp: an undated
+              // (e.g. legacy) server row must never clobber a newer local one.
+              if (updatedAt && updatedAt >= (cur.updatedAt || '')) this.state.sessions[idx] = { ...cur, ...data };
             } else {
               this.state.sessions.unshift(data);
             }
@@ -937,7 +1012,8 @@ class LocalDatabase {
               if (idx >= 0) this.state.sets[idx] = { ...this.state.sets[idx], ...data, deletedAt };
             } else if (idx >= 0) {
               const cur = this.state.sets[idx];
-              if (!updatedAt || updatedAt >= (cur.updatedAt || '')) this.state.sets[idx] = { ...cur, ...data };
+              // Fail closed when the row carries no timestamp (see sessions).
+              if (updatedAt && updatedAt >= (cur.updatedAt || '')) this.state.sets[idx] = { ...cur, ...data };
             } else {
               this.state.sets.push(data);
             }
@@ -1019,7 +1095,9 @@ class LocalDatabase {
               if (idx >= 0) this.state.measurements[idx] = { ...this.state.measurements[idx], ...data, deletedAt };
             } else if (idx >= 0) {
               const cur = this.state.measurements[idx];
-              if (!updatedAt || updatedAt >= (cur.updatedAt || '')) {
+              // Fail closed when the row carries no timestamp: an undated
+              // stale point must never move the profile weight.
+              if (updatedAt && updatedAt >= (cur.updatedAt || '')) {
                 this.state.measurements[idx] = { ...cur, ...data };
                 applied = this.state.measurements[idx];
               }
@@ -1060,12 +1138,22 @@ class LocalDatabase {
             break;
           }
           case 'user': {
-            if (!deletedAt && id && this.state.user && this.state.user.id === id) {
+            if (!deletedAt && id && !this.state.user) {
+              // Fresh store (e.g. re-login after logout wiped the device):
+              // adopt the cloud profile instead of leaving the caller to
+              // fabricate placeholder defaults. Validate the shape first —
+              // anything malformed falls through to the normal fallback.
+              const adopted = coercePulledUser(id, data);
+              if (adopted) {
+                this.state.user = adopted;
+              }
+            } else if (!deletedAt && id && this.state.user && this.state.user.id === id) {
               const cur = this.state.user;
               // Last-write-wins like every other entity: a stale server row
               // must not clobber a newer local profile (that split Home's
-              // latest-point weight vs Profile/analysis).
-              if (!updatedAt || updatedAt >= (cur.updatedAt || '')) {
+              // latest-point weight vs Profile/analysis). Fail closed when
+              // the row carries no timestamp.
+              if (updatedAt && updatedAt >= (cur.updatedAt || '')) {
                 const prevWeight = cur.weightKg;
                 const next = { ...cur, ...data };
                 this.state.user = next;

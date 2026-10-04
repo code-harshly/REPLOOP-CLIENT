@@ -18,6 +18,19 @@ const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const toISODate = (d: Date) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
+// Module-level caches: Home unmounts on every tab switch (mount-only-active
+// tabs), so reseed from the last known values for an instant first paint and
+// skip the pedometer probe when availability is already known. Each skipped
+// probe + storage round-trip is one or two fewer full-tree re-renders, which
+// is exactly the stutter felt when tapping the Home tab on low-end Android.
+let cachedAvailability: boolean | null = null;
+let cachedWeek: DaySteps[] | null = null;
+let cachedGoal: number | null = null;
+
+const sameWeek = (a: DaySteps[], b: DaySteps[]) =>
+  a.length === b.length &&
+  a.every((d, i) => d.date === b[i].date && d.steps === b[i].steps);
+
 /** 7-day window ending today: [{ day, date }] */
 const buildWeek = (today: Date): { day: string; date: string }[] =>
   Array.from({ length: 7 }, (_, i) => {
@@ -38,12 +51,21 @@ const buildWeek = (today: Date): { day: string; date: string }[] =>
  * Both Home and Muscle Analysis share the same storage key, so counts agree.
  */
 export function useWeeklySteps() {
-  const [weeklySteps, setWeeklySteps] = useState<DaySteps[]>(() =>
-    buildWeek(new Date()).map(({ day, date }) => ({ day, date, steps: 0 }))
+  const [weeklySteps, setWeeklySteps] = useState<DaySteps[]>(() => {
+    // Reseed from the last known week only if it still ends today — otherwise
+    // a stale cache would paint yesterday's buckets under today's labels.
+    if (cachedWeek && cachedWeek.length === 7 && cachedWeek[6].date === toISODate(new Date())) {
+      return cachedWeek;
+    }
+    return buildWeek(new Date()).map(({ day, date }) => ({ day, date, steps: 0 }));
+  });
+  const [isLive, setIsLive] = useState(cachedAvailability === true);
+  const [stepGoal, setStepGoalState] = useState(cachedGoal ?? STEP_GOAL);
+  const baseTodayRef = useRef(
+    cachedWeek && cachedWeek.length === 7 && cachedWeek[6].date === toISODate(new Date())
+      ? cachedWeek[6].steps
+      : 0
   );
-  const [isLive, setIsLive] = useState(false);
-  const [stepGoal, setStepGoalState] = useState(STEP_GOAL);
-  const baseTodayRef = useRef(0);
 
   useEffect(() => {
     let mounted = true;
@@ -60,7 +82,9 @@ export function useWeeklySteps() {
       try {
         const savedGoal = parseInt((await safeStorage.getItem(GOAL_KEY)) || '', 10);
         if (mounted && Number.isFinite(savedGoal)) {
-          setStepGoalState(Math.min(MAX_GOAL, Math.max(MIN_GOAL, savedGoal)));
+          const clamped = Math.min(MAX_GOAL, Math.max(MIN_GOAL, savedGoal));
+          cachedGoal = clamped;
+          setStepGoalState((prev) => (prev === clamped ? prev : clamped));
         }
       } catch {
         // keep default goal
@@ -69,66 +93,83 @@ export function useWeeklySteps() {
         typeof stored[date] === 'number' ? stored[date] : 0;
 
       try {
-        const { Pedometer } = await import('expo-sensors');
-        const available = await Pedometer.isAvailableAsync().catch(() => false);
-        if (!available || !mounted) {
-          if (mounted) {
-            setWeeklySteps(week.map(({ day, date }) => ({ day, date, steps: storedFor(date) })));
+        // Fast path: availability already probed on a previous mount — skip
+        // the dynamic import + permission round-trip and go straight to data.
+        if (cachedAvailability !== false) {
+          const { Pedometer } = await import('expo-sensors');
+          const available = cachedAvailability === true
+            ? true
+            : await Pedometer.isAvailableAsync().catch(() => false);
+          cachedAvailability = available;
+          if (!available || !mounted) {
+            if (mounted) {
+              const days = week.map(({ day, date }) => ({ day, date, steps: storedFor(date) }));
+              cachedWeek = days;
+              setWeeklySteps((prev) => (sameWeek(prev, days) ? prev : days));
+            }
+            return;
           }
-          return;
-        }
 
-        try {
-          await Pedometer.requestPermissionsAsync();
-        } catch {
-          // proceed anyway — queries below will throw and fall back per-day
-        }
+          try {
+            await Pedometer.requestPermissionsAsync();
+          } catch {
+            // proceed anyway — queries below will throw and fall back per-day
+          }
 
-        const now = new Date();
-        let days: DaySteps[];
-        if (Platform.OS === 'ios') {
-          // Real on-device history (Core Motion keeps ~7 days).
-          days = await Promise.all(
-            week.map(async ({ day, date }, idx) => {
-              const start = new Date(`${date}T00:00:00`);
-              const end = idx === week.length - 1 ? now : new Date(start.getTime() + 24 * 60 * 60 * 1000);
-              try {
-                const res = await Pedometer.getStepCountAsync(start, end);
-                return { day, date, steps: res?.steps ?? storedFor(date) };
-              } catch {
-                return { day, date, steps: storedFor(date) };
-              }
-            })
-          );
-        } else {
-          // Android: no history API — trust persisted buckets.
-          days = week.map(({ day, date }) => ({ day, date, steps: storedFor(date) }));
-        }
+          const now = new Date();
+          let days: DaySteps[];
+          if (Platform.OS === 'ios') {
+            // Real on-device history (Core Motion keeps ~7 days).
+            days = await Promise.all(
+              week.map(async ({ day, date }, idx) => {
+                const start = new Date(`${date}T00:00:00`);
+                const end = idx === week.length - 1 ? now : new Date(start.getTime() + 24 * 60 * 60 * 1000);
+                try {
+                  const res = await Pedometer.getStepCountAsync(start, end);
+                  return { day, date, steps: res?.steps ?? storedFor(date) };
+                } catch {
+                  return { day, date, steps: storedFor(date) };
+                }
+              })
+            );
+          } else {
+            // Android: no history API — trust persisted buckets.
+            days = week.map(({ day, date }) => ({ day, date, steps: storedFor(date) }));
+          }
 
-        if (!mounted) return;
-        setWeeklySteps(days);
-        baseTodayRef.current = days[days.length - 1].steps;
+          if (!mounted) return;
+          cachedWeek = days;
+          baseTodayRef.current = days[days.length - 1].steps;
+          // Equality guard: background refresh with unchanged data must not
+          // cost another full-tree render on every tab return.
+          setWeeklySteps((prev) => (sameWeek(prev, days) ? prev : days));
 
-        // Live foreground updates (session-relative on both platforms).
-        // Throttled: pedometer can fire in bursts while walking; skip identical
-        // totals so we don't re-render + persist on every callback.
-        try {
-          subscription = Pedometer.watchStepCount((result) => {
-            if (!mounted) return;
-            const total = baseTodayRef.current + (result?.steps ?? 0);
-            setWeeklySteps((prev) => {
-              const last = prev[prev.length - 1];
-              if (last && last.steps === total) return prev;
-              return prev.map((d, i) => (i === prev.length - 1 ? { ...d, steps: total } : d));
+          // Live foreground updates (session-relative on both platforms).
+          // Throttled: pedometer can fire in bursts while walking; skip identical
+          // totals so we don't re-render + persist on every callback.
+          try {
+            subscription = Pedometer.watchStepCount((result) => {
+              if (!mounted) return;
+              const total = baseTodayRef.current + (result?.steps ?? 0);
+              setWeeklySteps((prev) => {
+                const last = prev[prev.length - 1];
+                if (last && last.steps === total) return prev;
+                // Keep the module cache in step so the next mount reseeds fresh.
+                const next = prev.map((d, i) => (i === prev.length - 1 ? { ...d, steps: total } : d));
+                cachedWeek = next;
+                return next;
+              });
             });
-          });
-          setIsLive(true);
-        } catch {
-          // live updates unavailable — history/buckets still shown
-        }
+            setIsLive(true);
+          } catch {
+            // live updates unavailable — history/buckets still shown
+          }
+        } // end fast-path (cachedAvailability !== false)
       } catch {
         if (mounted) {
-          setWeeklySteps(week.map(({ day, date }) => ({ day, date, steps: storedFor(date) })));
+          const days = week.map(({ day, date }) => ({ day, date, steps: storedFor(date) }));
+          cachedWeek = days;
+          setWeeklySteps((prev) => (sameWeek(prev, days) ? prev : days));
         }
       }
     })();
@@ -166,7 +207,8 @@ export function useWeeklySteps() {
 
   const setStepGoal = (goal: number) => {
     const clamped = Math.min(MAX_GOAL, Math.max(MIN_GOAL, Math.round(goal) || STEP_GOAL));
-    setStepGoalState(clamped);
+    cachedGoal = clamped;
+    setStepGoalState((prev) => (prev === clamped ? prev : clamped));
     safeStorage.setItem(GOAL_KEY, String(clamped)).catch(() => {});
   };
 

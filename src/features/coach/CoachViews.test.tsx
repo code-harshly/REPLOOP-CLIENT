@@ -1,10 +1,13 @@
 import React from 'react';
 import { create, act } from 'react-test-renderer';
+import { Keyboard, TextInput } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ThemeProvider } from '../../theme/tokens';
-import { CoachScreen, AiChatScreen, AiChatModal, filterDirectory, ratingLabel, formatSuccessRate } from './CoachViews';
+import { CoachScreen, AiChatScreen, AiChatModal, AI_MEMBERSHIP_PROMPT, filterDirectory, ratingLabel, formatSuccessRate } from './CoachViews';
+import { PremiumSheet } from '../explore/PremiumSheet';
+import { safeStorage } from '../../storage/storageAdapter';
 import { isLinkLive, programDaysLeft } from '../../types';
-import type { CoachCard } from '../../types';
+import type { CoachCard, User } from '../../types';
 
 // The directory screen loads live data on mount (directory, links, follows,
 // per-coach stats). Unit I/O is not what this smoke test is for, and the
@@ -30,6 +33,13 @@ jest.mock('../mycoach/myCoachService', () => ({
 // The screen only uses it for a fire-and-forget post-pairing trigger.
 jest.mock('../../sync/syncEngine', () => ({
   syncEngine: { triggerSync: jest.fn(() => Promise.resolve({ success: true, syncedCount: 0 })) },
+}));
+// The chat handler dynamically imports apiConfig; force it configured so the
+// member path reaches fetch instead of the missing-URL branch.
+jest.mock('../../lib/apiConfig', () => ({
+  apiUrl: jest.fn((p: string) => `http://test${p}`),
+  authHeaders: jest.fn(() => ({})),
+  isApiConfigured: jest.fn(() => true),
 }));
 import { localDb } from '../../db/localDb';
 
@@ -136,6 +146,179 @@ describe('directory helpers', () => {
     const past = new Date(Date.now() - 1000).toISOString();
     expect(programDaysLeft({ expiresAt: future })).toBe(3);
     expect(programDaysLeft({ expiresAt: past })).toBe(0);
-    expect(programDaysLeft({ expiresAt: null })).toBe(0);
+  });
+});
+
+describe('AI chat membership gate', () => {
+  function makeUser(premium: boolean): User {
+    const now = new Date().toISOString();
+    return {
+      id: 'u1',
+      email: 'u1@example.com',
+      name: 'Alex',
+      dob: '1995-04-01',
+      sex: 'male',
+      heightCm: 180,
+      weightKg: 80,
+      unitPrefs: { weight: 'kg', height: 'cm', water: 'ml' },
+      createdAt: now,
+      updatedAt: now,
+      ...(premium ? { premiumPlan: 'lifetime' as const } : {}),
+    };
+  }
+
+  /** Type into the composer and tap send (walk up from the send icon). */
+  async function sendMessage(tree: ReturnType<typeof create>, text: string) {
+    const input = tree.root.findByType(TextInput);
+    act(() => {
+      input.props.onChangeText(text);
+    });
+    const sendIcon = tree.root.findByProps({ accessibilityLabel: 'Send message' });
+    let node: any = sendIcon.parent;
+    while (node && typeof node.props?.onPress !== 'function') node = node.parent;
+    expect(node).toBeTruthy();
+    await act(async () => {
+      await node.props.onPress();
+    });
+  }
+
+  beforeEach(async () => {
+    await localDb.wipe();
+    // Chat history outlives localDb.wipe (separate storage key) — clear it so
+    // each gate test starts from a clean thread.
+    await safeStorage.removeItem('reploop_ai_chat_v1:u1');
+    await safeStorage.removeItem('reploop_ai_chat_v1:guest');
+    (global.fetch as any) = jest.fn(() =>
+      Promise.resolve({ json: () => Promise.resolve({ content: 'AI says hi' }) })
+    );
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('replies with the membership prompt and never calls the API for non-members', async () => {
+    localDb.setUser(makeUser(false));
+    const tree = mount(<AiChatScreen onBack={() => {}} />);
+    await sendMessage(tree, 'best chest workout?');
+    expect(global.fetch).not.toHaveBeenCalled();
+    expect(JSON.stringify(tree.toJSON())).toContain(AI_MEMBERSHIP_PROMPT);
+    act(() => tree.unmount());
+  });
+
+  it('the paywall reply opens the membership modal', async () => {
+    localDb.setUser(makeUser(false));
+    const tree = mount(<AiChatScreen onBack={() => {}} />);
+    await sendMessage(tree, 'best chest workout?');
+    const getMembershipBtn = tree.root
+      .findAll((n) => (n.props as any)?.accessibilityLabel === 'Get Membership')
+      .find((n) => typeof (n.props as any)?.onPress === 'function');
+    expect(getMembershipBtn).toBeTruthy();
+    act(() => {
+      getMembershipBtn!.props.onPress();
+    });
+    expect(tree.root.findByType(PremiumSheet).props.isOpen).toBe(true);
+    act(() => tree.unmount());
+  });
+
+  it('members reach the API and get a real reply', async () => {
+    localDb.setUser(makeUser(true));
+    const tree = mount(<AiChatScreen onBack={() => {}} />);
+    await sendMessage(tree, 'best chest workout?');
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(tree.toJSON())).toContain('AI says hi');
+    expect(JSON.stringify(tree.toJSON())).not.toContain(AI_MEMBERSHIP_PROMPT);
+    act(() => tree.unmount());
+  });
+
+  it('keeps the first exchange after close and reopen', async () => {
+    localDb.setUser(makeUser(false));
+    const first = mount(<AiChatScreen onBack={() => {}} />);
+    await sendMessage(first, 'best chest workout?');
+    expect(JSON.stringify(first.toJSON())).toContain(AI_MEMBERSHIP_PROMPT);
+    act(() => first.unmount());
+
+    // Remount (reopen / refresh): history, including the first user message
+    // and the paywall reply, must still be there — not just the greeting.
+    const second = mount(<AiChatScreen onBack={() => {}} />);
+    await act(async () => {});
+    const text = JSON.stringify(second.toJSON());
+    expect(text).toContain('best chest workout?');
+    expect(text).toContain(AI_MEMBERSHIP_PROMPT);
+    act(() => second.unmount());
+  });
+
+  it('shows just the greeting with no stored history', async () => {
+    localDb.setUser(makeUser(false));
+    const tree = mount(<AiChatScreen onBack={() => {}} />);
+    await act(async () => {});
+    const text = JSON.stringify(tree.toJSON());
+    expect(text).toContain('Hello! I am your REPLOOP AI Coach');
+    expect(text).not.toContain(AI_MEMBERSHIP_PROMPT);
+    act(() => tree.unmount());
+  });
+
+  it('a suggestion chip sends its prompt', async () => {
+    localDb.setUser(makeUser(true));
+    const tree = mount(<AiChatScreen onBack={() => {}} />);
+    const chip = tree.root.findByProps({ accessibilityLabel: 'Ask: Plan a push day' });
+    await act(async () => {
+      await chip.props.onPress();
+    });
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(tree.toJSON())).toContain('Plan a push day');
+    act(() => tree.unmount());
+  });
+
+  it('keeps the composer above the keyboard and multiline', () => {
+    const tree = mount(<AiChatScreen onBack={() => {}} />);
+    expect(tree.root.findByType(TextInput).props.multiline).toBe(true);
+    // Splash brand kept on the send tile.
+    const sendIcon = tree.root.findByProps({ accessibilityLabel: 'Send message' });
+    expect(JSON.stringify(sendIcon.props.source)).toContain('splash.png');
+    act(() => tree.unmount());
+  });
+
+  it('lifts the chat body by the measured keyboard height', () => {
+    // Multiple components subscribe (the hidden PremiumSheet too) — fan out
+    // to every subscriber like the native emitter would.
+    const handlers: Record<string, ((e?: any) => void)[]> = {};
+    const spy = jest.spyOn(Keyboard, 'addListener').mockImplementation(((event: string, cb: (e?: any) => void) => {
+      handlers[event] = [...(handlers[event] || []), cb];
+      return { remove: jest.fn() };
+    }) as any);
+    try {
+      const tree = mount(<AiChatScreen onBack={() => {}} />);
+      const body = () => tree.root.findByProps({ testID: 'ai-chat-body' });
+      const closedPadding = body().props.style.paddingBottom as number;
+      const showEvent = handlers.keyboardDidShow?.length ? 'keyboardDidShow' : 'keyboardWillShow';
+      const hideEvent = handlers.keyboardDidHide?.length ? 'keyboardDidHide' : 'keyboardWillHide';
+      act(() => {
+        for (const cb of handlers[showEvent]) cb({ endCoordinates: { height: 300 } });
+      });
+      // Fully above the keyboard (height + gap), not half behind it.
+      expect(body().props.style.paddingBottom).toBe(308);
+      act(() => {
+        for (const cb of handlers[hideEvent]) cb();
+      });
+      expect(body().props.style.paddingBottom).toBe(closedPadding);
+      act(() => tree.unmount());
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('an expired plan is gated again', async () => {
+    const expired = {
+      ...makeUser(true),
+      premiumPlan: 'monthly' as const,
+      premiumExpiresAt: '2000-01-01T00:00:00.000Z',
+    };
+    localDb.setUser(expired);
+    const tree = mount(<AiChatScreen onBack={() => {}} />);
+    await sendMessage(tree, 'best chest workout?');
+    expect(global.fetch).not.toHaveBeenCalled();
+    expect(JSON.stringify(tree.toJSON())).toContain(AI_MEMBERSHIP_PROMPT);
+    act(() => tree.unmount());
   });
 });

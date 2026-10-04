@@ -212,6 +212,7 @@ interface Props {
   onBack: () => void;
   onComplete: (r: BodyMetricsResult) => void;
   submitting?: boolean;
+  submitError?: string | null;
 }
 
 export const BodyMetricsScreen: React.FC<Props> = ({
@@ -222,6 +223,7 @@ export const BodyMetricsScreen: React.FC<Props> = ({
   onBack,
   onComplete,
   submitting = false,
+  submitError = null,
 }) => {
   const { tokens } = useTheme();
   const { width } = useWindowDimensions();
@@ -269,6 +271,10 @@ export const BodyMetricsScreen: React.FC<Props> = ({
       : clamp(Math.round(weightKg * 2.20462) - LB_MIN, 0, lbValues.length - 1);
 
   const canSubmit = goal !== null && activityLabel !== null && !submitting;
+  const missingFields = [
+    goal === null ? 'a goal' : null,
+    activityLabel === null ? 'an activity level' : null,
+  ].filter((x): x is string => x !== null);
   const narrow = width < 360;
 
   return (
@@ -447,6 +453,16 @@ export const BodyMetricsScreen: React.FC<Props> = ({
           </View>
 
           <View style={styles.footer}>
+            {submitError && (
+              <Text accessibilityRole="alert" style={[styles.submitError, { color: tokens.destructive }]}>
+                {submitError}
+              </Text>
+            )}
+            {!canSubmit && !submitting && !submitError && missingFields.length > 0 && (
+              <Text style={[styles.missingHint, { color: tokens.textSecondary }]}>
+                Select {missingFields.join(' and ')} to continue.
+              </Text>
+            )}
             <Button fullWidth size="lg" disabled={!canSubmit} onPress={() => {
               if (!goal || !activityLabel) return;
               onComplete({
@@ -500,5 +516,7 @@ const styles = StyleSheet.create({
   activityTitle: { fontSize: 14, fontWeight: '700' },
   activityHint: { fontSize: 11, marginTop: 2 },
   dot: { width: 20, height: 20, borderRadius: 10, borderWidth: 1.5 },
-  footer: { paddingTop: SPACING.md },
+  footer: { paddingTop: SPACING.md, gap: SPACING.sm },
+  submitError: { fontSize: 13, fontWeight: '600', textAlign: 'center' },
+  missingHint: { fontSize: 12, fontWeight: '500', textAlign: 'center' },
 });

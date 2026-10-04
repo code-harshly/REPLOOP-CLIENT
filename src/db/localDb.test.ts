@@ -177,6 +177,27 @@ describe('applyPullRows merge rules', () => {
     expect(localDb.getSessions().find((s) => s.id === 's1')?.name).toBe('Newer');
   });
 
+  // Fail closed: a row with no timestamp (e.g. legacy server data) must
+  // never clobber local state, no matter how stale or fresh it looks.
+  it('ignores an undated session row rather than clobbering local work', () => {
+    localDb.upsertSession(makeSession('s1', 'u1', { name: 'Local' }));
+    const { updatedAt: _dropped, ...undated } = makeSession('s1', 'u1', { name: 'Undated' });
+    localDb.applyPullRows([
+      { entity: 'session', data: undated, serverSeq: 2, deletedAt: null },
+    ]);
+    expect(localDb.getSessions().find((s) => s.id === 's1')?.name).toBe('Local');
+  });
+
+  it('ignores an undated set row rather than clobbering local work', () => {
+    localDb.upsertSession(makeSession('s1', 'u1'));
+    localDb.upsertSet(makeSet('set1', 's1', { weightKg: 100 }));
+    const { updatedAt: _droppedSet, ...undatedSet } = makeSet('set1', 's1', { weightKg: 60 });
+    localDb.applyPullRows([
+      { entity: 'set', data: undatedSet, serverSeq: 2, deletedAt: null },
+    ]);
+    expect(localDb.getSets('s1').find((s) => s.id === 'set1')?.weightKg).toBe(100);
+  });
+
   it('soft-deletes and hides the row from getters', () => {
     localDb.upsertSession(makeSession('s1', 'u1'));
     localDb.applyPullRows([
@@ -343,7 +364,7 @@ describe('per-account isolation', () => {
   });
 
   // Editing a starter template used to mutate the shared module-level constant,
-  // so the next account on the same process inherited the previous edits.
+  // so the next account on this process inherited the previous edits.
   it('does not let one account edit another account starter templates', async () => {
     await localDb.switchUser('u1');
     localDb.setUser(makeUser('u1', 'Alex'));
@@ -353,6 +374,49 @@ describe('per-account isolation', () => {
 
     await localDb.switchUser('u2');
     expect(localDb.getTemplates().map((t) => t.name)).not.toContain("Alex's Custom Split");
+  });
+});
+
+describe('explore source backfill', () => {
+  function makeTemplate(id: string, name: string, overrides: Record<string, unknown> = {}) {
+    const now = new Date().toISOString();
+    return {
+      id,
+      userId: 'u1',
+      name,
+      sortOrder: 0,
+      exercises: [],
+      createdAt: now,
+      updatedAt: now,
+      ...overrides,
+    } as Parameters<typeof localDb.upsertTemplate>[0];
+  }
+
+  it('stamps legacy copies by exact name match and skips the rest', async () => {
+    await localDb.switchUser('u1');
+    localDb.setUser(makeUser('u1', 'Alex'));
+    localDb.upsertTemplate(makeTemplate('legacy_1', 'Push Power'));
+    localDb.upsertTemplate(makeTemplate('renamed_1', 'My Renamed Copy'));
+    localDb.upsertTemplate(makeTemplate('stamped_1', 'Push Power', { sourceExploreId: 'explore_other' }));
+    await localDb.flush();
+
+    const stamped = localDb.backfillTemplateSources([
+      { id: 'explore_push_power', name: 'Push Power' },
+    ]);
+    expect(stamped).toBe(1);
+    expect(localDb.getTemplates().find((t) => t.id === 'legacy_1')?.sourceExploreId).toBe(
+      'explore_push_power',
+    );
+    // Renamed copies are never mislabeled; already-stamped rows are untouched.
+    expect(localDb.getTemplates().find((t) => t.id === 'renamed_1')?.sourceExploreId).toBeUndefined();
+    expect(localDb.getTemplates().find((t) => t.id === 'stamped_1')?.sourceExploreId).toBe(
+      'explore_other',
+    );
+    await localDb.flush();
+    const persisted = await readPersisted('u1');
+    expect(
+      persisted.templates.find((t: { id: string }) => t.id === 'legacy_1')?.sourceExploreId,
+    ).toBe('explore_push_power');
   });
 });
 
@@ -629,5 +693,60 @@ describe('body measurements (coach weight graph)', () => {
     ]);
     expect(localDb.getBodyMeasurements()[0].weightKg).toBe(80);
     expect(localDb.getUser()?.weightKg).toBe(80);
+  });
+
+  // Regression: an undated 80 kg server row (e.g. legacy signup data) must
+  // never push the profile back to the 80 default after the athlete logs a
+  // new weight — this used to apply unconditionally and re-seed 80 everywhere.
+  it('an undated pulled user row leaves a newer logged weight alone', () => {
+    localDb.setUser({ ...makeUser('u1', 'Alex'), weightKg: 85 });
+    const { updatedAt: _droppedUser, ...undated } = { ...makeUser('u1', 'Alex'), weightKg: 80 };
+    localDb.applyPullRows([
+      { entity: 'user', data: undated, serverSeq: 3, deletedAt: null },
+    ]);
+    expect(localDb.getUser()?.weightKg).toBe(85);
+    expect(localDb.getBodyMeasurements()[0].weightKg).toBe(85);
+  });
+
+  it('an undated pulled today-point leaves the profile alone', () => {
+    localDb.setUser({ ...makeUser('u1', 'Alex'), weightKg: 85 });
+    const local = localDb.getBodyMeasurements()[0];
+    const { updatedAt: _droppedPoint, ...undated } = { ...local, weightKg: 80 };
+    localDb.applyPullRows([
+      { entity: 'bodyMeasurement', data: undated, serverSeq: 3, deletedAt: null },
+    ]);
+    expect(localDb.getBodyMeasurements()[0].weightKg).toBe(85);
+    expect(localDb.getUser()?.weightKg).toBe(85);
+  });
+
+  // Re-login restore: logout wipes the device store, so the cloud profile
+  // must be adoptable into the empty store instead of forcing callers to
+  // fabricate 80/178 placeholder defaults.
+  it('adopts a pulled user row when the local store has no user', () => {
+    expect(localDb.getUser()).toBeNull();
+    const cloud = { ...makeUser('u1', 'Alex'), weightKg: 85, heightCm: 182 };
+    localDb.applyPullRows([
+      { entity: 'user', data: cloud, serverSeq: 9, deletedAt: null },
+    ]);
+    expect(localDb.getUser()?.weightKg).toBe(85);
+    expect(localDb.getUser()?.heightCm).toBe(182);
+    expect(localDb.getUser()?.name).toBe('Alex');
+  });
+
+  it('ignores a malformed pulled user row when the store has no user', () => {
+    expect(localDb.getUser()).toBeNull();
+    localDb.applyPullRows([
+      { entity: 'user', data: { id: 'u1', weightKg: 0, heightCm: 0 }, serverSeq: 9, deletedAt: null },
+    ]);
+    expect(localDb.getUser()).toBeNull();
+  });
+
+  it('never adopts a pulled user row over an existing profile', () => {
+    localDb.setUser({ ...makeUser('u1', 'Alex'), weightKg: 85 });
+    localDb.applyPullRows([
+      { entity: 'user', data: { ...makeUser('u1', 'Alex'), weightKg: 90, updatedAt: '2999-01-01T00:00:00.000Z' }, serverSeq: 9, deletedAt: null },
+    ]);
+    // Newer row still wins through the normal last-write-wins path.
+    expect(localDb.getUser()?.weightKg).toBe(90);
   });
 });

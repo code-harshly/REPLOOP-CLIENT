@@ -40,7 +40,7 @@ export function validateDob(
     return { ok: false, error: 'Please enter your date of birth.' };
   }
   if (!DOB_PATTERN.test(value)) {
-    return { ok: false, error: 'Please enter your date of birth as YYYY-MM-DD.' };
+    return { ok: false, error: 'Please enter your date of birth as DD-MM-YYYY.' };
   }
   const [y, m, d] = value.split('-').map(Number);
   const birth = new Date(y, m - 1, d);

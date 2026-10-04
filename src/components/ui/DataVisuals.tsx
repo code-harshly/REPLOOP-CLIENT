@@ -11,6 +11,8 @@ export const ProgressRing: React.FC<{
   sublabel?: string;
   color?: string;
   onPress?: () => void;
+  /** Override for the center label font size (defaults to 22, scales down for small rings). */
+  labelSize?: number;
 }> = ({
   size = 140,
   strokeWidth = 10,
@@ -19,6 +21,7 @@ export const ProgressRing: React.FC<{
   sublabel,
   color,
   onPress,
+  labelSize,
 }) => {
   const { tokens } = useTheme();
 
@@ -57,7 +60,10 @@ export const ProgressRing: React.FC<{
       {/* Center content */}
       <View style={styles.ringCenter}>
         {label ? (
-          <Text style={[styles.ringLabel, { color: tokens.textPrimary }]}>
+          <Text
+            style={[styles.ringLabel, { color: tokens.textPrimary, fontSize: labelSize ?? 22 }]}
+            numberOfLines={1}
+          >
             {label}
           </Text>
         ) : null}

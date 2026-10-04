@@ -23,6 +23,7 @@ import {
   ArrowLeftRight,
   Check,
   Dumbbell,
+  Trash2,
   Trophy,
 } from 'lucide-react-native';
 
@@ -36,6 +37,30 @@ interface ActiveWorkoutViewProps {
   onMinimize: () => void;
   elapsedSeconds: number;
 }
+
+const SET_TYPE_OPTIONS: { value: SetType; label: string }[] = [
+  { value: 'working', label: 'Working set' },
+  { value: 'warmup', label: 'Warmup set' },
+  { value: 'failure', label: 'Failure set' },
+  { value: 'dropset', label: 'Drop set' },
+];
+
+/**
+ * Fixed label hues for special set types, chosen to read on both light and
+ * dark rows (the theme has no amber/blue tokens). Failure reuses the
+ * theme-aware destructive red; working follows primary text.
+ */
+const SET_TYPE_FIXED_COLORS: Partial<Record<SetType, string>> = {
+  warmup: '#EAB308',
+  dropset: '#3B82F6',
+};
+
+/**
+ * Primary action blue for workout CTAs (Finish, Add Set, rest timer).
+ * Blue-600 with white text stays legible in both themes; rows stay neutral.
+ */
+const ACTION_BLUE = '#2563EB';
+const ON_ACTION_BLUE = '#FFFFFF';
 
 export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
   session,
@@ -77,6 +102,10 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
   // 3-dots exercise menu state
   const [activeMenuExId, setActiveMenuExId] = useState<string | null>(null);
 
+  // Set options popup state (opened by tapping a set number)
+  const [setMenuSetId, setSetMenuSetId] = useState<string | null>(null);
+  const [setDeleteConfirmId, setSetDeleteConfirmId] = useState<string | null>(null);
+
   // Rest timer setting modal per exercise
   const [editingRestTimerExId, setEditingRestTimerExId] = useState<string | null>(null);
 
@@ -84,6 +113,11 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
   const currentSets = useMemo(() => {
     return allSets.filter((s) => s.sessionId === session.id);
   }, [allSets, session.id]);
+
+  const setTypeColor = (type: SetType): string => {
+    if (type === 'failure') return tokens.destructive;
+    return SET_TYPE_FIXED_COLORS[type] ?? tokens.textPrimary;
+  };
 
   // Distinct exercise IDs in this session
   const activeExerciseIds = useMemo(() => {
@@ -275,6 +309,35 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
     setActiveMenuExId(null);
   };
 
+  const handleRemoveSet = (setId: string) => {
+    localDb.deleteSet(setId);
+    setSetDeleteConfirmId(null);
+    setSetMenuSetId(null);
+  };
+
+  // Set options popup: resolve the target set plus its display position and
+  // exercise name. Position is positional (same as the rendered number), so
+  // deletions never leave visual gaps.
+  const menuSet = setMenuSetId ? currentSets.find((s) => s.id === setMenuSetId) ?? null : null;
+  const menuSetPosition = menuSet
+    ? currentSets
+        .filter((s) => s.exerciseId === menuSet.exerciseId)
+        .sort((a, b) => a.setIndex - b.setIndex)
+        .findIndex((s) => s.id === menuSet.id) + 1
+    : 0;
+  const menuSetExerciseName = menuSet
+    ? EXERCISE_LIBRARY.find((e) => e.id === menuSet.exerciseId)?.name ?? 'Exercise'
+    : '';
+  const deleteTargetSet = setDeleteConfirmId
+    ? currentSets.find((s) => s.id === setDeleteConfirmId) ?? null
+    : null;
+  const deleteTargetPosition = deleteTargetSet
+    ? currentSets
+        .filter((s) => s.exerciseId === deleteTargetSet.exerciseId)
+        .sort((a, b) => a.setIndex - b.setIndex)
+        .findIndex((s) => s.id === deleteTargetSet.id) + 1
+    : 0;
+
   const handleSetExerciseRest = (exerciseId: string, seconds: number) => {
     setRestDurations((prev) => ({ ...prev, [exerciseId]: seconds }));
     setEditingRestTimerExId(null);
@@ -354,17 +417,17 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
             }}
             style={[
               styles.restTimerToggle,
-              { backgroundColor: isRestTimerActive ? tokens.accent : tokens.surfaceElevated }
+              { backgroundColor: isRestTimerActive ? ACTION_BLUE : tokens.surfaceElevated }
             ]}
           >
-            <Clock size={20} color={isRestTimerActive ? tokens.onAccent : tokens.textPrimary} />
+            <Clock size={20} color={isRestTimerActive ? ON_ACTION_BLUE : tokens.textPrimary} />
           </Pressable>
 
           <Pressable
             onPress={() => setShowFinishSummary(true)}
-            style={[styles.finishButton, { backgroundColor: tokens.accent }]}
+            style={[styles.finishButton, { backgroundColor: ACTION_BLUE }]}
           >
-            <Text style={[styles.finishButtonText, { color: tokens.onAccent }]}>Finish</Text>
+            <Text style={[styles.finishButtonText, { color: ON_ACTION_BLUE }]}>Finish</Text>
           </Pressable>
         </View>
       </View>
@@ -482,8 +545,8 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
 
                 {/* Rest Timer Toggle */}
                 <Pressable onPress={() => setEditingRestTimerExId(exId)} style={styles.restTimerIndicator}>
-                  <Clock size={14} color={tokens.accent} />
-                  <Text style={[styles.restTimerText, { color: tokens.accent }]}>Rest: {formatDurationCol(currentRestSec)}</Text>
+                  <Clock size={14} color={ACTION_BLUE} />
+                  <Text style={[styles.restTimerText, { color: ACTION_BLUE }]}>Rest: {formatDurationCol(currentRestSec)}</Text>
                 </Pressable>
 
                 {/* Table Header */}
@@ -519,15 +582,13 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                           }
                         ]}
                       >
-                        <Pressable
-                          onPress={() => {
-                            const nextTypes: SetType[] = ['working', 'warmup', 'dropset', 'failure'];
-                            const currIdx = nextTypes.indexOf(st.type);
-                            handleUpdateSet(st.id, { type: nextTypes[(currIdx + 1) % nextTypes.length] });
-                          }}
+                      <Pressable
+                          onPress={() => setSetMenuSetId(st.id)}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Set options for set ${sIdx + 1}`}
                           style={styles.setTypeBox}
                         >
-                          <Text style={[styles.setTypeText, { color: st.type === 'working' ? tokens.textPrimary : tokens.accent }]}>
+                          <Text style={[styles.setTypeText, { color: setTypeColor(st.type) }]}>
                             {st.type === 'warmup' ? 'W' : st.type === 'dropset' ? 'D' : st.type === 'failure' ? 'F' : sIdx + 1}
                           </Text>
                         </Pressable>
@@ -558,7 +619,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                             styles.setCheck,
                             {
                               backgroundColor: isCompleted ? tokens.success : tokens.surface,
-                              borderColor: tokens.border,
+                              borderColor: isCompleted ? tokens.success : ACTION_BLUE,
                             }
                           ]}
                         >
@@ -572,10 +633,10 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                 {/* Add Set Button */}
                 <Pressable
                   onPress={() => handleAddSet(exId)}
-                  style={[styles.addSetRow, { backgroundColor: tokens.surfaceElevated, borderColor: tokens.border }]}
+                  style={[styles.addSetRow, { backgroundColor: tokens.surfaceElevated, borderColor: ACTION_BLUE }]}
                 >
-                  <Plus size={16} color={tokens.textPrimary} />
-                  <Text style={[styles.addSetText, { color: tokens.textPrimary }]}>Add Set</Text>
+                  <Plus size={16} color={ACTION_BLUE} />
+                  <Text style={[styles.addSetText, { color: ACTION_BLUE }]}>Add Set</Text>
                 </Pressable>
               </View>
             );
@@ -603,17 +664,17 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
           <View style={[styles.restCard, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
             <View style={styles.restTop}>
               <Pressable onPress={() => adjustRestTimer(-15)} style={[styles.restAdjust, { backgroundColor: tokens.surfaceElevated, borderColor: tokens.border, borderWidth: 1 }]}>
-                <Text style={[styles.restAdjustText, { color: tokens.accent }]}>-15</Text>
+                <Text style={[styles.restAdjustText, { color: ACTION_BLUE }]}>-15</Text>
               </Pressable>
 
               <Text style={[styles.restTime, { color: tokens.textPrimary }]}>{formatRestMMSS(restRemainingSeconds)}</Text>
 
               <Pressable onPress={() => adjustRestTimer(15)} style={[styles.restAdjust, { backgroundColor: tokens.surfaceElevated, borderColor: tokens.border, borderWidth: 1 }]}>
-                <Text style={[styles.restAdjustText, { color: tokens.accent }]}>+15</Text>
+                <Text style={[styles.restAdjustText, { color: ACTION_BLUE }]}>+15</Text>
               </Pressable>
 
-              <Pressable onPress={skipRestTimer} style={[styles.restSkip, { backgroundColor: tokens.accent }]}>
-                <Text style={[styles.restSkipText, { color: tokens.onAccent }]}>Skip</Text>
+              <Pressable onPress={skipRestTimer} style={[styles.restSkip, { backgroundColor: ACTION_BLUE }]}>
+                <Text style={[styles.restSkipText, { color: ON_ACTION_BLUE }]}>Skip</Text>
               </Pressable>
             </View>
 
@@ -622,7 +683,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                 style={[
                   styles.restProgressFill,
                   {
-                    backgroundColor: tokens.accent,
+                    backgroundColor: ACTION_BLUE,
                     width: `${restTotalSeconds > 0 ? (restRemainingSeconds / restTotalSeconds) * 100 : 0}%`,
                   }
                 ]}
@@ -655,10 +716,10 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
               onPress={() => handleSetExerciseRest(editingRestTimerExId!, sec)}
               style={[
                 styles.restOption,
-                { backgroundColor: (restDurations[editingRestTimerExId!] || 120) === sec ? tokens.accent : tokens.surfaceElevated }
+                { backgroundColor: (restDurations[editingRestTimerExId!] || 120) === sec ? ACTION_BLUE : tokens.surfaceElevated }
               ]}
             >
-              <Text style={[styles.restOptionText, { color: (restDurations[editingRestTimerExId!] || 120) === sec ? '#FFF' : tokens.textPrimary }]}>
+              <Text style={[styles.restOptionText, { color: (restDurations[editingRestTimerExId!] || 120) === sec ? ON_ACTION_BLUE : tokens.textPrimary }]}>
                 {formatDurationCol(sec)}
               </Text>
             </Pressable>
@@ -708,6 +769,70 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
           </View>
         </View>
       </Dialog>
+
+      {/* Set Options Sheet (opened by tapping a set number) */}
+      <BottomSheet
+        isOpen={menuSet !== null}
+        onClose={() => setSetMenuSetId(null)}
+        size="sm"
+        title={menuSet ? `Set ${menuSetPosition}` : 'Set options'}
+        subtitle={menuSet ? menuSetExerciseName : undefined}
+      >
+        {menuSet && (
+          <View>
+            {SET_TYPE_OPTIONS.map((opt) => {
+              const selected = menuSet.type === opt.value;
+              return (
+                <Pressable
+                  key={opt.value}
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected }}
+                  onPress={() => {
+                    handleUpdateSet(menuSet.id, { type: opt.value });
+                    setSetMenuSetId(null);
+                  }}
+                  style={[styles.menuItem, { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }]}
+                >
+                  <Text style={[styles.menuItemText, { color: tokens.textPrimary }]}>
+                    {opt.label}
+                  </Text>
+                  {selected && <Check size={16} color={tokens.accent} />}
+                </Pressable>
+              );
+            })}
+            <View style={[styles.menuDivider, { backgroundColor: tokens.border }]} />
+            <Pressable
+              style={[styles.menuItem, { flexDirection: 'row', alignItems: 'center', gap: 10 }]}
+              accessibilityRole="button"
+              accessibilityLabel={`Remove set ${menuSetPosition}`}
+              onPress={() => {
+                setSetMenuSetId(null);
+                setSetDeleteConfirmId(menuSet.id);
+              }}
+            >
+              <Trash2 size={16} color={tokens.destructive} />
+              <Text style={[styles.menuItemText, { color: tokens.destructive }]}>Remove set</Text>
+            </Pressable>
+          </View>
+        )}
+      </BottomSheet>
+
+      {/* Remove Set Confirmation */}
+      <Dialog
+        isOpen={deleteTargetSet !== null}
+        onClose={() => setSetDeleteConfirmId(null)}
+        title="Remove set?"
+        description={
+          deleteTargetSet
+            ? `Set ${deleteTargetPosition} will be removed from this workout. Logged history stays untouched.`
+            : undefined
+        }
+        confirmText="Remove"
+        confirmVariant="destructive"
+        onConfirm={() => {
+          if (deleteTargetSet) handleRemoveSet(deleteTargetSet.id);
+        }}
+      />
     </View>
   );
 };

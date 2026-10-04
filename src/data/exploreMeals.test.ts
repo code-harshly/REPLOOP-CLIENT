@@ -36,6 +36,13 @@ describe('exploreMeals', () => {
     }
   });
 
+  it('ships tag and prep-time metadata for cards', () => {
+    for (const m of EXPLORE_MEALS) {
+      expect(m.tag?.trim().length).toBeGreaterThan(0);
+      expect(m.minutes).toBeGreaterThan(0);
+    }
+  });
+
   it('hits the promised demo numbers', () => {
     const byId = Object.fromEntries(EXPLORE_MEALS.map((m) => [m.id, mealTotals(m)]));
     // 40g protein under 500 kcal.

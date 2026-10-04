@@ -64,6 +64,8 @@ export const DietScreen: React.FC<DietScreenProps> = ({ onOpenAddFood, onOpenExp
   const [showCustomFoodModal, setShowCustomFoodModal] = useState(false);
   const [showWaterEditDialog, setShowWaterEditDialog] = useState(false);
   const [waterEditInput, setWaterEditInput] = useState('0');
+  const [targetsError, setTargetsError] = useState<string | null>(null);
+  const [targetsRetrying, setTargetsRetrying] = useState(false);
 
   // Ring display mode: 'remaining' vs 'consumed'
   const [ringDisplayMode, setRingDisplayMode] = useState<'remaining' | 'consumed'>('remaining');
@@ -161,8 +163,27 @@ export const DietScreen: React.FC<DietScreenProps> = ({ onOpenAddFood, onOpenExp
   const targetProtein = dietProfile?.proteinG || 160;
   const targetCarbs = dietProfile?.carbsG || 240;
   const targetFat = dietProfile?.fatG || 65;
+  const targetsEstimated = dietProfile == null;
 
   const kcalRemaining = targetKcal - dailyTotals.kcal;
+  const kcalOver = dailyTotals.kcal - targetKcal;
+  const isKcalOver = kcalOver > 0;
+
+  const retryTargets = async () => {
+    setTargetsRetrying(true);
+    setTargetsError(null);
+    try {
+      await ensureDietProfile();
+      refreshDietData();
+      if (!localDb.getDietProfile()) {
+        setTargetsError('Still no targets — set them manually below.');
+      }
+    } catch {
+      setTargetsError('Could not calculate targets. Check your connection and retry.');
+    } finally {
+      setTargetsRetrying(false);
+    }
+  };
 
   return (
     <Screen>
@@ -220,6 +241,26 @@ export const DietScreen: React.FC<DietScreenProps> = ({ onOpenAddFood, onOpenExp
         </View>
 
         {/* 1. Large Central Calorie Ring */}
+        {targetsEstimated && (
+          <Card style={styles.targetsNoticeCard}>
+            <Text style={[styles.targetsNoticeText, { color: tokens.textSecondary }]}>
+              {targetsError ?? 'Targets aren’t set yet — showing estimates.'}
+            </Text>
+            <View style={styles.targetsNoticeActions}>
+              <Button
+                size="sm"
+                variant="secondary"
+                onPress={() => void retryTargets()}
+                disabled={targetsRetrying}
+              >
+                {targetsRetrying ? 'Retrying…' : 'Retry'}
+              </Button>
+              <Button size="sm" variant="secondary" onPress={() => setShowOnboarding(true)}>
+                Set targets
+              </Button>
+            </View>
+          </Card>
+        )}
         <Card style={styles.energyCard}>
           <Text style={[styles.energyLabel, { color: tokens.textSecondary }]}>
             Energy Balance
@@ -231,11 +272,15 @@ export const DietScreen: React.FC<DietScreenProps> = ({ onOpenAddFood, onOpenExp
             progress={dailyTotals.kcal / (targetKcal || 1)}
             label={
               ringDisplayMode === 'remaining'
-                ? `${Math.round(kcalRemaining)}`
+                ? `${isKcalOver ? '+' : ''}${Math.round(isKcalOver ? kcalOver : kcalRemaining)}`
                 : `${Math.round(dailyTotals.kcal)}`
             }
-            sublabel={ringDisplayMode === 'remaining' ? 'Kcal Left' : 'Kcal Consumed'}
-            color="#EC4899"
+            sublabel={
+              ringDisplayMode === 'remaining'
+                ? isKcalOver ? 'Kcal Over' : 'Kcal Left'
+                : 'Kcal Consumed'
+            }
+            color={isKcalOver ? tokens.destructive : '#EC4899'}
             onPress={() =>
               setRingDisplayMode(ringDisplayMode === 'remaining' ? 'consumed' : 'remaining')
             }
@@ -427,7 +472,7 @@ export const DietScreen: React.FC<DietScreenProps> = ({ onOpenAddFood, onOpenExp
                   </View>
                 </View>
 
-                {slotLogs.length > 0 && (
+                {slotLogs.length > 0 ? (
                   <View style={[styles.slotItems, { borderTopColor: tokens.border }]}>
                     {slotLogs.map((log) => (
                       <View
@@ -466,7 +511,22 @@ export const DietScreen: React.FC<DietScreenProps> = ({ onOpenAddFood, onOpenExp
                       </View>
                     ))}
                   </View>
-                )}
+                ) : canEdit ? (
+                  <Pressable
+                    onPress={() => onOpenAddFood(slot.id as MealSlot, selectedDate)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Log food for ${slot.label}`}
+                    style={({ pressed }) => [
+                      styles.slotEmptyCta,
+                      { borderColor: tokens.border, opacity: pressed ? 0.7 : 1 },
+                    ]}
+                  >
+                    <Plus size={14} color={tokens.textSecondary} />
+                    <Text style={[styles.slotEmptyCtaText, { color: tokens.textSecondary }]}>
+                      Log your first item
+                    </Text>
+                  </Pressable>
+                ) : null}
               </Card>
             );
           })}
@@ -549,6 +609,20 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingVertical: SPACING.xl,
     borderRadius: BORDER_RADIUS.lg,
+  },
+  targetsNoticeCard: {
+    gap: SPACING.sm,
+    borderRadius: BORDER_RADIUS.lg,
+    alignItems: 'center',
+  },
+  targetsNoticeText: {
+    fontSize: 12,
+    fontWeight: '600',
+    textAlign: 'center',
+  },
+  targetsNoticeActions: {
+    flexDirection: 'row',
+    gap: 8,
   },
   energyLabel: {
     fontSize: 10,
@@ -683,6 +757,20 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     paddingTop: SPACING.elementGap,
     gap: SPACING.sm,
+  },
+  slotEmptyCta: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderRadius: BORDER_RADIUS.md,
+    paddingVertical: 12,
+  },
+  slotEmptyCtaText: {
+    fontSize: 13,
+    fontWeight: '600',
   },
   foodRow: {
     padding: SPACING.elementGap,

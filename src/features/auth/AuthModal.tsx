@@ -6,9 +6,9 @@ import { useTheme } from '../../theme/tokens';
 import { localDb, generateId } from '../../db/localDb';
 import { User, ConsentRecord } from '../../types';
 import { Dialog } from '../../components/ui/Modals';
-import { Button, Input, NumberInput, SegmentedControl } from '../../components/ui/BasicComponents';
-import { validateBodyMetrics, validateDob, MINIMUM_APP_AGE } from '../../lib/calc';
-import { ShieldAlert, CheckSquare, Square } from 'lucide-react-native';
+import { Button, Input, SegmentedControl, GlassSwitch, DobInput } from '../../components/ui/BasicComponents';
+import { validateDob, MINIMUM_APP_AGE } from '../../lib/calc';
+import { ShieldAlert } from 'lucide-react-native';
 import { signInWithEmail, signUpWithEmail, toLocalUser, syncProfileToCloud, AuthError } from './authService';
 import { syncEngine } from '../../sync/syncEngine';
 
@@ -26,12 +26,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
   const [password, setPassword] = useState('');
 
   // Collected at signup rather than seeded with placeholders: the age gate
-  // needs a real DOB, and Mifflin-St Jeor needs real height/weight/sex, or the
-  // athlete's first macro targets are computed from someone else's body.
+  // needs a real DOB. Height/weight stay in the onboarding metrics step —
+  // toLocalUser defaults (178cm/80kg) cover the gap until onboarding saves
+  // the real values and rebuilds macro targets.
   const [dob, setDob] = useState('');
   const [sex, setSex] = useState<'male' | 'female'>('male');
-  const [heightCm, setHeightCm] = useState(178);
-  const [weightKg, setWeightKg] = useState(80);
 
   // Consents
   const [consentTerms, setConsentTerms] = useState(false);
@@ -50,7 +49,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
   const insets = useSafeAreaInsets();
   const topPad = Platform.OS === 'ios' ? Math.max(insets.top, 59) : Math.max(insets.top, 8);
 
-  // The sign-in form is short, so the brand can be large. Sign-up packs six
+  // The sign-in form is short, so the brand can be large. Sign-up packs four
   // fields plus three consent rows, and the mark steps down so everything still
   // lands on one screen.
   const markSize = mode === 'signup' ? 88 : 120;
@@ -79,11 +78,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
         setError(dobCheck.error);
         return;
       }
-      const metrics = validateBodyMetrics(heightCm, weightKg);
-      if (!metrics.ok) {
-        setError(metrics.error);
-        return;
-      }
       if (!consentTerms || !consentDataProcessing) {
         setError('Please accept terms and data processing.');
         return;
@@ -105,8 +99,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
           name: name.trim(),
           dob: dob.trim(),
           sex,
-          heightCm,
-          weightKg,
           dobSet: true,
           sexSet: true,
         });
@@ -126,12 +118,25 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
       } else {
         const session = await signInWithEmail(email, password);
         await localDb.switchUser(session.supabaseUserId);
+        // Logout wipes the device store, so a returning athlete often has no
+        // local user here. Pull FIRST so the cloud profile (adopted into the
+        // empty store by applyPullRows) wins — fabricating 80/178 defaults
+        // before the pull would both show the wrong weight and poison the
+        // cloud mirror via the syncProfileToCloud call below.
+        // Best-effort: a failed pull falls through to the placeholder path.
+        try {
+          await syncEngine.triggerSync('post_auth_pull');
+        } catch { /* fall through to placeholder defaults */ }
         const existing = localDb.getUser();
-        const user: User = existing && existing.id === session.supabaseUserId
-          ? existing
-          : toLocalUser(session, { name: email.split('@')[0] });
-        localDb.setUser(user);
-        // Pull cloud history down (previous workouts/diet) right after login.
+        let user: User;
+        if (existing && existing.id === session.supabaseUserId) {
+          user = existing;
+        } else {
+          user = toLocalUser(session, { name: email.split('@')[0] });
+          localDb.setUser(user);
+        }
+        // Mirror profile to cloud + push any pending local changes now that
+        // we're online with a live session.
         syncProfileToCloud(user).catch(() => {});
         syncEngine.triggerSync('post_auth').catch(() => {});
         onSuccess(user);
@@ -206,20 +211,18 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
                   label="Full Name"
                   value={name}
                   onChange={setName}
-                  placeholder="Alex Mercer"
                   style={styles.field}
                 />
               ) : null}
 
               <View style={styles.row}>
                 <View style={[styles.col, { flex: 1.4 }]}>
-                  <Input
-                    label="Email"
-                    value={email}
-                    onChange={setEmail}
-                    placeholder="alex@example.com"
-                    style={styles.field}
-                  />
+                    <Input
+                      label="Email"
+                      value={email}
+                      onChange={setEmail}
+                      style={styles.field}
+                    />
                 </View>
                 <View style={styles.col}>
                   <Input
@@ -237,11 +240,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
                 <>
                   <View style={styles.row}>
                     <View style={styles.col}>
-                      <Input
-                        label="Date of Birth"
+                      <DobInput
                         value={dob}
                         onChange={setDob}
-                        placeholder="YYYY-MM-DD"
                         style={styles.field}
                       />
                     </View>
@@ -260,33 +261,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
                     </View>
                   </View>
 
-                  <View style={styles.row}>
-                    <View style={styles.col}>
-                      <NumberInput
-                        label="Height (cm)"
-                        value={heightCm}
-                        onChange={setHeightCm}
-                        step={1}
-                        min={100}
-                        max={250}
-                        style={styles.field}
-                      />
-                    </View>
-                    <View style={styles.col}>
-                      <NumberInput
-                        label="Weight (kg)"
-                        value={weightKg}
-                        onChange={setWeightKg}
-                        step={0.5}
-                        min={25}
-                        max={300}
-                        style={styles.field}
-                      />
-                    </View>
-                  </View>
-
                   <Text style={[styles.hint, { color: tokens.textSecondary }]}>
-                    {`${MINIMUM_APP_AGE}+ only. These details set your calorie and macro targets.`}
+                    {`${MINIMUM_APP_AGE}+ only. Height and weight are collected next, during onboarding, to set your calorie and macro targets.`}
                   </Text>
 
                   <View style={styles.consents}>
@@ -358,8 +334,8 @@ const ConsentRow: React.FC<{ checked: boolean; onToggle: () => void; label: stri
   const { tokens } = useTheme();
   return (
     <Pressable onPress={onToggle} style={styles.consentRow}>
-      {checked ? <CheckSquare size={18} color={tokens.accent} /> : <Square size={18} color={tokens.border} />}
       <Text style={[styles.consentText, { color: tokens.textSecondary }]}>{label}</Text>
+      <GlassSwitch value={checked} onChange={onToggle} accessibilityLabel={label} />
     </Pressable>
   );
 };
@@ -367,10 +343,10 @@ const ConsentRow: React.FC<{ checked: boolean; onToggle: () => void; label: stri
 /**
  * Height budget, measured from these values:
  *   sign-in  ~430pt — fits every phone, including a 667pt iPhone SE
- *   sign-up  ~705pt — fits iPhone 11 and newer, and typical Android
+ *   sign-up  ~640pt — fits iPhone 11 and newer, and typical Android
  *
  * The mark is sized from the mode: sign-in is sparse enough to carry it large,
- * sign-up packs 6 fields plus 3 consent rows so it steps down. Sign-up still
+ * sign-up packs 4 fields plus 3 consent rows so it steps down. Sign-up still
  * scrolls on SE-class devices, where the brand and the form cannot both fit in
  * 613pt. The ScrollView is also what keeps the form reachable with the keyboard
  * up.

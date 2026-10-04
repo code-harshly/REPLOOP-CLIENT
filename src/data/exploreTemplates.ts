@@ -28,6 +28,8 @@ export interface ExploreExercise {
   note?: string | null;
 }
 
+export type ExploreLevel = 'Beginner' | 'Intermediate' | 'Advanced';
+
 export interface ExploreTemplate {
   id: string;
   pack: ExplorePack;
@@ -35,6 +37,11 @@ export interface ExploreTemplate {
   name: string;
   notes?: string;
   exercises: ExploreExercise[];
+  level?: ExploreLevel;
+  /** Estimated duration in minutes. */
+  minutes?: number;
+  /** Training goal shown as a chip (Strength / Hypertrophy / Conditioning). */
+  goal?: string;
 }
 
 const ex = (
@@ -52,6 +59,9 @@ export const EXPLORE_TEMPLATES: ExploreTemplate[] = [
     premium: true,
     name: 'Golden Era: Chest & Back',
     notes: 'Arnold Split · Day 1. Supersets rest 60–90s between rounds.',
+    level: 'Advanced',
+    minutes: 65,
+    goal: 'Hypertrophy',
     exercises: [
       ex('ex_bb_bench', 4, 9, 'Superset 1A · Target 8–10'),
       ex('ex_wide_grip_pullup', 4, null, 'Superset 1B · To failure'),
@@ -66,6 +76,9 @@ export const EXPLORE_TEMPLATES: ExploreTemplate[] = [
     premium: true,
     name: 'Golden Era: Shoulders & Arms',
     notes: 'Arnold Split · Day 2. Strict form on laterals and curls.',
+    level: 'Advanced',
+    minutes: 60,
+    goal: 'Hypertrophy',
     exercises: [
       ex('ex_arnold_press', 4, 9, 'Target 8–10'),
       ex('ex_bb_upright_row', 4, 9, 'Target 8–10'),
@@ -80,6 +93,9 @@ export const EXPLORE_TEMPLATES: ExploreTemplate[] = [
     premium: true,
     name: 'Golden Era: Legs & Lower Back',
     notes: 'Arnold Split · Day 3. Heavy compounds first.',
+    level: 'Advanced',
+    minutes: 70,
+    goal: 'Strength',
     exercises: [
       ex('ex_bb_squat', 4, 10, 'Target 8–12'),
       ex('ex_front_squat', 4, 9, 'Target 8–10'),
@@ -96,6 +112,9 @@ export const EXPLORE_TEMPLATES: ExploreTemplate[] = [
     premium: false,
     name: 'Home Push-Up Power',
     notes: 'No equipment. Short rests, clean reps.',
+    level: 'Beginner',
+    minutes: 25,
+    goal: 'Conditioning',
     exercises: [
       ex('ex_pushups', 4, 12),
       ex('ex_diamond_pushup', 3, 10),
@@ -109,6 +128,9 @@ export const EXPLORE_TEMPLATES: ExploreTemplate[] = [
     premium: false,
     name: 'Home Pull & Core',
     notes: 'Needs a pull-up bar. Scale reps to failure.',
+    level: 'Beginner',
+    minutes: 25,
+    goal: 'Strength',
     exercises: [
       ex('ex_pull_up', 4, null, 'To failure'),
       ex('ex_chin_up', 3, null, 'To failure'),
@@ -122,6 +144,9 @@ export const EXPLORE_TEMPLATES: ExploreTemplate[] = [
     premium: false,
     name: 'Home Legs Blast',
     notes: 'Single-leg focus. Slow eccentrics.',
+    level: 'Beginner',
+    minutes: 30,
+    goal: 'Strength',
     exercises: [
       ex('ex_bulgarian_split_squat', 3, 10, 'Bodyweight · 10 per leg'),
       ex('ex_pistol_squat', 3, 6, 'Assisted if needed'),
@@ -136,6 +161,9 @@ export const EXPLORE_TEMPLATES: ExploreTemplate[] = [
     premium: false,
     name: 'Home Full Body Circuit',
     notes: 'Run 3 rounds, minimal rest between moves.',
+    level: 'Beginner',
+    minutes: 30,
+    goal: 'Conditioning',
     exercises: [
       ex('ex_pushups', 3, 15),
       ex('ex_inverted_row', 3, 12),
@@ -152,6 +180,9 @@ export const EXPLORE_TEMPLATES: ExploreTemplate[] = [
     premium: false,
     name: 'Dumbbell Upper Body',
     notes: 'One pair of dumbbells is enough.',
+    level: 'Intermediate',
+    minutes: 40,
+    goal: 'Hypertrophy',
     exercises: [
       ex('ex_db_bench', 4, 10),
       ex('ex_db_row', 4, 10, 'Per arm'),
@@ -165,6 +196,9 @@ export const EXPLORE_TEMPLATES: ExploreTemplate[] = [
     premium: false,
     name: 'Dumbbell Arm Day',
     notes: 'Superset-friendly pairings.',
+    level: 'Intermediate',
+    minutes: 35,
+    goal: 'Hypertrophy',
     exercises: [
       ex('ex_db_bicep_curl', 4, 10),
       ex('ex_db_hammer_curl', 3, 10),
@@ -178,6 +212,9 @@ export const EXPLORE_TEMPLATES: ExploreTemplate[] = [
     premium: false,
     name: 'Dumbbell Lower Body',
     notes: 'Go heavy on goblets and RDLs.',
+    level: 'Intermediate',
+    minutes: 40,
+    goal: 'Strength',
     exercises: [
       ex('ex_goblet_squat', 4, 12),
       ex('ex_db_rdl', 4, 10),
@@ -191,6 +228,9 @@ export const EXPLORE_TEMPLATES: ExploreTemplate[] = [
     premium: false,
     name: 'Dumbbell Full Body',
     notes: 'Push, pull, hinge, squat in one session.',
+    level: 'Intermediate',
+    minutes: 45,
+    goal: 'Full Body',
     exercises: [
       ex('ex_db_bench', 3, 10),
       ex('ex_db_row', 3, 10, 'Per arm'),
@@ -207,6 +247,9 @@ export const EXPLORE_TEMPLATES: ExploreTemplate[] = [
     premium: false,
     name: 'Gym Upper Power',
     notes: 'Heavy compounds, full rest between sets.',
+    level: 'Intermediate',
+    minutes: 50,
+    goal: 'Strength',
     exercises: [
       ex('ex_bb_bench', 5, 5),
       ex('ex_overhead_press', 4, 6),
@@ -220,6 +263,9 @@ export const EXPLORE_TEMPLATES: ExploreTemplate[] = [
     premium: false,
     name: 'Gym Arm Day',
     notes: 'Cables + EZ-bar pump work.',
+    level: 'Intermediate',
+    minutes: 45,
+    goal: 'Hypertrophy',
     exercises: [
       ex('ex_preacher_curl', 4, 10),
       ex('ex_skull_crushers', 4, 10),
@@ -233,6 +279,9 @@ export const EXPLORE_TEMPLATES: ExploreTemplate[] = [
     premium: false,
     name: 'Gym Legs Strength',
     notes: 'Squat and press heavy, finish with calves.',
+    level: 'Intermediate',
+    minutes: 55,
+    goal: 'Strength',
     exercises: [
       ex('ex_bb_squat', 5, 5),
       ex('ex_leg_press', 4, 10),

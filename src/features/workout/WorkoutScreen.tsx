@@ -5,6 +5,7 @@ import {
   StyleSheet,
   ScrollView,
   Pressable,
+  BackHandler,
 } from 'react-native';
 import { useTheme } from '../../theme/tokens';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -29,7 +30,7 @@ import {
 } from '../../components/ui/BasicComponents';
 import { GlassToggle } from '../../components/ui/GlassToggle';
 import { SPACING, BORDER_RADIUS } from '../../theme/spacing';
-import { BottomSheet } from '../../components/ui/Modals';
+import { BottomSheet, Dialog } from '../../components/ui/Modals';
 import { WorkoutPreviewModal } from './WorkoutPreviewModal';
 import {
   Play,
@@ -40,6 +41,7 @@ import {
   Compass,
 } from 'lucide-react-native';
 import { ActiveWorkoutView } from './ActiveWorkoutView';
+import { TemplateDetailScreen } from './TemplateDetailScreen';
 import { formatPrescription, buildPlannedSets } from './prescription';
 import { canCreateTemplate } from '../../lib/premium';
 import { PremiumSheet } from '../explore/PremiumSheet';
@@ -126,6 +128,10 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({ onOpenExplore }) =
   const [showPremium, setShowPremium] = useState(false);
   const [isWorkoutPreviewOpen, setIsWorkoutPreviewOpen] = useState(false);
   const [previewTemplate, setPreviewTemplate] = useState<WorkoutTemplate | null>(null);
+  // Full-screen template detail (ActiveWorkoutView-style, read-only).
+  // Set when a template card's info area is tapped; cleared on back/start.
+  const [detailTemplateId, setDetailTemplateId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<WorkoutTemplate | null>(null);
 
   const handleOpenPreview = (template?: WorkoutTemplate) => {
     setPreviewTemplate(template || null);
@@ -231,7 +237,22 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({ onOpenExplore }) =
     }
     setActiveSession(session);
     setIsWorkoutPreviewOpen(false);
+    setDetailTemplateId(null);
   };
+
+  const detailTemplate = detailTemplateId
+    ? templates.find((t) => t.id === detailTemplateId && !t.deletedAt) ?? null
+    : null;
+
+  // Android system back closes the detail screen first (no nav stack here).
+  useEffect(() => {
+    if (!detailTemplate) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      setDetailTemplateId(null);
+      return true;
+    });
+    return () => sub.remove();
+  }, [detailTemplate]);
 
   const confirmEndSession = () => {
     if (!activeSession) return;
@@ -288,6 +309,21 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({ onOpenExplore }) =
         onDiscardSession={confirmDiscardSession}
         onMinimize={() => {}}
         elapsedSeconds={elapsedSeconds}
+      />
+    );
+  }
+
+  // ==========================================
+  // VIEW: TEMPLATE DETAIL (ActiveWorkoutView-style, read-only)
+  // ==========================================
+  if (detailTemplate) {
+    return (
+      <TemplateDetailScreen
+        template={detailTemplate}
+        sessions={sessions}
+        sets={allSets}
+        onBack={() => setDetailTemplateId(null)}
+        onStartWorkout={(tmpl) => handleStartSession(tmpl)}
       />
     );
   }
@@ -385,7 +421,11 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({ onOpenExplore }) =
                 {templates.map((tmpl) => (
                   <Card key={tmpl.id} style={styles.templateCard}>
                     <View style={styles.templateHeader}>
-                      <View style={{ flex: 1 }}>
+                      <Pressable
+                        style={{ flex: 1 }}
+                        accessibilityLabel={`Open ${tmpl.name} details`}
+                        onPress={() => setDetailTemplateId(tmpl.id)}
+                      >
                         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                           <Text style={[styles.templateName, { color: tokens.textPrimary, flexShrink: 1 }]}>
                             {tmpl.name}
@@ -409,7 +449,7 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({ onOpenExplore }) =
                             {tmpl.notes}
                           </Text>
                         ) : null}
-                      </View>
+                      </Pressable>
                       <View style={styles.templateActions}>
                         <IconButton
                           size="sm"
@@ -425,13 +465,17 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({ onOpenExplore }) =
                           variant="destructive"
                           label="Delete Template"
                           icon={<Trash2 size={15} color="#EF4444" />}
-                          onPress={() => localDb.deleteTemplate(tmpl.id)}
+                          onPress={() => setDeleteTarget(tmpl)}
                         />
                       </View>
                     </View>
 
-                    {/* Exercises in template preview */}
-                    <View style={styles.templateExerciseList}>
+                    {/* Exercises in template preview — tap opens the detail screen */}
+                    <Pressable
+                      accessibilityLabel={`Open ${tmpl.name} details`}
+                      onPress={() => setDetailTemplateId(tmpl.id)}
+                      style={styles.templateExerciseList}
+                    >
                       {tmpl.exercises.map((te, idx) => {
                         const ex = EXERCISE_LIBRARY.find((e) => e.id === te.exerciseId);
                         return (
@@ -447,7 +491,7 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({ onOpenExplore }) =
                           </View>
                         );
                       })}
-                    </View>
+                    </Pressable>
 
                     <Button
                       fullWidth
@@ -489,50 +533,55 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({ onOpenExplore }) =
               <View style={styles.list}>
                 {assignedTemplates.map((tmpl) => (
                   <Card key={tmpl.id} style={styles.templateCard}>
-                    <View style={styles.templateHeader}>
-                      <View style={{ flex: 1 }}>
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                          <Text style={[styles.templateName, { color: tokens.textPrimary, flexShrink: 1 }]}>
-                            {tmpl.name}
-                          </Text>
-                          <View
-                            style={{
-                              borderWidth: 1, borderRadius: 999,
-                              paddingHorizontal: 8, paddingVertical: 2,
-                              borderColor: tokens.border,
-                            }}
-                          >
-                            <Text style={{ fontSize: 9, fontWeight: '800', letterSpacing: 0.5, color: tokens.textSecondary }}>
-                              FROM COACH
+                    <Pressable
+                      accessibilityLabel={`Open ${tmpl.name} details`}
+                      onPress={() => setDetailTemplateId(tmpl.id)}
+                    >
+                      <View style={styles.templateHeader}>
+                        <View style={{ flex: 1 }}>
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                            <Text style={[styles.templateName, { color: tokens.textPrimary, flexShrink: 1 }]}>
+                              {tmpl.name}
                             </Text>
-                          </View>
-                        </View>
-                        {tmpl.notes ? (
-                          <Text style={[styles.templateNotes, { color: tokens.textSecondary }]}>
-                            {tmpl.notes}
-                          </Text>
-                        ) : null}
-                      </View>
-                    </View>
-
-                    {/* Exercises in template preview */}
-                    <View style={styles.templateExerciseList}>
-                      {tmpl.exercises.map((te, idx) => {
-                        const ex = EXERCISE_LIBRARY.find((e) => e.id === te.exerciseId);
-                        return (
-                          <View key={te.id || idx} style={styles.templateExerciseRow}>
-                            <View style={{ flex: 1, marginRight: 8 }}>
-                              <Text numberOfLines={1} style={[styles.templateExerciseName, { color: tokens.textSecondary }]}>
-                                {ex?.name || 'Exercise'}
+                            <View
+                              style={{
+                                borderWidth: 1, borderRadius: 999,
+                                paddingHorizontal: 8, paddingVertical: 2,
+                                borderColor: tokens.border,
+                              }}
+                            >
+                              <Text style={{ fontSize: 9, fontWeight: '800', letterSpacing: 0.5, color: tokens.textSecondary }}>
+                                FROM COACH
                               </Text>
                             </View>
-                            <Text style={[styles.templateExerciseSets, { color: tokens.textSecondary }]}>
-                              {formatPrescription(te)}
-                            </Text>
                           </View>
-                        );
-                      })}
-                    </View>
+                          {tmpl.notes ? (
+                            <Text style={[styles.templateNotes, { color: tokens.textSecondary }]}>
+                              {tmpl.notes}
+                            </Text>
+                          ) : null}
+                        </View>
+                      </View>
+
+                      {/* Exercises in template preview — tap opens the detail screen */}
+                      <View style={styles.templateExerciseList}>
+                        {tmpl.exercises.map((te, idx) => {
+                          const ex = EXERCISE_LIBRARY.find((e) => e.id === te.exerciseId);
+                          return (
+                            <View key={te.id || idx} style={styles.templateExerciseRow}>
+                              <View style={{ flex: 1, marginRight: 8 }}>
+                                <Text numberOfLines={1} style={[styles.templateExerciseName, { color: tokens.textSecondary }]}>
+                                  {ex?.name || 'Exercise'}
+                                </Text>
+                              </View>
+                              <Text style={[styles.templateExerciseSets, { color: tokens.textSecondary }]}>
+                                {formatPrescription(te)}
+                              </Text>
+                            </View>
+                          );
+                        })}
+                      </View>
+                    </Pressable>
 
                     <Button
                       fullWidth
@@ -561,6 +610,11 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({ onOpenExplore }) =
             setEditingTemplate(null);
           }}
           title={editingTemplate.name ? 'Edit Template' : 'New Workout Template'}
+          subtitle={
+            editingTemplate.exercises.length === 0
+              ? 'Name it, then add exercises'
+              : `${editingTemplate.exercises.length} exercise${editingTemplate.exercises.length === 1 ? '' : 's'} • ${editingTemplate.exercises.reduce((sum, te) => sum + (te.plannedSets || 0), 0)} sets`
+          }
           size="lg"
           scroll={false}
         >
@@ -592,7 +646,7 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({ onOpenExplore }) =
                 </View>
 
                 {editingTemplate.exercises.length === 0 ? (
-                  <Pressable
+                  <View
                     style={[
                       styles.emptyExerciseArea,
                       {
@@ -600,17 +654,35 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({ onOpenExplore }) =
                         backgroundColor: tokens.surfaceElevated,
                       },
                     ]}
-                    onPress={() => setExercisePickerOpen(true)}
-                    accessibilityLabel="Add exercise"
                   >
-                    <Dumbbell size={28} color={tokens.textDisabled} style={{ marginBottom: 8 }} />
+                    <View
+                      style={{
+                        width: 56,
+                        height: 56,
+                        borderRadius: 28,
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        backgroundColor: tokens.accent,
+                        marginBottom: 12,
+                      }}
+                    >
+                      <Dumbbell size={26} color={tokens.onAccent} />
+                    </View>
                     <Text style={[styles.emptyExerciseTitle, { color: tokens.textPrimary }]}>
                       No exercises added yet
                     </Text>
                     <Text style={[styles.emptyExerciseSubtitle, { color: tokens.textSecondary }]}>
-                      Tap to browse 150+ exercises and build your custom routine.
+                      Tap below to browse 150+ exercises and build your custom routine.
                     </Text>
-                  </Pressable>
+                    <Button
+                      size="sm"
+                      onPress={() => setExercisePickerOpen(true)}
+                      icon={<Plus size={14} color={tokens.onAccent} />}
+                      style={{ marginTop: 12 }}
+                    >
+                      Add Exercise
+                    </Button>
+                  </View>
                 ) : (
                   <View style={styles.modalExerciseList}>
                     {editingTemplate.exercises.map((te, index) => {
@@ -634,6 +706,20 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({ onOpenExplore }) =
                               </Text>
                               <Text style={[styles.editorExMeta, { color: tokens.textSecondary }]}>
                                 {ex?.primaryMuscle} • {ex?.equipment}
+                              </Text>
+                            </View>
+                            <View
+                              style={{
+                                paddingHorizontal: 10,
+                                paddingVertical: 5,
+                                borderRadius: 999,
+                                borderWidth: 1,
+                                borderColor: tokens.border,
+                                backgroundColor: tokens.surface,
+                              }}
+                            >
+                              <Text style={{ fontSize: 11, fontWeight: '800', color: tokens.textPrimary }}>
+                                {te.plannedSets || 3} × sets
                               </Text>
                             </View>
                             <IconButton
@@ -678,11 +764,26 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({ onOpenExplore }) =
                 )}
 
                 {editingTemplate.exercises.length > 0 && (
-                  <Card elevated style={styles.totalsPreview}>
-                    <Text style={[styles.totalsMain, { color: tokens.textPrimary }]}>
-                      {editingTemplate.exercises.length} exercise{editingTemplate.exercises.length === 1 ? '' : 's'}
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      paddingHorizontal: 16,
+                      paddingVertical: 12,
+                      borderRadius: 14,
+                      borderWidth: 1,
+                      borderColor: tokens.border,
+                      backgroundColor: tokens.surfaceElevated,
+                    }}
+                  >
+                    <Text style={{ fontSize: 12, fontWeight: '700', color: tokens.textSecondary }}>
+                      TOTAL VOLUME
                     </Text>
-                  </Card>
+                    <Text style={{ fontSize: 14, fontWeight: '800', color: tokens.textPrimary }}>
+                      {editingTemplate.exercises.length} exercise{editingTemplate.exercises.length === 1 ? '' : 's'} • {editingTemplate.exercises.reduce((sum, te) => sum + (te.plannedSets || 0), 0)} sets
+                    </Text>
+                  </View>
                 )}
               </View>
             </ScrollView>
@@ -696,6 +797,11 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({ onOpenExplore }) =
                 },
               ]}
             >
+              {!editingTemplate.name.trim() && (
+                <Text style={{ fontSize: 12, textAlign: 'center', marginBottom: 8, color: tokens.textSecondary }}>
+                  Name your template to save
+                </Text>
+              )}
               <Button
                 fullWidth
                 disabled={!editingTemplate.name.trim()}
@@ -731,6 +837,23 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({ onOpenExplore }) =
       />
 
       <PremiumSheet isOpen={showPremium} onClose={() => setShowPremium(false)} />
+
+      <Dialog
+        isOpen={deleteTarget !== null}
+        onClose={() => setDeleteTarget(null)}
+        title="Delete template?"
+        description={
+          deleteTarget
+            ? `“${deleteTarget.name}” will be removed from this device and the cloud. Logged workouts stay untouched.`
+            : undefined
+        }
+        confirmText="Delete"
+        confirmVariant="destructive"
+        onConfirm={() => {
+          if (deleteTarget) localDb.deleteTemplate(deleteTarget.id);
+          setDeleteTarget(null);
+        }}
+      />
     </Screen>
   );
 };
@@ -897,10 +1020,13 @@ const styles = StyleSheet.create({
   },
   editorScrollContent: {
     gap: 16,
+    paddingHorizontal: 20,
     paddingBottom: SPACING.md,
   },
   editorFooter: {
     paddingTop: SPACING.md,
+    paddingHorizontal: 20,
+    paddingBottom: 4,
     borderTopWidth: 1,
   },
   modalSubSection: {
@@ -944,16 +1070,6 @@ const styles = StyleSheet.create({
   exercisePrescription: {
     fontSize: 12,
     fontWeight: '600',
-  },
-  totalsPreview: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    padding: SPACING.md,
-  },
-  totalsMain: {
-    fontSize: 14,
-    fontWeight: '800',
   },
   emptyExerciseArea: {
     alignItems: 'center',

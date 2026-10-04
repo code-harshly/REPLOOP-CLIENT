@@ -1,22 +1,36 @@
 import React, { useMemo, useState, useEffect } from 'react';
 import { View, Text, Pressable, ScrollView, StyleSheet } from 'react-native';
 import { useTheme } from '../../theme/tokens';
-import { SPACING, BORDER_RADIUS } from '../../theme/spacing';
-import { Button, Card } from '../../components/ui/BasicComponents';
+import { SPACING } from '../../theme/spacing';
 import { GlassToggle } from '../../components/ui/GlassToggle';
-import { BottomSheet } from '../../components/ui/Modals';
-import { ProgressRing } from '../../components/ui/DataVisuals';
 import { localDb, generateId } from '../../db/localDb';
 import { toLocalDateKey } from '../../lib/dates';
 import { defaultMealSlot } from '../../lib/mealSlot';
-import { EXERCISE_LIBRARY } from '../../data/exercises';
-import { formatPrescription } from '../workout/prescription';
 import { EXPLORE_PACKS, EXPLORE_TEMPLATES, type ExplorePack, type ExploreTemplate } from '../../data/exploreTemplates';
 import { MEAL_PACKS, EXPLORE_MEALS, mealTotals, type MealPack, type ExploreMeal } from '../../data/exploreMeals';
-import { canCreateTemplate, isPremiumUser } from '../../lib/premium';
+import { canCreateTemplate, countBillableTemplates, FREE_TEMPLATE_LIMIT, isPremiumUser } from '../../lib/premium';
+import { buildPlannedSets } from '../workout/prescription';
 import { PremiumSheet } from './PremiumSheet';
-import { ChevronLeft, Lock, Plus, Check, Dumbbell, UtensilsCrossed, Bookmark } from 'lucide-react-native';
-import type { FoodLog, Recipe } from '../../types';
+import { Dialog } from '../../components/ui/Modals';
+import { ChevronLeft, Crown, Dumbbell, UtensilsCrossed } from 'lucide-react-native';
+import type { FoodLog, LoggedSet, Recipe, WorkoutTemplate } from '../../types';
+import {
+  ExploreSearchBar,
+  ExploreFilterChips,
+  ExploreSortRow,
+  WorkoutExploreCard,
+  MealExploreCard,
+} from './ExploreCard';
+import { WorkoutDetailSheet, MealDetailSheet } from './ExploreDetailSheets';
+import {
+  filterMeals,
+  filterWorkouts,
+  sortMeals,
+  sortWorkouts,
+  type MealSortId,
+  type WorkoutSortId,
+} from './exploreHelpers';
+import { MEAL_SORTS, WORKOUT_SORTS } from './exploreHelpers';
 
 export type ExploreTab = 'workouts' | 'meals';
 
@@ -25,94 +39,224 @@ interface ExploreScreenProps {
   initialTab?: ExploreTab;
   /** Diary date used when logging a meal. Defaults to today. */
   date?: string;
+  /** Called after a workout is started from Explore (host navigates to the workout tab). */
+  onStartWorkout?: () => void;
 }
 
 type FilterId = ExplorePack | 'all';
 type MealFilterId = MealPack | 'all';
 
-/** Pack identity colors. Premium resolves from the theme (gold both modes). */
-const WORKOUT_PACK_COLORS: Record<ExplorePack, string> = {
-  home: '#22C55E',
-  dumbbell: '#0EA5E9',
-  gym: '#A855F7',
-  premium: '',
-};
-
-const MEAL_PACK_COLORS: Record<MealPack, string> = {
-  fatloss: '#22C55E',
-  bulking: '#F59E0B',
-  highprotein: '#0EA5E9',
-  highcarbs: '#A855F7',
-  premium: '',
-};
-
-function packColor(pack: string, tokens: { accent: string; premium?: string }): string {
-  if (pack === 'all') return tokens.accent;
-  if (pack === 'premium') return tokens.premium ?? tokens.accent;
-  return WORKOUT_PACK_COLORS[pack as ExplorePack] ?? MEAL_PACK_COLORS[pack as MealPack] ?? tokens.accent;
-}
-
-/** Readable text on a pack-color fill (gold always takes dark text). */
-function packOnColor(pack: string, tokens: { onAccent: string }): string {
-  if (pack === 'premium') return '#000000';
-  if (pack === 'all') return tokens.onAccent;
-  return '#FFFFFF';
-}
-
 export const ExploreScreen: React.FC<ExploreScreenProps> = ({
   onBack,
   initialTab = 'workouts',
   date,
+  onStartWorkout,
 }) => {
   const { tokens } = useTheme();
   const diaryDate = date ?? toLocalDateKey();
   const [tab, setTab] = useState<ExploreTab>(initialTab);
   const [filter, setFilter] = useState<FilterId>('all');
   const [mealFilter, setMealFilter] = useState<MealFilterId>('all');
+  const [workoutQuery, setWorkoutQuery] = useState('');
+  const [mealQuery, setMealQuery] = useState('');
+  const [workoutSort, setWorkoutSort] = useState<WorkoutSortId>('recommended');
+  const [mealSort, setMealSort] = useState<MealSortId>('recommended');
   const [detail, setDetail] = useState<ExploreTemplate | null>(null);
   const [mealDetail, setMealDetail] = useState<ExploreMeal | null>(null);
   const [showPremium, setShowPremium] = useState(false);
   const [justAddedId, setJustAddedId] = useState<string | null>(null);
+  // Re-add confirm: set when the user tries to copy/start an explore workout
+  // that is already in My Templates.
+  const [duplicateConfirm, setDuplicateConfirm] = useState<{
+    item: ExploreTemplate;
+    action: 'add' | 'start';
+  } | null>(null);
   // Rerender when the store changes (e.g. premium activated, template added).
-  const [, setStoreTick] = useState(0);
+  const [storeTick, setStoreTick] = useState(0);
   useEffect(() => localDb.subscribe(() => setStoreTick((t) => t + 1)), []);
+  // One-time: stamp copies made before source tracking existed, so they also
+  // show as already added instead of prompting a duplicate.
+  useEffect(() => {
+    if (localDb.backfillTemplateSources(EXPLORE_TEMPLATES.map((t) => ({ id: t.id, name: t.name }))) > 0) {
+      setStoreTick((t) => t + 1);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const premium = isPremiumUser(localDb.getUser());
-
-  const visible = useMemo(
-    () => EXPLORE_TEMPLATES.filter((t) => filter === 'all' || t.pack === filter),
-    [filter]
+  // Free-tier quick start: only while the user holds fewer than
+  // FREE_TEMPLATE_LIMIT billable templates.
+  const templateCount = countBillableTemplates(localDb.getTemplates());
+  const canQuickStart = templateCount < FREE_TEMPLATE_LIMIT;
+  const myTemplateNames = useMemo(
+    () => new Set(localDb.getTemplates().map((t) => t.name)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [justAddedId, premium, storeTick],
+  );
+  // Exact already-added tracking via the stamped explore source id. Falls back
+  // to the legacy name match for copies made before source stamping existed.
+  const isExploreAdded = (id: string, name: string): boolean =>
+    localDb.getTemplates().some((t) => t.sourceExploreId === id) || myTemplateNames.has(name);
+  const myRecipeNames = useMemo(
+    () => new Set(localDb.getRecipes().map((r) => r.name)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [justAddedId],
   );
 
-  const musclesOf = (t: ExploreTemplate): string => {
-    const seen: string[] = [];
-    for (const it of t.exercises) {
-      const m = EXERCISE_LIBRARY.find((e) => e.id === it.exerciseId)?.primaryMuscle;
-      if (m && !seen.includes(m)) seen.push(m);
-      if (seen.length >= 3) break;
+  const workoutCounts = useMemo(() => {
+    const counts: Record<string, number> = { all: EXPLORE_TEMPLATES.length };
+    for (const p of EXPLORE_PACKS) {
+      if (p.id === 'all') continue;
+      counts[p.id] = EXPLORE_TEMPLATES.filter((t) => t.pack === p.id).length;
     }
-    return seen.join(' • ');
-  };
+    return counts;
+  }, []);
 
-  const totalSets = (t: ExploreTemplate): number =>
-    t.exercises.reduce((sum, it) => sum + (it.plannedSets || 0), 0);
+  const mealCounts = useMemo(() => {
+    const counts: Record<string, number> = { all: EXPLORE_MEALS.length };
+    for (const p of MEAL_PACKS) {
+      if (p.id === 'all') continue;
+      counts[p.id] = EXPLORE_MEALS.filter((m) => m.pack === p.id).length;
+    }
+    return counts;
+  }, []);
+
+  const visible = useMemo(
+    () => sortWorkouts(filterWorkouts(EXPLORE_TEMPLATES, filter, workoutQuery), workoutSort),
+    [filter, workoutQuery, workoutSort],
+  );
+  const featuredWorkouts = useMemo(() => visible.slice(0, 3), [visible]);
+
+  const visibleMeals = useMemo(
+    () => sortMeals(filterMeals(EXPLORE_MEALS, mealFilter, mealQuery), mealSort),
+    [mealFilter, mealQuery, mealSort],
+  );
+  const featuredMeals = useMemo(() => visibleMeals.slice(0, 3), [visibleMeals]);
 
   const handleCardPress = (t: ExploreTemplate) => {
-    if (t.premium && !premium) {
-      setShowPremium(true);
-      return;
-    }
+    // Locked packs open a teaser preview with an unlock CTA instead of the paywall.
     setDetail(t);
   };
 
-  const handleAddToMine = () => {
-    const t = detail;
-    if (!t) return;
+  const buildTemplateFromExplore = (t: ExploreTemplate): WorkoutTemplate => {
+    const now = new Date().toISOString();
+    const id = generateId();
+    return {
+      id,
+      userId: localDb.getUser()?.id || 'default_user',
+      name: t.name,
+      notes: t.notes,
+      sourceExploreId: t.id,
+      sortOrder: localDb.getTemplates().length,
+      exercises: t.exercises.map((it, idx) => ({
+        id: generateId(),
+        templateId: id,
+        exerciseId: it.exerciseId,
+        plannedSets: it.plannedSets,
+        plannedReps: it.plannedReps ?? null,
+        plannedWeightKg: null,
+        note: it.note ?? null,
+        sortOrder: idx,
+      })),
+      createdAt: now,
+      updatedAt: now,
+    };
+  };
+
+  /**
+   * Quick start from a free explore workout. Saves the blueprint to
+   * My Templates (counts toward the free cap) and opens an active session,
+   * mirroring WorkoutScreen.handleStartSession. Gated to free packs while
+   * the user holds fewer than FREE_TEMPLATE_LIMIT templates.
+   */
+  const handleStartExploreWorkout = (t: ExploreTemplate) => {
+    if (t.premium && !premium) {
+      setDetail(null);
+      setShowPremium(true);
+      return;
+    }
     if (!canCreateTemplate(localDb.getTemplates(), localDb.getUser())) {
       setDetail(null);
       setShowPremium(true);
       return;
     }
+    if (isExploreAdded(t.id, t.name)) {
+      setDuplicateConfirm({ item: t, action: 'start' });
+      return;
+    }
+    doStartWorkout(t);
+  };
+
+  const doStartWorkout = (t: ExploreTemplate) => {
+    const template = buildTemplateFromExplore(t);
+    localDb.upsertTemplate(template);
+    const now = new Date().toISOString();
+    const session = {
+      id: generateId(),
+      userId: localDb.getUser()?.id || 'default_user',
+      templateId: template.id,
+      name: template.name,
+      startedAt: now,
+      durationSeconds: 0,
+      status: 'in_progress' as const,
+      createdAt: now,
+      updatedAt: now,
+    };
+    localDb.upsertSession(session);
+    const historyByExercise = new Map<string, LoggedSet[]>();
+    const done = localDb
+      .getSessions()
+      .filter((s) => s.status === 'completed')
+      .sort((a, b) => new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime());
+    for (const te of template.exercises || []) {
+      if (historyByExercise.has(te.exerciseId)) continue;
+      for (const s of done) {
+        const rows = localDb
+          .getSets()
+          .filter((st) => st.sessionId === s.id && st.exerciseId === te.exerciseId && !st.deletedAt);
+        if (rows.length > 0) {
+          historyByExercise.set(te.exerciseId, rows);
+          break;
+        }
+      }
+    }
+    for (const set of buildPlannedSets(template, session.userId, session.id, now, undefined, historyByExercise)) {
+      localDb.upsertSet(set);
+    }
+    setDetail(null);
+    if (onStartWorkout) onStartWorkout();
+    else onBack();
+  };
+
+  const handleAddToMine = () => {
+    const t = detail;
+    if (!t) return;
+    if (t.premium && !premium) {
+      setDetail(null);
+      setShowPremium(true);
+      return;
+    }
+    if (!canCreateTemplate(localDb.getTemplates(), localDb.getUser())) {
+      setDetail(null);
+      setShowPremium(true);
+      return;
+    }
+    if (isExploreAdded(t.id, t.name)) {
+      setDuplicateConfirm({ item: t, action: 'add' });
+      return;
+    }
+    doAddCopy(t);
+  };
+
+  const handleConfirmDuplicate = () => {
+    const target = duplicateConfirm;
+    setDuplicateConfirm(null);
+    if (!target) return;
+    if (target.action === 'start') doStartWorkout(target.item);
+    else doAddCopy(target.item);
+  };
+
+  const doAddCopy = (t: ExploreTemplate) => {
     const now = new Date().toISOString();
     const id = generateId();
     localDb.upsertTemplate({
@@ -120,6 +264,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
       userId: localDb.getUser()?.id || 'default_user',
       name: t.name,
       notes: t.notes,
+      sourceExploreId: t.id,
       sortOrder: localDb.getTemplates().length,
       exercises: t.exercises.map((it, idx) => ({
         id: generateId(),
@@ -142,11 +287,6 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
   };
 
   // ── Meals tab ───────────────────────────────────────────────────────
-  const visibleMeals = useMemo(
-    () => EXPLORE_MEALS.filter((m) => mealFilter === 'all' || m.pack === mealFilter),
-    [mealFilter]
-  );
-
   const buildRecipeFromMeal = (m: ExploreMeal): Recipe => {
     const now = new Date().toISOString();
     const recipeId = generateId();
@@ -186,10 +326,6 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
   };
 
   const handleMealCardPress = (m: ExploreMeal) => {
-    if (m.premium && !premium) {
-      setShowPremium(true);
-      return;
-    }
     setMealDetail(m);
   };
 
@@ -197,6 +333,11 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
   const handleSaveMealOnly = () => {
     const m = mealDetail;
     if (!m) return;
+    if (m.premium && !premium) {
+      setMealDetail(null);
+      setShowPremium(true);
+      return;
+    }
     localDb.upsertRecipe(buildRecipeFromMeal(m));
     markMealDone(m.id);
   };
@@ -205,6 +346,11 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
   const handleSaveAndLogMeal = () => {
     const m = mealDetail;
     if (!m) return;
+    if (m.premium && !premium) {
+      setMealDetail(null);
+      setShowPremium(true);
+      return;
+    }
     const recipe = buildRecipeFromMeal(m);
     localDb.upsertRecipe(recipe);
     const now = new Date().toISOString();
@@ -229,6 +375,11 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
     localDb.upsertFoodLog(log);
     markMealDone(m.id);
   };
+
+  const detailLocked = !!detail?.premium && !premium;
+  const mealDetailLocked = !!mealDetail?.premium && !premium;
+  const slotLabel = defaultMealSlot();
+  const slotName = slotLabel.charAt(0).toUpperCase() + slotLabel.slice(1);
 
   return (
     <View style={{ flex: 1, backgroundColor: tokens.bg }}>
@@ -262,11 +413,18 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
           <ChevronLeft size={20} color={tokens.textPrimary} />
         </Pressable>
         <View style={{ flex: 1 }}>
-          <Text style={{ fontSize: 17, fontWeight: '800', color: tokens.textPrimary }}>
-            Explore
-          </Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <Text style={{ fontSize: 17, fontWeight: '800', color: tokens.textPrimary }}>
+              Explore
+            </Text>
+            {premium && <Crown size={14} color={tokens.premium ?? tokens.accent} />}
+          </View>
           <Text style={{ fontSize: 12, color: tokens.textSecondary }}>
-            {premium ? 'Premium active' : tab === 'workouts' ? 'Workout packs' : 'Meal packs'}
+            {premium
+              ? `Premium active • ${tab === 'workouts' ? visible.length : visibleMeals.length} ideas`
+              : tab === 'workouts'
+                ? `${visible.length} workout ideas`
+                : `${visibleMeals.length} meal ideas`}
           </Text>
         </View>
       </View>
@@ -284,559 +442,204 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
 
       {tab === 'workouts' && (
         <>
-      {/* Pack filter chips */}
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        style={styles.chipScroll}
-        contentContainerStyle={styles.chipRow}
-      >
-        {EXPLORE_PACKS.map((p) => {
-          const active = filter === p.id;
-          const color = packColor(p.id, tokens);
-          return (
-            <Pressable
-              key={p.id}
-              onPress={() => setFilter(p.id)}
-              style={[
-                styles.chip,
-                {
-                  backgroundColor: active ? color : tokens.surfaceElevated,
-                  borderColor: active ? color : tokens.border,
-                },
-              ]}
-            >
-              {p.locked && !premium && (
-                <Lock size={11} color={active ? packOnColor(p.id, tokens) : tokens.textSecondary} />
-              )}
-              <Text
-                style={[
-                  styles.chipText,
-                  { color: active ? packOnColor(p.id, tokens) : tokens.textSecondary },
-                ]}
-              >
-                {p.label}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </ScrollView>
-
-      {/* Template cards */}
-      <ScrollView
-        style={{ flex: 1 }}
-        contentContainerStyle={styles.listContent}
-        showsVerticalScrollIndicator={false}
-      >
-        {visible.map((t) => {
-          const locked = t.premium && !premium;
-          const added = justAddedId === t.id;
-          const color = packColor(t.pack, tokens);
-          const packLabel = EXPLORE_PACKS.find((p) => p.id === t.pack)?.label ?? t.pack;
-          return (
-            <Pressable
-              key={t.id}
-              onPress={() => handleCardPress(t)}
-              style={({ pressed }) => [{ opacity: pressed ? 0.85 : 1 }]}
-            >
-              <Card style={styles.card}>
-                <View style={[styles.cardAccent, { backgroundColor: color }]} />
-                <View style={[styles.cardBody, { paddingLeft: 12 }]}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                    <View style={[styles.packPill, { backgroundColor: `${color}22`, borderColor: `${color}55` }]}>
-                      <Text style={[styles.packPillText, { color }]}>
-                        {packLabel.toUpperCase()}
-                      </Text>
+          <ExploreSearchBar
+            value={workoutQuery}
+            onChange={setWorkoutQuery}
+            placeholder="Search workouts, muscles, goals…"
+          />
+          <ExploreFilterChips
+            packs={EXPLORE_PACKS.map((p) => ({ ...p, count: workoutCounts[p.id] ?? 0 }))}
+            active={filter}
+            onChange={(id) => setFilter(id as FilterId)}
+            premiumActive={premium}
+          />
+          <ExploreSortRow
+            options={WORKOUT_SORTS}
+            value={workoutSort}
+            onChange={(id) => setWorkoutSort(id as WorkoutSortId)}
+          />
+          <ScrollView
+            style={{ flex: 1 }}
+            contentContainerStyle={styles.listContent}
+            showsVerticalScrollIndicator={false}
+          >
+            {workoutQuery === '' && filter === 'all' && featuredWorkouts.length > 0 && (
+              <View style={{ gap: 8 }}>
+                <Text style={[styles.sectionLabel, { color: tokens.textSecondary }]}>FEATURED</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingRight: 16 }}>
+                  {featuredWorkouts.map((t) => (
+                    <View key={`feat-${t.id}`} style={{ width: 320 }}>
+                      <WorkoutExploreCard
+                        hero
+                        template={t}
+                        packLabel={EXPLORE_PACKS.find((p) => p.id === t.pack)?.label ?? t.pack}
+                        locked={t.premium && !premium}
+                        added={justAddedId === t.id}
+                        saved={isExploreAdded(t.id, t.name)}
+                        onPress={() => handleCardPress(t)}
+                        showStart={!t.premium && canQuickStart}
+                        onStart={() => handleStartExploreWorkout(t)}
+                      />
                     </View>
-                    {locked && <Lock size={12} color={tokens.textSecondary} />}
-                    {added && <Check size={14} color={tokens.success} />}
-                  </View>
-                  <Text
-                    style={[styles.cardName, { color: tokens.textPrimary }]}
-                    numberOfLines={1}
-                  >
-                    {t.name}
-                  </Text>
-                  {!!t.notes && (
-                    <Text
-                      style={[styles.cardNotes, { color: tokens.textSecondary }]}
-                      numberOfLines={2}
-                    >
-                      {t.notes}
-                    </Text>
-                  )}
-                  <Text style={[styles.cardMeta, { color: tokens.textSecondary }]}>
-                    {t.exercises.length} exercises • {totalSets(t)} sets
-                    {musclesOf(t) ? ` • ${musclesOf(t)}` : ''}
-                  </Text>
-                  {added && (
-                    <Text style={[styles.addedHint, { color: tokens.success }]}>
-                      Added to My Templates
-                    </Text>
-                  )}
-                </View>
-                <View
-                  style={[
-                    styles.addBadge,
-                    {
-                      backgroundColor: locked ? tokens.surfaceElevated : `${color}18`,
-                      borderColor: locked ? tokens.border : `${color}66`,
-                    },
-                  ]}
-                >
-                  {locked ? (
-                    <Lock size={14} color={tokens.textSecondary} />
-                  ) : (
-                    <Plus size={14} color={color} />
-                  )}
-                  <Text style={[styles.addText, { color: locked ? tokens.textSecondary : color }]}>
-                    {locked ? 'Locked' : added ? 'Added' : 'Add'}
-                  </Text>
-                </View>
-              </Card>
-            </Pressable>
-          );
-        })}
-        {visible.length === 0 && (
-          <View style={styles.emptyWrap}>
-            <Dumbbell size={32} color={tokens.textDisabled} />
-            <Text style={[styles.emptyText, { color: tokens.textSecondary }]}>
-              No packs here yet — check back soon.
-            </Text>
-          </View>
-        )}
-      </ScrollView>
+                  ))}
+                </ScrollView>
+                <Text style={[styles.sectionLabel, { color: tokens.textSecondary, marginTop: 4 }]}>ALL TEMPLATES</Text>
+              </View>
+            )}
+            {visible.map((t) => (
+              <WorkoutExploreCard
+                key={t.id}
+                template={t}
+                packLabel={EXPLORE_PACKS.find((p) => p.id === t.pack)?.label ?? t.pack}
+                locked={t.premium && !premium}
+                added={justAddedId === t.id}
+                saved={isExploreAdded(t.id, t.name)}
+                onPress={() => handleCardPress(t)}
+                showStart={!t.premium && canQuickStart}
+                onStart={() => handleStartExploreWorkout(t)}
+              />
+            ))}
+            {visible.length === 0 && (
+              <View style={styles.emptyWrap}>
+                <Dumbbell size={32} color={tokens.textDisabled} />
+                <Text style={[styles.emptyText, { color: tokens.textSecondary }]}>
+                  {workoutQuery ? `No matches for “${workoutQuery}” — try another muscle or goal.` : 'No packs here yet — check back soon.'}
+                </Text>
+                {workoutQuery ? (
+                  <Pressable onPress={() => { setWorkoutQuery(''); setFilter('all'); }}>
+                    <Text style={[styles.emptyLink, { color: tokens.textPrimary }]}>Clear search & filters</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            )}
+          </ScrollView>
         </>
       )}
 
       {tab === 'meals' && (
         <>
-      {/* Meal pack filter chips */}
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        style={styles.chipScroll}
-        contentContainerStyle={styles.chipRow}
-      >
-        {MEAL_PACKS.map((p) => {
-          const active = mealFilter === p.id;
-          const color = packColor(p.id, tokens);
-          return (
-            <Pressable
-              key={p.id}
-              onPress={() => setMealFilter(p.id)}
-              style={[
-                styles.chip,
-                {
-                  backgroundColor: active ? color : tokens.surfaceElevated,
-                  borderColor: active ? color : tokens.border,
-                },
-              ]}
-            >
-              {p.locked && !premium && (
-                <Lock size={11} color={active ? packOnColor(p.id, tokens) : tokens.textSecondary} />
-              )}
-              <Text
-                style={[
-                  styles.chipText,
-                  { color: active ? packOnColor(p.id, tokens) : tokens.textSecondary },
-                ]}
-              >
-                {p.label}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </ScrollView>
-
-      {/* Demo meal cards */}
-      <ScrollView
-        style={{ flex: 1 }}
-        contentContainerStyle={styles.listContent}
-        showsVerticalScrollIndicator={false}
-      >
-        {visibleMeals.map((m) => {
-          const locked = m.premium && !premium;
-          const done = justAddedId === m.id;
-          const color = packColor(m.pack, tokens);
-          const packLabel = MEAL_PACKS.find((p) => p.id === m.pack)?.label ?? m.pack;
-          const totals = mealTotals(m);
-          return (
-            <Pressable
-              key={m.id}
-              onPress={() => handleMealCardPress(m)}
-              style={({ pressed }) => [{ opacity: pressed ? 0.85 : 1 }]}
-            >
-              <Card style={styles.card}>
-                <View style={[styles.cardAccent, { backgroundColor: color }]} />
-                <View style={[styles.cardBody, { paddingLeft: 12 }]}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                    <View style={[styles.packPill, { backgroundColor: `${color}22`, borderColor: `${color}55` }]}>
-                      <Text style={[styles.packPillText, { color }]}>
-                        {packLabel.toUpperCase()}
-                      </Text>
+          <ExploreSearchBar
+            value={mealQuery}
+            onChange={setMealQuery}
+            placeholder="Search meals, ingredients, tags…"
+          />
+          <ExploreFilterChips
+            packs={MEAL_PACKS.map((p) => ({ ...p, count: mealCounts[p.id] ?? 0 }))}
+            active={mealFilter}
+            onChange={(id) => setMealFilter(id as MealFilterId)}
+            premiumActive={premium}
+          />
+          <ExploreSortRow
+            options={MEAL_SORTS}
+            value={mealSort}
+            onChange={(id) => setMealSort(id as MealSortId)}
+          />
+          <ScrollView
+            style={{ flex: 1 }}
+            contentContainerStyle={styles.listContent}
+            showsVerticalScrollIndicator={false}
+          >
+            {mealQuery === '' && mealFilter === 'all' && featuredMeals.length > 0 && (
+              <View style={{ gap: 8 }}>
+                <Text style={[styles.sectionLabel, { color: tokens.textSecondary }]}>FEATURED</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingRight: 16 }}>
+                  {featuredMeals.map((m) => (
+                    <View key={`feat-${m.id}`} style={{ width: 320 }}>
+                      <MealExploreCard
+                        hero
+                        meal={m}
+                        packLabel={MEAL_PACKS.find((p) => p.id === m.pack)?.label ?? m.pack}
+                        locked={m.premium && !premium}
+                        done={justAddedId === m.id}
+                        onPress={() => handleMealCardPress(m)}
+                      />
                     </View>
-                    {locked && <Lock size={12} color={tokens.textSecondary} />}
-                    {done && <Check size={14} color={tokens.success} />}
-                  </View>
-                  <Text
-                    style={[styles.cardName, { color: tokens.textPrimary }]}
-                    numberOfLines={1}
-                  >
-                    {m.name}
-                  </Text>
-                  <Text
-                    style={[styles.cardNotes, { color: tokens.textSecondary }]}
-                    numberOfLines={2}
-                  >
-                    {m.notes}
-                  </Text>
-                  <Text style={[styles.cardMeta, { color: tokens.textSecondary }]}>
-                    {totals.totalKcal} kcal • P {totals.totalProteinG}g • C {totals.totalCarbsG}g • F {totals.totalFatG}g
-                  </Text>
-                  {done && (
-                    <Text style={[styles.addedHint, { color: tokens.success }]}>
-                      Logged to your diary
-                    </Text>
-                  )}
-                </View>
-                <View
-                  style={[
-                    styles.addBadge,
-                    {
-                      backgroundColor: locked ? tokens.surfaceElevated : `${color}18`,
-                      borderColor: locked ? tokens.border : `${color}66`,
-                    },
-                  ]}
-                >
-                  {locked ? (
-                    <Lock size={14} color={tokens.textSecondary} />
-                  ) : (
-                    <Plus size={14} color={color} />
-                  )}
-                  <Text style={[styles.addText, { color: locked ? tokens.textSecondary : color }]}>
-                    {locked ? 'Locked' : done ? 'Logged' : 'Log'}
-                  </Text>
-                </View>
-              </Card>
-            </Pressable>
-          );
-        })}
-        {visibleMeals.length === 0 && (
-          <View style={styles.emptyWrap}>
-            <UtensilsCrossed size={32} color={tokens.textDisabled} />
-            <Text style={[styles.emptyText, { color: tokens.textSecondary }]}>
-              No meals here yet — check back soon.
-            </Text>
-          </View>
-        )}
-      </ScrollView>
+                  ))}
+                </ScrollView>
+                <Text style={[styles.sectionLabel, { color: tokens.textSecondary, marginTop: 4 }]}>ALL MEALS</Text>
+              </View>
+            )}
+            {visibleMeals.map((m) => (
+              <MealExploreCard
+                key={m.id}
+                meal={m}
+                packLabel={MEAL_PACKS.find((p) => p.id === m.pack)?.label ?? m.pack}
+                locked={m.premium && !premium}
+                done={justAddedId === m.id || myRecipeNames.has(m.name)}
+                onPress={() => handleMealCardPress(m)}
+              />
+            ))}
+            {visibleMeals.length === 0 && (
+              <View style={styles.emptyWrap}>
+                <UtensilsCrossed size={32} color={tokens.textDisabled} />
+                <Text style={[styles.emptyText, { color: tokens.textSecondary }]}>
+                  {mealQuery ? `No matches for “${mealQuery}” — try another ingredient.` : 'No meals here yet — check back soon.'}
+                </Text>
+                {mealQuery ? (
+                  <Pressable onPress={() => { setMealQuery(''); setMealFilter('all'); }}>
+                    <Text style={[styles.emptyLink, { color: tokens.textPrimary }]}>Clear search & filters</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            )}
+          </ScrollView>
         </>
       )}
 
-      {/* Template detail: exercises + Add to My Templates */}
-      <BottomSheet
-        isOpen={detail !== null}
+      <WorkoutDetailSheet
+        template={detail}
+        lockedPreview={detailLocked}
+        alreadyAdded={detail ? isExploreAdded(detail.id, detail.name) : false}
         onClose={() => setDetail(null)}
-        title={detail?.name ?? 'Template'}
-        size="md"
-        scroll={false}
-      >
-        {detail && (
-          <View style={styles.detailWrap}>
-            <ScrollView
-              style={styles.detailScroll}
-              contentContainerStyle={styles.detailScrollContent}
-              showsVerticalScrollIndicator={false}
-            >
-              {!!detail.notes && (
-                <Text style={[styles.detailNotes, { color: tokens.textSecondary }]}>
-                  {detail.notes}
-                </Text>
-              )}
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <View style={[styles.packPill, { backgroundColor: `${packColor(detail.pack, tokens)}22`, borderColor: `${packColor(detail.pack, tokens)}55` }]}>
-                  <Text style={[styles.packPillText, { color: packColor(detail.pack, tokens) }]}>
-                    {(EXPLORE_PACKS.find((p) => p.id === detail.pack)?.label ?? detail.pack).toUpperCase()}
-                  </Text>
-                </View>
-                <Text style={[styles.detailLabel, { color: tokens.textSecondary }]}>
-                  Exercises ({detail.exercises.length})
-                </Text>
-              </View>
-              <View style={styles.detailList}>
-                {detail.exercises.map((it, idx) => {
-                  const ex = EXERCISE_LIBRARY.find((e) => e.id === it.exerciseId);
-                  return (
-                    <View
-                      key={`${it.exerciseId}-${idx}`}
-                      style={[
-                        styles.detailRow,
-                        {
-                          backgroundColor: tokens.surfaceElevated,
-                          borderColor: tokens.border,
-                        },
-                      ]}
-                    >
-                      <View style={{ flex: 1, marginRight: 8 }}>
-                        <Text
-                          style={[styles.detailName, { color: tokens.textPrimary }]}
-                          numberOfLines={1}
-                        >
-                          {ex?.name || 'Exercise'}
-                        </Text>
-                        <Text style={[styles.detailMeta, { color: tokens.textSecondary }]}>
-                          {ex ? `${ex.primaryMuscle} • ${ex.equipment}` : ''}
-                          {it.note ? ` • ${it.note}` : ''}
-                        </Text>
-                      </View>
-                      <Text style={[styles.detailSets, { color: tokens.textPrimary }]}>
-                        {formatPrescription({
-                          id: '',
-                          templateId: '',
-                          exerciseId: it.exerciseId,
-                          plannedSets: it.plannedSets,
-                          plannedReps: it.plannedReps ?? null,
-                          sortOrder: idx,
-                        })}
-                      </Text>
-                    </View>
-                  );
-                })}
-              </View>
-            </ScrollView>
-            <View
-              style={[
-                styles.detailFooter,
-                { borderTopColor: tokens.border, backgroundColor: tokens.surface },
-              ]}
-            >
-              <Button
-                fullWidth
-                onPress={handleAddToMine}
-                style={{ backgroundColor: packColor(detail.pack, tokens), borderColor: packColor(detail.pack, tokens) }}
-                textColor={packOnColor(detail.pack, tokens)}
-                icon={<Plus size={18} color={packOnColor(detail.pack, tokens)} />}
-              >
-                Add to My Templates
-              </Button>
-            </View>
-          </View>
-        )}
-      </BottomSheet>
-
-      {/* Demo meal detail: macros, ingredients, Log + Save */}
-      <BottomSheet
-        isOpen={mealDetail !== null}
+        onAdd={handleAddToMine}
+        onUnlock={() => { setDetail(null); setShowPremium(true); }}
+        showStart={!!detail && !detail.premium && canQuickStart}
+        onStart={() => detail && handleStartExploreWorkout(detail)}
+      />
+      <MealDetailSheet
+        meal={mealDetail}
+        lockedPreview={mealDetailLocked}
+        slotName={slotName}
         onClose={() => setMealDetail(null)}
-        title={mealDetail?.name ?? 'Meal'}
-        size="md"
-        scroll={false}
-      >
-        {mealDetail && (() => {
-          const totals = mealTotals(mealDetail);
-          const color = packColor(mealDetail.pack, tokens);
-          const slotLabel = defaultMealSlot();
-          const slotName = slotLabel.charAt(0).toUpperCase() + slotLabel.slice(1);
-          return (
-            <View style={styles.detailWrap}>
-              <ScrollView
-                style={styles.detailScroll}
-                contentContainerStyle={styles.detailScrollContent}
-                showsVerticalScrollIndicator={false}
-              >
-                <View style={{ alignItems: 'center' }}>
-                  <ProgressRing
-                    size={120}
-                    strokeWidth={10}
-                    progress={1}
-                    label={`${totals.totalKcal}`}
-                    sublabel="kcal"
-                    color="#EC4899"
-                  />
-                </View>
-                <View style={styles.detailMacroRow}>
-                  {[
-                    { name: 'Protein', grams: totals.totalProteinG, ringColor: tokens.success },
-                    { name: 'Carbs', grams: totals.totalCarbsG, ringColor: '#0EA5E9' },
-                    { name: 'Fat', grams: totals.totalFatG, ringColor: '#F59E0B' },
-                  ].map((macro) => (
-                    <Card compact key={macro.name} style={styles.detailMacroCard}>
-                      <Text style={[styles.detailMacroName, { color: tokens.textPrimary }]}>
-                        {macro.name}
-                      </Text>
-                      <ProgressRing
-                        size={64}
-                        strokeWidth={7}
-                        progress={1}
-                        label={`${Math.round(macro.grams)}`}
-                        sublabel="g"
-                        color={macro.ringColor}
-                      />
-                    </Card>
-                  ))}
-                </View>
-                <Text style={[styles.detailNotes, { color: tokens.textSecondary }]}>
-                  {mealDetail.notes}
-                </Text>
-                <Text style={[styles.detailLabel, { color: tokens.textSecondary }]}>
-                  Ingredients ({mealDetail.items.length})
-                </Text>
-                <View style={styles.detailList}>
-                  {mealDetail.items.map((it, idx) => (
-                    <View
-                      key={`${it.foodName}-${idx}`}
-                      style={[
-                        styles.detailRow,
-                        {
-                          backgroundColor: tokens.surfaceElevated,
-                          borderColor: tokens.border,
-                        },
-                      ]}
-                    >
-                      <View style={{ flex: 1, marginRight: 8 }}>
-                        <Text
-                          style={[styles.detailName, { color: tokens.textPrimary }]}
-                          numberOfLines={1}
-                        >
-                          {it.foodName}
-                        </Text>
-                        <Text style={[styles.detailMeta, { color: tokens.textSecondary }]}>
-                          {it.grams}g • P: {Math.round(it.proteinPer100g * it.grams / 100 * 10) / 10}g | C: {Math.round(it.carbsPer100g * it.grams / 100 * 10) / 10}g | F: {Math.round(it.fatPer100g * it.grams / 100 * 10) / 10}g
-                        </Text>
-                      </View>
-                      <Text style={[styles.detailSets, { color: tokens.textPrimary }]}>
-                        {Math.round((it.kcalPer100g * it.grams) / 100)}
-                      </Text>
-                    </View>
-                  ))}
-                </View>
-              </ScrollView>
-              <View
-                style={[
-                  styles.detailFooter,
-                  { borderTopColor: tokens.border, backgroundColor: tokens.surface },
-                ]}
-              >
-                <Button
-                  fullWidth
-                  onPress={handleSaveAndLogMeal}
-                  style={{ backgroundColor: color, borderColor: color }}
-                  textColor={packOnColor(mealDetail.pack, tokens)}
-                  icon={<Plus size={18} color={packOnColor(mealDetail.pack, tokens)} />}
-                >
-                  {`Log to ${slotName}`}
-                </Button>
-                <Button
-                  fullWidth
-                  variant="secondary"
-                  onPress={handleSaveMealOnly}
-                  icon={<Bookmark size={16} color={tokens.textPrimary} />}
-                >
-                  Save to My Meals
-                </Button>
-              </View>
-            </View>
-          );
-        })()}
-      </BottomSheet>
+        onLog={handleSaveAndLogMeal}
+        onSave={handleSaveMealOnly}
+        onUnlock={() => { setMealDetail(null); setShowPremium(true); }}
+      />
 
       <PremiumSheet isOpen={showPremium} onClose={() => setShowPremium(false)} />
+
+      <Dialog
+        isOpen={duplicateConfirm !== null}
+        onClose={() => setDuplicateConfirm(null)}
+        title="Already in My Templates"
+        description={
+          duplicateConfirm
+            ? `“${duplicateConfirm.item.name}” is already in My Templates. ${
+                duplicateConfirm.action === 'start'
+                  ? 'Start a new workout from another copy?'
+                  : 'Add another copy?'
+              }`
+            : undefined
+        }
+        confirmText={duplicateConfirm?.action === 'start' ? 'Start Anyway' : 'Add Again'}
+        cancelText="Cancel"
+        onConfirm={handleConfirmDuplicate}
+      />
     </View>
   );
 };
 
 const styles = StyleSheet.create({
-  chipScroll: {
-    flexGrow: 0,
-    maxHeight: 38,
-  },
-  chipRow: {
-    flexGrow: 0,
-    gap: 8,
-    paddingHorizontal: 16,
-    paddingVertical: 6,
-    alignItems: 'center',
-  },
-  chip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 999,
-    borderWidth: 1,
-  },
-  chipText: {
-    fontSize: 12.5,
-    fontWeight: '800',
-    letterSpacing: 0.3,
-  },
   listContent: {
     gap: SPACING.md,
     paddingHorizontal: 16,
+    paddingTop: 8,
     paddingBottom: 32,
   },
-  card: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.md,
-    overflow: 'hidden',
-  },
-  cardAccent: {
-    position: 'absolute',
-    left: 0,
-    top: 0,
-    bottom: 0,
-    width: 5,
-    borderTopLeftRadius: BORDER_RADIUS.lg,
-    borderBottomLeftRadius: BORDER_RADIUS.lg,
-  },
-  cardBody: {
-    flex: 1,
-    gap: 2,
-  },
-  packPill: {
-    alignSelf: 'flex-start',
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 999,
-    borderWidth: 1,
-  },
-  packPillText: {
-    fontSize: 9,
+  sectionLabel: {
+    fontSize: 10,
     fontWeight: '800',
-    letterSpacing: 0.8,
-  },
-  cardName: {
-    fontSize: 15,
-    fontWeight: '700',
-  },
-  cardNotes: {
-    fontSize: 12,
-    marginTop: 2,
-  },
-  cardMeta: {
-    fontSize: 11,
-    marginTop: 4,
-  },
-  addedHint: {
-    fontSize: 11,
-    fontWeight: '700',
-    marginTop: 4,
-  },
-  addBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 12,
-    borderWidth: 1,
-  },
-  addText: {
-    fontSize: 12,
-    fontWeight: '700',
+    letterSpacing: 1,
   },
   emptyWrap: {
     alignItems: 'center',
@@ -847,71 +650,9 @@ const styles = StyleSheet.create({
     fontSize: 13,
     textAlign: 'center',
   },
-  detailWrap: {
-    flex: 1,
-  },
-  detailScroll: {
-    flex: 1,
-  },
-  detailScrollContent: {
-    paddingHorizontal: 20,
-    paddingTop: 16,
-    paddingBottom: SPACING.md,
-    gap: SPACING.md,
-  },
-  detailNotes: {
-    fontSize: 13,
-    fontStyle: 'italic',
-    lineHeight: 18,
-  },
-  detailLabel: {
-    fontSize: 10,
-    fontWeight: '800',
-    textTransform: 'uppercase',
-    letterSpacing: 1,
-  },
-  detailList: {
-    gap: SPACING.sm,
-  },
-  detailRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    padding: SPACING.md,
-    borderRadius: BORDER_RADIUS.md,
-    borderWidth: 1,
-  },
-  detailName: {
+  emptyLink: {
     fontSize: 13,
     fontWeight: '700',
-  },
-  detailMeta: {
-    fontSize: 10,
-    marginTop: 2,
-  },
-  detailSets: {
-    fontSize: 12,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
-  },
-  detailFooter: {
-    paddingHorizontal: 20,
-    paddingTop: SPACING.md,
-    borderTopWidth: 1,
-    gap: SPACING.sm,
-  },
-  detailMacroRow: {
-    flexDirection: 'row',
-    gap: SPACING.sm,
-  },
-  detailMacroCard: {
-    flex: 1,
-    alignItems: 'center',
-    gap: 6,
-    paddingVertical: SPACING.md,
-  },
-  detailMacroName: {
-    fontSize: 11,
-    fontWeight: '700',
+    textDecorationLine: 'underline',
   },
 });

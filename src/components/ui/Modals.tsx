@@ -29,6 +29,8 @@ export const BottomSheet: React.FC<{
   isOpen: boolean;
   onClose: () => void;
   title?: string;
+  /** Secondary line under the title (counts, hints). */
+  subtitle?: string;
   /** Fully custom header (replaces the default title + X row). */
   header?: React.ReactNode;
   children: React.ReactNode;
@@ -46,7 +48,7 @@ export const BottomSheet: React.FC<{
    * edge-to-edge). 0 (default) keeps the classic full-width sheet.
    */
   sideMargin?: number;
-}> = ({ isOpen, onClose, title, header, children, size = 'md', maxHeight, compact = false, scroll = true, sideMargin = 0 }) => {
+}> = ({ isOpen, onClose, title, subtitle, header, children, size = 'md', maxHeight, compact = false, scroll = true, sideMargin = 0 }) => {
   const { tokens } = useTheme();
   const insets = useSafeAreaInsets();
 
@@ -206,7 +208,7 @@ export const BottomSheet: React.FC<{
         >
           <View {...panResponder.panHandlers}>
             {/* Drag Handle */}
-            <View style={[styles.dragHandle, { backgroundColor: tokens.border }]} />
+            <View style={[styles.dragHandle, { backgroundColor: tokens.textDisabled }]} />
 
             {/* Header */}
             {header ?? (
@@ -216,15 +218,25 @@ export const BottomSheet: React.FC<{
                   { borderBottomColor: tokens.border, borderColor: tokens.border },
                 ]}
               >
-                <Text
-                  style={[
-                    styles.modalTitle,
-                    { color: tokens.textPrimary },
-                  ]}
-                  numberOfLines={1}
-                >
-                  {title || ''}
-                </Text>
+                <View style={{ flex: 1, paddingRight: 12 }}>
+                  <Text
+                    style={[
+                      styles.modalTitle,
+                      { color: tokens.textPrimary },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {title || ''}
+                  </Text>
+                  {subtitle ? (
+                    <Text
+                      style={[styles.modalSubtitle, { color: tokens.textSecondary }]}
+                      numberOfLines={1}
+                    >
+                      {subtitle}
+                    </Text>
+                  ) : null}
+                </View>
                 <Pressable
                   onPress={requestClose}
                   accessibilityLabel="Close"
@@ -232,6 +244,7 @@ export const BottomSheet: React.FC<{
                     styles.closeButton,
                     {
                       backgroundColor: tokens.surfaceElevated,
+                      borderColor: tokens.border,
                       opacity: pressed ? 0.7 : 1,
                     },
                   ]}
@@ -270,6 +283,8 @@ export const Dialog: React.FC<{
   onClose: () => void;
   title: string;
   description?: string;
+  /** Optional leading icon (e.g. a warning mark for destructive confirms). */
+  icon?: React.ReactNode;
   children?: React.ReactNode;
   confirmText?: string;
   confirmVariant?: 'primary' | 'destructive';
@@ -280,6 +295,7 @@ export const Dialog: React.FC<{
   onClose,
   title,
   description,
+  icon,
   children,
   confirmText = 'Confirm',
   confirmVariant = 'primary',
@@ -306,7 +322,8 @@ export const Dialog: React.FC<{
             },
           ]}
         >
-          <Text style={[styles.modalTitle, { color: tokens.textPrimary }]}>
+          {icon ? <View style={styles.dialogIcon}>{icon}</View> : null}
+          <Text style={[styles.dialogTitle, { color: tokens.textPrimary }]}>
             {title}
           </Text>
           {description ? (
@@ -371,15 +388,40 @@ export const AnchoredMenu: React.FC<{
   isOpen: boolean;
   onClose: () => void;
   anchorRef?: React.RefObject<any>;
+  /** Optional identity block rendered above the items. */
+  header?: React.ReactNode;
   items: {
     label: string;
     icon?: React.ReactNode;
     onPress: () => void;
     destructive?: boolean;
   }[];
-}> = ({ isOpen, onClose, items, anchorRef }) => {
+}> = ({ isOpen, onClose, items, anchorRef, header }) => {
   const { tokens } = useTheme();
   const { width: windowWidth } = useWindowDimensions();
+  // Gentle pop-in: the Modal itself fades, the card settles from just above.
+  // Plain animated values only (no interpolate) — the same pattern the
+  // BottomSheet sheet translation uses.
+  const enterOpacity = React.useRef(new Animated.Value(0)).current;
+  const enterSlide = React.useRef(new Animated.Value(-6)).current;
+  React.useEffect(() => {
+    if (isOpen) {
+      enterOpacity.setValue(0);
+      enterSlide.setValue(-6);
+      Animated.parallel([
+        Animated.timing(enterOpacity, {
+          toValue: 1,
+          duration: 170,
+          useNativeDriver: true,
+        }),
+        Animated.timing(enterSlide, {
+          toValue: 0,
+          duration: 170,
+          useNativeDriver: true,
+        }),
+      ]).start();
+    }
+  }, [isOpen, enterOpacity, enterSlide]);
 
   // anchorRef was accepted but never read, so the menu ignored its trigger and
   // always appeared at the same hardcoded spot regardless of where it was
@@ -422,7 +464,7 @@ export const AnchoredMenu: React.FC<{
     >
       <View style={styles.overlay}>
         <Pressable style={[styles.backdrop, { backgroundColor: tokens.scrim }]} onPress={onClose} />
-        <View
+        <Animated.View
           style={[
             styles.anchoredMenuContainer,
             {
@@ -430,9 +472,16 @@ export const AnchoredMenu: React.FC<{
               borderColor: tokens.border,
               right,
               top,
+              opacity: enterOpacity,
+              transform: [{ translateY: enterSlide }],
             },
           ]}
         >
+          {header ? (
+            <View style={[styles.menuHeader, { borderBottomColor: tokens.border }]}>
+              {header}
+            </View>
+          ) : null}
           {items.map((item, i) => (
             <Pressable
               key={i}
@@ -443,11 +492,27 @@ export const AnchoredMenu: React.FC<{
               style={({ pressed }) => [
                 styles.menuItem,
                 {
-                  backgroundColor: pressed ? 'rgba(0,0,0,0.05)' : 'transparent',
+                  backgroundColor: pressed ? 'rgba(127,127,127,0.18)' : 'transparent',
+                  borderBottomWidth: i < items.length - 1 ? 1 : 0,
+                  borderBottomColor: tokens.border,
                 },
               ]}
             >
-              {item.icon ? <View style={styles.menuItemIcon}>{item.icon}</View> : null}
+              {item.icon ? (
+                <View
+                  style={[
+                    styles.menuItemIconTile,
+                    {
+                      backgroundColor: item.destructive
+                        ? `${tokens.destructive}1A`
+                        : tokens.surfaceElevated,
+                      borderColor: item.destructive ? `${tokens.destructive}55` : tokens.border,
+                    },
+                  ]}
+                >
+                  {item.icon}
+                </View>
+              ) : null}
               <Text
                 style={[
                   styles.menuItemText,
@@ -460,7 +525,7 @@ export const AnchoredMenu: React.FC<{
               </Text>
             </Pressable>
           ))}
-        </View>
+        </Animated.View>
       </View>
     </Modal>
   );
@@ -492,9 +557,9 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   dragHandle: {
-    width: 36,
-    height: 4,
-    borderRadius: 2,
+    width: 48,
+    height: 5,
+    borderRadius: 3,
     alignSelf: 'center',
     marginTop: 10,
     marginBottom: 8,
@@ -504,20 +569,26 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 20,
-    paddingVertical: 12,
+    paddingVertical: 14,
     borderBottomWidth: 1,
   },
   modalTitle: {
-    fontSize: 17,
-    fontWeight: '700',
-    letterSpacing: -0.3,
+    fontSize: 20,
+    fontWeight: '800',
+    letterSpacing: -0.4,
+  },
+  modalSubtitle: {
+    fontSize: 12,
+    fontWeight: '500',
+    marginTop: 2,
   },
   closeButton: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
     alignItems: 'center',
     justifyContent: 'center',
+    borderWidth: 1,
   },
   modalContent: {
     flex: 1,
@@ -527,21 +598,30 @@ const styles = StyleSheet.create({
   },
   modalContentInner: {
     paddingHorizontal: 20,
-    paddingVertical: 16,
+    paddingVertical: 20,
     paddingBottom: 16,
+    gap: 16,
   },
   dialogContainer: {
     width: '100%',
     maxWidth: 384,
-    borderRadius: 20,
+    borderRadius: 24,
     borderWidth: 1,
-    padding: 20,
-    paddingTop: 16,
+    padding: 24,
+    paddingTop: 20,
     overflow: 'hidden',
   },
+  dialogIcon: {
+    marginBottom: 12,
+  },
+  dialogTitle: {
+    fontSize: 19,
+    fontWeight: '800',
+    letterSpacing: -0.3,
+  },
   dialogDescription: {
-    fontSize: 12,
-    lineHeight: 18,
+    fontSize: 13,
+    lineHeight: 20,
     marginTop: 8,
   },
   dialogChildren: {
@@ -551,16 +631,16 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'flex-end',
     gap: 10,
-    marginTop: 14,
+    marginTop: 18,
   },
   dialogButton: {
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 12,
+    paddingHorizontal: 18,
+    paddingVertical: 12,
+    borderRadius: 14,
   },
   dialogButtonText: {
-    fontSize: 12,
-    fontWeight: '600',
+    fontSize: 14,
+    fontWeight: '700',
   },
   anchoredMenuContainer: {
     position: 'absolute',
@@ -574,14 +654,26 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 12,
-    paddingVertical: 10,
+    paddingVertical: 12,
     borderRadius: 12,
   },
-  menuItemIcon: {
+  menuHeader: {
+    paddingHorizontal: 12,
+    paddingTop: 10,
+    paddingBottom: 12,
+    borderBottomWidth: 1,
+  },
+  menuItemIconTile: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
     marginRight: 10,
   },
   menuItemText: {
-    fontSize: 12,
-    fontWeight: '500',
+    fontSize: 13,
+    fontWeight: '600',
   },
 });

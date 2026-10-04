@@ -15,9 +15,11 @@ import {
   SegmentedControl,
   SectionHeader,
   Chip,
+  DobInput,
 } from '../../components/ui/BasicComponents';
 import { SPACING, BORDER_RADIUS } from '../../theme/spacing';
-import { ChevronLeft, ChevronRight, CheckCircle2, Pencil } from 'lucide-react-native';
+import { ChevronLeft, ChevronRight, CheckCircle2, Pencil, AlertCircle, Trash2 } from 'lucide-react-native';
+import { Dialog } from '../../components/ui/Modals';
 
 interface ProfileScreenProps {
   onBack: () => void;
@@ -120,6 +122,31 @@ const ProfileOverview: React.FC<{
   const [editingName, setEditingName] = useState(false);
   const [draftName, setDraftName] = useState(user.name);
   const [nameError, setNameError] = useState<string | null>(null);
+  // Danger zone lives here — deliberately tucked at the bottom of Profile
+  // instead of Settings so it is never one tap away.
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [isDeleting, setIsDeleting] = useState(false);
+
+  const handleDeleteAccount = async () => {
+    if (deleteConfirmText.toLowerCase() !== 'delete') return;
+    setIsDeleting(true);
+    // Erase cloud data first (RLS scopes it to the signed-in athlete), then
+    // wipe the device. Both are best-effort so a flaky connection can never
+    // strand the local copy.
+    try {
+      const { deleteCloudAccount } = await import('../../sync/supabaseBackend');
+      await deleteCloudAccount();
+    } catch { /* ignore — local wipe below still signs the user out */ }
+    try {
+      const { signOut } = await import('../auth/authService');
+      await signOut();
+    } catch { /* ignore */ }
+    await localDb.wipe();
+    setIsDeleting(false);
+    setShowDeleteModal(false);
+    setDeleteConfirmText('');
+  };
 
   const checks = [
     user.name.trim().length > 0,
@@ -151,7 +178,7 @@ const ProfileOverview: React.FC<{
         contentContainerStyle={{ gap: SPACING.sectionGap, paddingBottom: 60, paddingTop: SPACING.md }}
       >
         {/* Header */}
-        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingBottom: SPACING.xs }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', paddingBottom: SPACING.xs }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
             <Pressable
               onPress={onBack}
@@ -178,34 +205,49 @@ const ProfileOverview: React.FC<{
               </Text>
             </View>
           </View>
-          <Button size="sm" variant="secondary" onPress={onBack}>
-            Done
-          </Button>
         </View>
 
-        {/* Identity */}
-        <Card style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+        {/* Identity hero */}
+        <Card style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
           <View
             style={{
-              width: 56,
-              height: 56,
-              borderRadius: 28,
+              width: 72,
+              height: 72,
+              borderRadius: 36,
               alignItems: 'center',
               justifyContent: 'center',
               backgroundColor: tokens.accent,
+              borderWidth: 2,
+              borderColor: tokens.border,
             }}
           >
-            <Text style={{ fontWeight: '800', fontSize: 18, color: tokens.onAccent }}>
+            <Text style={{ fontWeight: '800', fontSize: 22, color: tokens.onAccent }}>
               {initialsOf(user.name)}
             </Text>
           </View>
           <View style={{ flex: 1 }}>
-            <Text style={{ fontSize: 16, fontWeight: '800', color: tokens.textPrimary }}>
+            <Text style={{ fontSize: 20, fontWeight: '800', letterSpacing: -0.3, color: tokens.textPrimary }}>
               {firstNameOf(user.name)}
             </Text>
-            <Text style={{ fontSize: 12, marginTop: 2, color: tokens.textSecondary }}>
+            <Text style={{ fontSize: 12, marginTop: 2, color: tokens.textSecondary }} numberOfLines={1}>
               {user.email}
             </Text>
+            <View
+              style={{
+                alignSelf: 'flex-start',
+                marginTop: 6,
+                paddingHorizontal: 10,
+                paddingVertical: 4,
+                borderRadius: 999,
+                borderWidth: 1,
+                borderColor: tokens.border,
+                backgroundColor: tokens.surfaceElevated,
+              }}
+            >
+              <Text style={{ fontSize: 10, fontWeight: '800', letterSpacing: 0.6, color: tokens.textSecondary }}>
+                {user.profileCompleted ? 'PROFILE COMPLETE' : `${done} OF ${checks.length} STEPS DONE`}
+              </Text>
+            </View>
           </View>
         </Card>
 
@@ -286,55 +328,51 @@ const ProfileOverview: React.FC<{
           )}
         </Card>
 
-        {/* Completeness */}
+        {/* Completeness hero */}
         <Card style={{ gap: SPACING.elementGap }}>
-          <SectionHeader
-            title={user.profileCompleted ? 'Profile complete' : 'Complete your profile'}
-            subtitle={
-              user.profileCompleted
-                ? 'Add or update training details anytime.'
-                : 'Add your details for smarter targets & analysis.'
-            }
-          />
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <View
-              style={{
-                flex: 1,
-                height: 8,
-                borderRadius: 999,
-                backgroundColor: tokens.border,
-                overflow: 'hidden',
-              }}
-            >
-              <View
-                style={{
-                  height: '100%',
-                  width: `${percent}%`,
-                  borderRadius: 999,
-                  backgroundColor: tokens.accent,
-                }}
-              />
+          <View style={{ flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between' }}>
+            <View style={{ flex: 1, paddingRight: 12 }}>
+              <Text style={{ fontSize: 16, fontWeight: '800', letterSpacing: -0.3, color: tokens.textPrimary }}>
+                {user.profileCompleted ? 'Profile complete' : 'Complete your profile'}
+              </Text>
+              <Text style={{ fontSize: 12, marginTop: 4, color: tokens.textSecondary }}>
+                {user.profileCompleted
+                  ? 'Add or update training details anytime.'
+                  : 'Add your details for smarter targets & analysis.'}
+              </Text>
             </View>
-            <Text style={{ fontSize: 12, fontWeight: '800', color: tokens.textPrimary }}>
+            <Text style={{ fontSize: 28, fontWeight: '800', letterSpacing: -0.5, color: tokens.textPrimary }}>
               {percent}%
             </Text>
           </View>
-          <Pressable
-            onPress={onEdit}
-            style={({ pressed }) => ({
-              flexDirection: 'row',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              paddingVertical: 12,
-              paddingHorizontal: 4,
-              opacity: pressed ? 0.7 : 1,
-            })}
+          <View
+            style={{
+              height: 12,
+              borderRadius: 999,
+              backgroundColor: tokens.surfaceElevated,
+              borderWidth: 1,
+              borderColor: tokens.border,
+              overflow: 'hidden',
+            }}
           >
-            <Text style={{ fontSize: 14, fontWeight: '700', color: tokens.textPrimary }}>
-              {user.profileCompleted ? 'Edit profile details' : 'Complete profile'}
-            </Text>
-            <ChevronRight size={18} color={tokens.textSecondary} />
-          </Pressable>
+            <View
+              style={{
+                height: '100%',
+                width: `${percent}%`,
+                borderRadius: 999,
+                backgroundColor: tokens.accent,
+              }}
+            />
+          </View>
+          <Button
+            size="sm"
+            variant="secondary"
+            fullWidth
+            onPress={onEdit}
+            icon={<ChevronRight size={16} color={tokens.textPrimary} />}
+          >
+            {user.profileCompleted ? 'Edit profile details' : 'Complete profile'}
+          </Button>
         </Card>
 
         {/* Body stats */}
@@ -367,45 +405,61 @@ const ProfileOverview: React.FC<{
         {/* Weight unit */}
         <Card style={{ gap: SPACING.elementGap }}>
           <SectionHeader title="Weight Display Unit" subtitle="Applies to every analysis screen" />
+          <SegmentedControl
+            options={[
+              { value: 'kg', label: 'KG' },
+              { value: 'lb', label: 'LB' },
+            ]}
+            value={weightUnit}
+            onChange={(unit) => setWeightUnit(unit as 'kg' | 'lb')}
+          />
+        </Card>
+
+        {/* Danger zone — tucked at the very bottom, low emphasis */}
+        <Pressable
+          onPress={() => {
+            setDeleteConfirmText('');
+            setShowDeleteModal(true);
+          }}
+          style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1, alignItems: 'center', paddingVertical: 8 })}
+        >
+          <Text style={{ fontSize: 12, fontWeight: '500', color: tokens.textDisabled }}>
+            Delete Account
+          </Text>
+        </Pressable>
+      </ScrollView>
+
+      <Dialog
+        isOpen={showDeleteModal}
+        onClose={() => setShowDeleteModal(false)}
+        title="Delete Account?"
+        description="This action is irreversible. Your cloud data and this device's copy are both erased."
+        icon={
           <View
             style={{
-              flexDirection: 'row',
-              borderRadius: BORDER_RADIUS.md,
-              padding: 4,
-              gap: 4,
-              borderWidth: 1,
-              backgroundColor: tokens.surfaceElevated,
-              borderColor: tokens.border,
+              width: 44,
+              height: 44,
+              borderRadius: 14,
+              alignItems: 'center',
+              justifyContent: 'center',
+              backgroundColor: tokens.destructive,
             }}
           >
-            {(['kg', 'lb'] as const).map((unit) => (
-              <Pressable
-                key={unit}
-                onPress={() => setWeightUnit(unit)}
-                style={{
-                  flex: 1,
-                  paddingVertical: 8,
-                  borderRadius: 9,
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  backgroundColor: weightUnit === unit ? tokens.accent : 'transparent',
-                }}
-              >
-                <Text
-                  style={{
-                    fontSize: 12,
-                    fontWeight: '700',
-                    textTransform: 'uppercase',
-                    color: weightUnit === unit ? tokens.onAccent : tokens.textSecondary,
-                  }}
-                >
-                  {unit}
-                </Text>
-              </Pressable>
-            ))}
+            <Trash2 size={20} color="#FFFFFF" />
           </View>
-        </Card>
-      </ScrollView>
+        }
+        confirmText={isDeleting ? 'Deleting…' : 'Confirm'}
+        confirmVariant="destructive"
+        onConfirm={handleDeleteAccount}
+      >
+        <View style={{ marginTop: SPACING.lg }}>
+          <Input
+            placeholder="Type DELETE to confirm"
+            value={deleteConfirmText}
+            onChange={setDeleteConfirmText}
+          />
+        </View>
+      </Dialog>
     </Screen>
   );
 };
@@ -416,19 +470,28 @@ const StatRow: React.FC<{ label: string; value: string; last?: boolean }> = ({
   last,
 }) => {
   const { tokens } = useTheme();
+  const isUnset = value === 'Not set';
   return (
     <View
       style={{
         flexDirection: 'row',
         justifyContent: 'space-between',
         alignItems: 'center',
-        paddingVertical: 8,
+        paddingVertical: 10,
         borderBottomWidth: last ? 0 : 1,
         borderBottomColor: tokens.border,
       }}
     >
       <Text style={{ fontSize: 13, color: tokens.textSecondary }}>{label}</Text>
-      <Text style={{ fontSize: 13, fontWeight: '700', color: tokens.textPrimary }}>{value}</Text>
+      <Text
+        style={{
+          fontSize: 13,
+          fontWeight: isUnset ? '500' : '700',
+          color: isUnset ? tokens.textDisabled : tokens.textPrimary,
+        }}
+      >
+        {value}
+      </Text>
     </View>
   );
 };
@@ -499,123 +562,143 @@ const CompleteProfileForm: React.FC<{
 
   return (
     <Screen style={{ paddingTop: 4 }}>
-      <ScrollView
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ gap: SPACING.sectionGap, paddingBottom: 60, paddingTop: SPACING.md }}
-      >
-        {/* Header */}
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingBottom: SPACING.xs }}>
-          <Pressable
-            onPress={onBack}
-            accessibilityLabel="Back to profile"
-            style={{
-              width: 40,
-              height: 40,
-              borderRadius: 20,
-              alignItems: 'center',
-              justifyContent: 'center',
-              backgroundColor: tokens.surfaceElevated,
-              borderWidth: 1,
-              borderColor: tokens.border,
-            }}
-          >
-            <ChevronLeft size={20} color={tokens.textPrimary} />
-          </Pressable>
-          <View>
-            <Text style={{ fontSize: 24, fontWeight: '800', letterSpacing: -0.5, color: tokens.textPrimary }}>
-              Complete Profile
-            </Text>
-            <Text style={{ fontSize: 12, marginTop: 2, color: tokens.textSecondary }}>
-              Powers calories, targets & analysis
-            </Text>
-          </View>
-        </View>
-
-        {error && (
-          <View
-            style={{
-              padding: 12,
-              borderRadius: BORDER_RADIUS.md,
-              borderWidth: 1,
-              backgroundColor: tokens.surfaceElevated,
-              borderColor: tokens.destructive,
-            }}
-          >
-            <Text style={{ fontSize: 13, fontWeight: '700', color: tokens.destructive }}>{error}</Text>
-          </View>
-        )}
-
-        {/* Basics */}
-        <Card style={{ gap: 4 }}>
-          <SectionHeader title="Basics" />
-          <Input label="Display Name" value={name} onChange={setName} placeholder="Alex" />
-          <Input label="Date of Birth" value={dob} onChange={setDob} placeholder="YYYY-MM-DD" />
-          <View style={{ marginBottom: 12 }}>
-            <Text style={{ fontSize: 13, fontWeight: '500', marginBottom: 8, color: tokens.textSecondary }}>
-              Gender
-            </Text>
-            <SegmentedControl
-              options={[
-                { value: 'male', label: 'Male' },
-                { value: 'female', label: 'Female' },
-              ]}
-              value={sex}
-              onChange={(v) => setSex(v as Sex)}
-            />
-          </View>
-        </Card>
-
-        {/* Body */}
-        <Card style={{ gap: 4 }}>
-          <SectionHeader title="Body" />
-          <View style={{ flexDirection: 'row', gap: 12 }}>
-            <View style={{ flex: 1, minWidth: 0 }}>
-              <NumberInput
-                label={`Weight (${weightUnit})`}
-                value={displayWeight}
-                onChange={handleWeightChange}
-                step={weightUnit === 'lb' ? 1 : 0.5}
-                min={weightUnit === 'lb' ? 66 : 30}
-              />
-            </View>
-            <View style={{ flex: 1, minWidth: 0 }}>
-              <NumberInput label="Height (cm)" value={heightCm} onChange={setHeightCm} step={1} min={100} />
+      <View style={{ flex: 1 }}>
+        <ScrollView
+          showsVerticalScrollIndicator={false}
+          style={{ flex: 1 }}
+          contentContainerStyle={{ gap: SPACING.sectionGap, paddingBottom: 24, paddingTop: SPACING.md }}
+        >
+          {/* Header */}
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingBottom: SPACING.xs }}>
+            <Pressable
+              onPress={onBack}
+              accessibilityLabel="Back to profile"
+              style={{
+                width: 40,
+                height: 40,
+                borderRadius: 20,
+                alignItems: 'center',
+                justifyContent: 'center',
+                backgroundColor: tokens.surfaceElevated,
+                borderWidth: 1,
+                borderColor: tokens.border,
+              }}
+            >
+              <ChevronLeft size={20} color={tokens.textPrimary} />
+            </Pressable>
+            <View>
+              <Text style={{ fontSize: 24, fontWeight: '800', letterSpacing: -0.5, color: tokens.textPrimary }}>
+                Complete Profile
+              </Text>
+              <Text style={{ fontSize: 12, marginTop: 2, color: tokens.textSecondary }}>
+                Powers calories, targets & analysis
+              </Text>
             </View>
           </View>
-        </Card>
 
-        {/* Goal */}
-        <Card style={{ gap: SPACING.elementGap }}>
-          <SectionHeader title="Training Goal" />
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
-            {FITNESS_GOALS.map((g) => (
-              <Chip key={g.value} label={g.label} selected={fitnessGoal === g.value} onPress={() => setFitnessGoal(g.value)} />
-            ))}
-          </View>
-        </Card>
+          {error && (
+            <View
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 10,
+                padding: 14,
+                borderRadius: BORDER_RADIUS.md,
+                borderWidth: 1,
+                backgroundColor: tokens.surfaceElevated,
+                borderColor: tokens.destructive,
+              }}
+            >
+              <AlertCircle size={18} color={tokens.destructive} />
+              <Text style={{ flex: 1, fontSize: 13, fontWeight: '700', color: tokens.destructive }}>{error}</Text>
+            </View>
+          )}
 
-        {/* Activity */}
-        <Card style={{ gap: SPACING.elementGap }}>
-          <SectionHeader title="Activity Level" subtitle="Drives daily calorie targets" />
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
-            {ACTIVITY_LEVELS.map((a) => (
-              <Chip
-                key={a.value}
-                label={a.label}
-                selected={activityLevel === a.value}
-                onPress={() => setActivityLevel(a.value)}
+          {/* 01 Basics */}
+          <Card style={{ gap: 4 }}>
+            <SectionHeader title="01 · Basics" />
+            <Input label="Display Name" value={name} onChange={setName} placeholder="Alex" />
+            <DobInput value={dob} onChange={setDob} />
+            <View style={{ marginBottom: 12 }}>
+              <Text style={{ fontSize: 13, fontWeight: '500', marginBottom: 8, color: tokens.textSecondary }}>
+                Gender
+              </Text>
+              <SegmentedControl
+                options={[
+                  { value: 'male', label: 'Male' },
+                  { value: 'female', label: 'Female' },
+                ]}
+                value={sex}
+                onChange={(v) => setSex(v as Sex)}
               />
-            ))}
-          </View>
-        </Card>
+            </View>
+          </Card>
 
-        <Button fullWidth size="lg" onPress={handleSave}>
-          <CheckCircle2 size={16} color="#FFFFFF" />
-          <Text style={{ color: '#FFFFFF', marginLeft: 8, fontWeight: '700', fontSize: 16 }}>
+          {/* 02 Body */}
+          <Card style={{ gap: 4 }}>
+            <SectionHeader title="02 · Body" />
+            <View style={{ flexDirection: 'row', gap: 12 }}>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <NumberInput
+                  label={`Weight (${weightUnit})`}
+                  value={displayWeight}
+                  onChange={handleWeightChange}
+                  step={weightUnit === 'lb' ? 1 : 0.5}
+                  min={weightUnit === 'lb' ? 66 : 30}
+                />
+              </View>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <NumberInput label="Height (cm)" value={heightCm} onChange={setHeightCm} step={1} min={100} />
+              </View>
+            </View>
+          </Card>
+
+          {/* 03 Goal */}
+          <Card style={{ gap: SPACING.elementGap }}>
+            <SectionHeader title="03 · Training Goal" />
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
+              {FITNESS_GOALS.map((g) => (
+                <Chip key={g.value} label={g.label} selected={fitnessGoal === g.value} onPress={() => setFitnessGoal(g.value)} />
+              ))}
+            </View>
+          </Card>
+
+          {/* 04 Activity */}
+          <Card style={{ gap: SPACING.elementGap }}>
+            <SectionHeader title="04 · Activity Level" subtitle="Drives daily calorie targets" />
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
+              {ACTIVITY_LEVELS.map((a) => (
+                <Chip
+                  key={a.value}
+                  label={a.label}
+                  selected={activityLevel === a.value}
+                  onPress={() => setActivityLevel(a.value)}
+                />
+              ))}
+            </View>
+          </Card>
+        </ScrollView>
+
+        {/* Pinned save footer */}
+        <View
+          style={{
+            borderTopWidth: 1,
+            borderTopColor: tokens.border,
+            backgroundColor: tokens.bg,
+            paddingTop: 12,
+            paddingBottom: 12,
+          }}
+        >
+          <Button
+            fullWidth
+            size="lg"
+            onPress={handleSave}
+            icon={<CheckCircle2 size={16} color={tokens.onAccent} />}
+          >
             Save Profile
-          </Text>
-        </Button>
-      </ScrollView>
+          </Button>
+        </View>
+      </View>
     </Screen>
   );
 };

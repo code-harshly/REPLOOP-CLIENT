@@ -36,6 +36,14 @@ describe('exploreTemplates', () => {
     }
   });
 
+  it('ships level, duration and goal metadata for cards', () => {
+    for (const t of EXPLORE_TEMPLATES) {
+      expect(['Beginner', 'Intermediate', 'Advanced']).toContain(t.level);
+      expect(t.minutes).toBeGreaterThan(0);
+      expect(t.goal?.trim().length).toBeGreaterThan(0);
+    }
+  });
+
   it('ships the Golden Era Arnold Split on the premium shelf', () => {
     const names = EXPLORE_TEMPLATES.filter((t) => t.premium).map((t) => t.name);
     expect(names).toEqual(

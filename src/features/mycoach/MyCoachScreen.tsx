@@ -47,6 +47,7 @@ export const MyCoachScreen: React.FC<MyCoachScreenProps> = ({ onBack, onOpenChat
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [firstLoad, setFirstLoad] = useState(true);
   const [revokeTarget, setRevokeTarget] = useState<string | null>(null);
 
   const refresh = async () => {
@@ -71,6 +72,7 @@ export const MyCoachScreen: React.FC<MyCoachScreenProps> = ({ onBack, onOpenChat
       setError(describeCloudError(e, 'Loading your coaches'));
     } finally {
       setRefreshing(false);
+      setFirstLoad(false);
     }
   };
 
@@ -202,6 +204,26 @@ export const MyCoachScreen: React.FC<MyCoachScreenProps> = ({ onBack, onOpenChat
         )}
 
         {/* Active pairings */}
+        {firstLoad && !error && (
+          <>
+            {[0, 1].map((i) => (
+              <Card key={`skeleton-${i}`} style={{ gap: 8, opacity: 0.7 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                  <View
+                    style={{
+                      width: 52, height: 52, borderRadius: 26,
+                      backgroundColor: tokens.border,
+                    }}
+                  />
+                  <View style={{ flex: 1, gap: 6 }}>
+                    <View style={{ height: 14, borderRadius: 7, backgroundColor: tokens.border, width: '60%' }} />
+                    <View style={{ height: 12, borderRadius: 6, backgroundColor: tokens.border, width: '40%' }} />
+                  </View>
+                </View>
+              </Card>
+            ))}
+          </>
+        )}
         {active.map((link) => {
           const card = cards[link.coachId];
           return (
@@ -232,8 +254,13 @@ export const MyCoachScreen: React.FC<MyCoachScreenProps> = ({ onBack, onOpenChat
                     {programDaysLeft(link)} day{programDaysLeft(link) === 1 ? '' : 's'} left in program
                   </Text>
                 </View>
-                <Button size="sm" variant="secondary" onPress={() => onOpenChat(link.coachId, cards[link.coachId]?.name || 'Coach')}>
-                  <MessageCircle size={14} color={tokens.textPrimary} />
+                <Button
+                  size="sm"
+                  onPress={() => onOpenChat(link.coachId, cards[link.coachId]?.name || 'Coach')}
+                  style={{ backgroundColor: '#22C55E', borderColor: '#22C55E' }}
+                  textColor="#000000"
+                >
+                  <MessageCircle size={14} color="#000000" />
                 </Button>
               </View>
 
@@ -390,7 +417,13 @@ export const MyCoachScreen: React.FC<MyCoachScreenProps> = ({ onBack, onOpenChat
               <Text style={{ fontSize: 12, color: tokens.textSecondary }}>
                 Pairing shares the categories above. You can restrict or revoke anytime.
               </Text>
-              <Button fullWidth onPress={handleRequest} disabled={busy}>
+              <Button
+                fullWidth
+                onPress={handleRequest}
+                disabled={busy}
+                style={{ backgroundColor: '#22C55E', borderColor: '#22C55E' }}
+                textColor="#000000"
+              >
                 {busy ? 'Sending…' : 'Request Pairing'}
               </Button>
             </View>
