@@ -1,5 +1,5 @@
-import React, { useState, useRef, useMemo, useEffect } from 'react';
-import { View, Text, ScrollView, Pressable, TextInput, Dimensions, ActivityIndicator, RefreshControl } from 'react-native';
+import React, { useState, useRef, useMemo, useEffect, useCallback } from 'react';
+import { View, Text, ScrollView, Pressable, TextInput, Dimensions, RefreshControl, Animated } from 'react-native';
 import { Image as ExpoImage } from 'expo-image';
 import { localDb, generateId } from '../../db/localDb';
 import { toLocalDateKey } from '../../lib/dates';
@@ -12,6 +12,9 @@ import {
   followCoach,
   unfollowCoach,
   requestPairing,
+  validatePairingFields,
+  fetchCoachUnreadCount,
+  subscribeMyMessages,
   fetchReviewsForCoach,
   fetchMyReview,
   upsertReview,
@@ -34,6 +37,8 @@ import { isPremiumUser } from '../../lib/premium';
 import { PremiumSheet } from '../explore/PremiumSheet';
 import { apiUrl, authHeaders, isApiConfigured } from '../../lib/apiConfig';
 import { useKeyboardHeight } from '../../lib/useKeyboardHeight';
+import { tap } from '../../lib/feedback';
+import { SkeletonBlock } from '../../components/ui/BasicComponents';
 
 /** One directory row: public card + aggregates + my relationship to them. */
 export interface DirectoryEntry {
@@ -52,6 +57,7 @@ export function filterDirectory(coaches: DirectoryCoach[], query: string): Direc
       coach.name.toLowerCase().includes(q) ||
       coach.gym.toLowerCase().includes(q) ||
       coach.bio.toLowerCase().includes(q) ||
+      (coach.description ?? '').toLowerCase().includes(q) ||
       coach.specialties.some((s) => s.toLowerCase().includes(q))
   );
 }
@@ -73,6 +79,17 @@ const initialsOf = (name?: string) => {
   if (!first) return 'CO';
   return first.slice(0, 2).toUpperCase();
 };
+
+/** Unread marker for chat buttons — same green as the nav dot. */
+const CHAT_DOT = {
+  position: 'absolute' as const,
+  top: 3,
+  right: 3,
+  width: 10,
+  height: 10,
+  borderRadius: 5,
+  backgroundColor: '#22C55E',
+};
 import {
   Star,
   CheckCircle2,
@@ -83,6 +100,7 @@ import {
   ShieldCheck,
   Search,
   ChevronLeft,
+  Settings,
 } from 'lucide-react-native';
 import { useTheme } from '../../theme/tokens';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -111,6 +129,8 @@ export const CoachScreen: React.FC<{
   const [error, setError] = useState<string | null>(null);
   const [connectError, setConnectError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  // Unread per coach — drives the green dots on the chat buttons below.
+  const [unreadByCoach, setUnreadByCoach] = useState<Record<string, number>>({});
 
   const refresh = async () => {
     setError(null);
@@ -169,6 +189,45 @@ export const CoachScreen: React.FC<{
     void refresh().finally(() => setRefreshing(false));
   };
 
+  // Per-coach unread counts for the My Coach chat buttons. Re-runs when the
+  // link list changes (accept/revoke), and on any inbound message insert so
+  // the dot lights while the user sits on the Trainers sub-tab.
+  const refreshUnread = useCallback(async (coachIds: string[]) => {
+    if (coachIds.length === 0) {
+      setUnreadByCoach({});
+      return;
+    }
+    const settled = await Promise.all(
+      coachIds.map(async (id) => [id, await fetchCoachUnreadCount(id)] as const)
+    );
+    const map: Record<string, number> = {};
+    for (const [id, count] of settled) {
+      if (count > 0) map[id] = count;
+    }
+    setUnreadByCoach(map);
+  }, []);
+
+  useEffect(() => {
+    void refreshUnread([...new Set(links.map((l) => l.coachId))]);
+  }, [links, refreshUnread]);
+
+  useEffect(() => {
+    // Mount-only subscription: an insert refreshes just that coach's count
+    // (merged, so the other coaches' dots survive) without rebuilding the
+    // channel on every link change.
+    const unsub = subscribeMyMessages((msg) => {
+      void fetchCoachUnreadCount(msg.coachId).then((count) => {
+        setUnreadByCoach((prev) => {
+          const next = { ...prev };
+          if (count > 0) next[msg.coachId] = count;
+          else delete next[msg.coachId];
+          return next;
+        });
+      });
+    });
+    return unsub;
+  }, []);
+
   const linkByCoach = useMemo(() => {
     const map = new Map<string, CoachClientLink>();
     for (const l of links) map.set(l.coachId, l);
@@ -221,7 +280,7 @@ export const CoachScreen: React.FC<{
   const connectCoach = connectId ? directory.find((c) => c.id === connectId) ?? null : null;
   const rateEntry = rateId ? entries.find((e) => e.coach.id === rateId) ?? null : null;
 
-  const handleConnect = async (coachId: string, message: string) => {
+  const handleConnect = async (coachId: string, details: { contact: string; goals: string; message: string }) => {
     setBusyId(coachId);
     setConnectError(null);
     try {
@@ -231,7 +290,7 @@ export const CoachScreen: React.FC<{
         setConnectError("That's your own coach listing — you can't connect to yourself.");
         return;
       }
-      await requestPairing(coachId, message);
+      await requestPairing(coachId, { name: localDb.getUser()?.name || '', ...details });
       const user = localDb.getUser();
       if (user) {
         localDb.addConsent({
@@ -254,12 +313,22 @@ export const CoachScreen: React.FC<{
   };
 
   const handleFollowToggle = async (entry: DirectoryEntry) => {
+    // Optimistic flip: the button and sort order update instantly, then the
+    // server call reconciles. Roll back on failure.
+    const wasFollowed = entry.followed;
+    tap();
     setBusyId(entry.coach.id);
+    setFollowedIds((prev) =>
+      wasFollowed ? prev.filter((id) => id !== entry.coach.id) : [...prev, entry.coach.id]
+    );
     try {
-      if (entry.followed) await unfollowCoach(entry.coach.id);
+      if (wasFollowed) await unfollowCoach(entry.coach.id);
       else await followCoach(entry.coach.id);
       setFollowedIds(await fetchMyFollows().catch(() => followedIds));
     } catch {
+      setFollowedIds((prev) =>
+        wasFollowed ? [...prev, entry.coach.id] : prev.filter((id) => id !== entry.coach.id)
+      );
       setError('Could not update follow. Retry when online.');
     } finally {
       setBusyId(null);
@@ -301,11 +370,23 @@ export const CoachScreen: React.FC<{
         </View>
 
         {loading ? (
-          <View className="items-center py-12">
-            <ActivityIndicator size="small" color={tokens.textSecondary} />
-            <Text className="text-xs mt-3" style={{ color: tokens.textSecondary }}>
-              Loading coaches…
-            </Text>
+          <View style={{ gap: 12 }} accessibilityLabel="Loading coaches">
+            {[0, 1, 2].map((i) => (
+              <View
+                key={`coach-skeleton-${i}`}
+                className="p-4 rounded-3xl border"
+                style={{ backgroundColor: tokens.surfaceElevated, borderColor: tokens.border, gap: 10 }}
+              >
+                <View className="flex-row items-center" style={{ gap: 12 }}>
+                  <SkeletonBlock width={48} height={48} radius={24} />
+                  <View style={{ flex: 1, gap: 6 }}>
+                    <SkeletonBlock width="60%" height={14} />
+                    <SkeletonBlock width="40%" height={12} />
+                  </View>
+                </View>
+                <SkeletonBlock width="100%" height={36} radius={12} />
+              </View>
+            ))}
           </View>
         ) : error && entries.length === 0 ? (
           <View className="items-center py-12 rounded-3xl border border-dashed" style={{ borderColor: tokens.border }}>
@@ -318,6 +399,7 @@ export const CoachScreen: React.FC<{
         ) : tab === 'mine' ? (
           <MyCoachSection
             entries={mineEntries}
+            unreadByCoach={unreadByCoach}
             onOpenChat={onOpenChat}
             onManageCoach={onManageCoach}
           />
@@ -406,7 +488,7 @@ export const CoachScreen: React.FC<{
             setConnectId(null);
             setConnectError(null);
           }}
-          onSend={(message) => void handleConnect(connectCoach.id, message)}
+          onSend={(details) => void handleConnect(connectCoach.id, details)}
         />
       )}
 
@@ -542,9 +624,11 @@ const CoachCard: React.FC<{
 
 const MyCoachSection: React.FC<{
   entries: DirectoryEntry[];
+  /** coachId -> unread count; a positive value shows a green dot. */
+  unreadByCoach: Record<string, number>;
   onOpenChat: (coachId: string, coachName: string) => void;
   onManageCoach: () => void;
-}> = ({ entries, onOpenChat, onManageCoach }) => {
+}> = ({ entries, unreadByCoach, onOpenChat, onManageCoach }) => {
   const { tokens } = useTheme();
   if (entries.length === 0) {
     return (
@@ -561,8 +645,26 @@ const MyCoachSection: React.FC<{
   }
   return (
     <View style={{ gap: 12 }}>
+      {/* Section header: title left, single Settings action top-right that
+          opens management for every coach (sharing, revoke, pairing). */}
+      <View className="flex-row items-center justify-between">
+        <Text className="font-bold" style={{ color: tokens.textPrimary }}>
+          My Coach{entries.length > 1 ? ` (${entries.length})` : ''}
+        </Text>
+        <Pressable
+          onPress={onManageCoach}
+          accessibilityLabel="Manage coaches"
+          accessibilityHint="Open settings to manage every coach"
+          hitSlop={8}
+          className="p-2 rounded-full border"
+          style={{ backgroundColor: tokens.surface, borderColor: tokens.border }}
+        >
+          <Settings size={18} color={tokens.textPrimary} />
+        </Pressable>
+      </View>
       {entries.map((entry) => {
         const live = entry.linkStatus === 'active';
+        const hasUnread = (unreadByCoach[entry.coach.id] ?? 0) > 0;
         return (
           <View
             key={entry.coach.id}
@@ -598,20 +700,18 @@ const MyCoachSection: React.FC<{
                   accessibilityLabel={`Chat with ${entry.coach.name}`}
                 >
                   <MessageCircle size={16} color={tokens.textPrimary} />
+                  {hasUnread ? (
+                    <View
+                      accessibilityRole="text"
+                      accessibilityLabel={`New message from ${entry.coach.name}`}
+                      style={CHAT_DOT}
+                    />
+                  ) : null}
                 </Pressable>
               )}
             </View>
-            <View className="flex-row mt-3" style={{ gap: 8 }}>
-              <Pressable
-                onPress={onManageCoach}
-                className="flex-1 py-2 rounded-xl border flex-row items-center justify-center"
-                style={{ borderColor: tokens.border }}
-              >
-                <Text className="text-xs font-bold" style={{ color: tokens.textPrimary }}>
-                  Manage
-                </Text>
-              </Pressable>
-              {live && (
+            {live && (
+              <View className="flex-row mt-3" style={{ gap: 8 }}>
                 <Pressable
                   onPress={() => onOpenChat(entry.coach.id, entry.coach.name)}
                   className="flex-1 py-2 rounded-xl flex-row items-center justify-center"
@@ -621,9 +721,16 @@ const MyCoachSection: React.FC<{
                   <Text className="text-xs font-bold ml-1" style={{ color: tokens.onAccent }}>
                     Chat
                   </Text>
+                  {hasUnread ? (
+                    <View
+                      accessibilityRole="text"
+                      accessibilityLabel={`New message from ${entry.coach.name}`}
+                      style={[CHAT_DOT, { top: 5, right: 8 }]}
+                    />
+                  ) : null}
                 </Pressable>
-              )}
-            </View>
+              </View>
+            )}
           </View>
         );
       })}
@@ -719,6 +826,13 @@ const CoachDetailModal: React.FC<{
               </View>
             ) : null}
 
+            {coach.description ? (
+              <View className="mb-6 p-4 rounded-2xl border" style={{ backgroundColor: tokens.surfaceElevated, borderColor: tokens.border }}>
+                <Text className="text-[10px] font-bold uppercase tracking-wider mb-1" style={{ color: tokens.textSecondary }}>Description</Text>
+                <Text className="text-xs leading-relaxed" style={{ color: tokens.textSecondary }}>{coach.description}</Text>
+              </View>
+            ) : null}
+
             {coach.specialties.length > 0 && (
               <View className="mb-6">
                 <Text className="text-[10px] font-bold uppercase tracking-wider mb-2" style={{ color: tokens.textSecondary }}>Specialties</Text>
@@ -803,17 +917,36 @@ const ConnectSheet: React.FC<{
   busy: boolean;
   error: string | null;
   onClose: () => void;
-  onSend: (message: string) => void;
+  onSend: (details: { contact: string; goals: string; message: string }) => void;
 }> = ({ coach, busy, error, onClose, onSend }) => {
   const { tokens } = useTheme();
+  const [contact, setContact] = useState('');
+  const [goals, setGoals] = useState('');
   const [message, setMessage] = useState('');
+  const [formError, setFormError] = useState<string | null>(null);
   const remaining = 500 - message.trim().length;
+
+  const handleSend = () => {
+    const fieldError = validatePairingFields(contact, goals);
+    if (fieldError) {
+      setFormError(fieldError);
+      return;
+    }
+    setFormError(null);
+    onSend({ contact: contact.trim(), goals: goals.trim(), message: message.trim().slice(0, 500) });
+  };
+
+  const inputStyle = {
+    backgroundColor: tokens.surfaceElevated,
+    borderColor: tokens.border,
+    color: tokens.textPrimary,
+  };
 
   return (
     <BottomSheet
       isOpen
       onClose={onClose}
-      maxHeight={Math.round(Dimensions.get('window').height * 0.6)}
+      maxHeight={Math.round(Dimensions.get('window').height * 0.85)}
       scroll={false}
       header={
         <View className="px-5 py-4 flex-row items-center justify-between border-b" style={{ borderColor: tokens.border }}>
@@ -828,39 +961,68 @@ const ConnectSheet: React.FC<{
     >
       <View className="p-5" style={{ gap: 12 }}>
         <Text className="text-xs" style={{ color: tokens.textSecondary }}>
-          The coach sees your message with the request and decides whether to accept.
+          The coach sees this with your request and decides whether to accept.
         </Text>
-        <TextInput
-          value={message}
-          onChangeText={(t) => setMessage(t.slice(0, 500))}
-          placeholder="Hi! I want help with… (optional)"
-          placeholderTextColor={tokens.textDisabled}
-          multiline
-          numberOfLines={4}
-          textAlignVertical="top"
-          className="w-full p-4 rounded-2xl border"
-          style={{
-            minHeight: 110,
-            backgroundColor: tokens.surfaceElevated,
-            borderColor: tokens.border,
-            color: tokens.textPrimary,
-          }}
-        />
+        <View style={{ gap: 4 }}>
+          <Text className="text-xs font-bold" style={{ color: tokens.textPrimary }}>
+            WhatsApp number
+          </Text>
+          <TextInput
+            value={contact}
+            onChangeText={(t) => setContact(t.slice(0, 200))}
+            placeholder="+91 98765 43210"
+            placeholderTextColor={tokens.textDisabled}
+            className="w-full p-4 rounded-2xl border"
+            style={inputStyle}
+          />
+        </View>
+        <View style={{ gap: 4 }}>
+          <Text className="text-xs font-bold" style={{ color: tokens.textPrimary }}>
+            Your goals
+          </Text>
+          <TextInput
+            value={goals}
+            onChangeText={(t) => setGoals(t.slice(0, 500))}
+            placeholder="e.g. Lose 8 kg in 4 months and build upper-body strength"
+            placeholderTextColor={tokens.textDisabled}
+            multiline
+            numberOfLines={3}
+            textAlignVertical="top"
+            className="w-full p-4 rounded-2xl border"
+            style={{ ...inputStyle, minHeight: 84 }}
+          />
+        </View>
+        <View style={{ gap: 4 }}>
+          <Text className="text-xs font-bold" style={{ color: tokens.textPrimary }}>
+            Message for coach (optional)
+          </Text>
+          <TextInput
+            value={message}
+            onChangeText={(t) => setMessage(t.slice(0, 500))}
+            placeholder="Anything they should know first — injuries, schedule…"
+            placeholderTextColor={tokens.textDisabled}
+            multiline
+            numberOfLines={2}
+            textAlignVertical="top"
+            className="w-full p-4 rounded-2xl border"
+            style={{ ...inputStyle, minHeight: 72 }}
+          />
+        </View>
         <Text className="text-[10px] text-right" style={{ color: tokens.textSecondary }}>
           {remaining} characters left
         </Text>
-        {error && (
+        {(formError || error) && (
           <View
             className="p-3 rounded-2xl border"
             style={{ backgroundColor: tokens.surfaceElevated, borderColor: tokens.destructive }}
           >
             <Text className="text-xs font-bold" style={{ color: tokens.destructive }}>
-              {error}
+              {formError || error}
             </Text>
           </View>
         )}
         <Pressable
-          onPress={() => onSend(message)}
+          onPress={handleSend}
           disabled={busy}
           className="py-3 rounded-xl flex-row items-center justify-center"
           style={{ backgroundColor: '#22C55E', opacity: busy ? 0.6 : 1 }}
@@ -1115,6 +1277,37 @@ async function loadAiChat(userId: string | null | undefined): Promise<ChatMessag
   }
 }
 
+/** Three bouncing dots for the AI "thinking" bubble. Core Animated loop. */
+const TypingDots: React.FC<{ color: string }> = ({ color }) => {
+  const t = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    const loop = Animated.loop(
+      Animated.timing(t, { toValue: 1, duration: 900, useNativeDriver: true })
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [t]);
+  const dot = (i: number) => {
+    const start = i * 0.22;
+    return {
+      opacity: t.interpolate({
+        inputRange: [0, start + 0.01, start + 0.22, start + 0.44, 1].map((v) => Math.min(v, 1)),
+        outputRange: [0.3, 1, 1, 0.3, 0.3],
+      }),
+    };
+  };
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }} accessibilityLabel="AI is thinking">
+      {[0, 1, 2].map((i) => (
+        <Animated.View
+          key={i}
+          style={[{ width: 7, height: 7, borderRadius: 3.5, backgroundColor: color }, dot(i)]}
+        />
+      ))}
+    </View>
+  );
+};
+
 const useAiChat = () => {
   const [messages, setMessages] = useState<ChatMessage[]>([AI_CHAT_GREETING]);
   const [input, setInput] = useState('');
@@ -1300,7 +1493,7 @@ const AiChatThread: React.FC<ReturnType<typeof useAiChat> & { onGetMembership: (
               accessibilityLabel="REPLOOP AI avatar"
             />
             <View style={{ paddingHorizontal: 14, paddingVertical: 12, borderRadius: 18, borderTopLeftRadius: 6, backgroundColor: tokens.surfaceElevated, borderWidth: 1, borderColor: tokens.border }}>
-              <ActivityIndicator size="small" color={tokens.textSecondary} />
+              <TypingDots color={tokens.textSecondary} />
             </View>
           </View>
         )}

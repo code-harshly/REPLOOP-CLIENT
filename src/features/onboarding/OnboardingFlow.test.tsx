@@ -120,9 +120,12 @@ describe('OnboardingFlow submit failure', () => {
     pressByText(tree.root, 'Beginner');
     pressByText(tree.root, 'Continue');
 
-    // Step 2 → pick goal + activity, then submit.
+    // Step 2 → pick goal + activity, then review.
     pressByText(tree.root, 'Maintenance');
     pressByText(tree.root, 'Moderately Active');
+    pressByText(tree.root, 'Review my plan');
+
+    // Step 3 → submit from the review screen.
     await pressByTextAsync(tree.root, 'Complete Profile');
 
     expect(mockSubmit).toHaveBeenCalledTimes(1);
@@ -140,9 +143,108 @@ describe('OnboardingFlow submit failure', () => {
     pressByText(tree.root, 'Continue');
     pressByText(tree.root, 'Maintenance');
     pressByText(tree.root, 'Moderately Active');
+    pressByText(tree.root, 'Review my plan');
     await pressByTextAsync(tree.root, 'Complete Profile');
 
     expect(mockSubmit).toHaveBeenCalledTimes(1);
     expect(onDone).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('OnboardingFlow three-step contract', () => {
+  async function reachReview() {
+    mockSubmit.mockResolvedValueOnce(undefined);
+    const onDone = jest.fn();
+    const tree = mountFlow(onDone);
+    await act(async () => {});
+    pressByText(tree.root, 'Intermediate');
+    pressByText(tree.root, 'Continue');
+    pressByText(tree.root, 'Muscle Gain');
+    pressByText(tree.root, 'Very Active');
+    pressByText(tree.root, 'Review my plan');
+    return { tree, onDone };
+  }
+
+  it('submits the same payload shape as the two-step flow', async () => {
+    const { tree } = await reachReview();
+    await pressByTextAsync(tree.root, 'Complete Profile');
+    expect(mockSubmit).toHaveBeenCalledTimes(1);
+    expect(mockSubmit.mock.calls[0][0]).toMatchObject({
+      fitnessLevel: 'intermediate',
+      primaryGoal: 'muscle_gain',
+      activityLevel: 5,
+      age: 25,
+    });
+    const payload = mockSubmit.mock.calls[0][0];
+    expect(Object.keys(payload).sort()).toEqual(
+      ['activityLevel', 'age', 'fitnessLevel', 'heightCm', 'heightUnit', 'primaryGoal', 'weightKg', 'weightUnit'].sort()
+    );
+  });
+
+  it('review screen summarizes level, goal, activity and targets', async () => {
+    const { tree } = await reachReview();
+    const text = visibleText(tree);
+    expect(text).toContain('Your plan is ready');
+    expect(text).toContain('Intermediate');
+    expect(text).toContain('Muscle Gain');
+    expect(text).toContain('Very Active');
+    expect(text).toContain('Daily targets');
+    expect(text).toContain('kcal');
+  });
+
+  it('live macro preview appears once goal + activity are chosen', async () => {
+    const onDone = jest.fn();
+    const tree = mountFlow(onDone);
+    await act(async () => {});
+    pressByText(tree.root, 'Beginner');
+    pressByText(tree.root, 'Continue');
+    expect(visibleText(tree)).toContain('Pick a goal and activity level');
+    pressByText(tree.root, 'Weight Loss');
+    pressByText(tree.root, 'Sedentary');
+    expect(visibleText(tree)).toContain('Your estimated targets');
+    expect(visibleText(tree)).toContain('kcal / day');
+  });
+
+  it('back navigation preserves selections', async () => {
+    const { tree } = await reachReview();
+    // Step 3 → back to metrics: goal/activity still selected.
+    pressByText(tree.root, 'Back to metrics');
+    expect(visibleText(tree)).toContain('Review my plan');
+    // Back to level: intermediate still selected, continue again.
+    pressByText(tree.root, 'Back to fitness level');
+    pressByText(tree.root, 'Continue');
+    pressByText(tree.root, 'Review my plan');
+    expect(visibleText(tree)).toContain('Your plan is ready');
+  });
+
+  it('labels untouched wheels as estimates and clears on interaction', async () => {
+    const onDone = jest.fn();
+    const tree = mountFlow(onDone);
+    await act(async () => {});
+    pressByText(tree.root, 'Beginner');
+    pressByText(tree.root, 'Continue');
+    const countEstimates = () =>
+      visibleText(tree).split('Estimate — adjust to your actual').length - 1;
+    // Both wheels start as signup-placeholder estimates.
+    expect(countEstimates()).toBe(2);
+    // Touching the weight stepper clears only its caption.
+    const stepper = tree.root.findByProps({ accessibilityLabel: 'Increase weight' });
+    act(() => {
+      (stepper.props.onPress as () => void)();
+    });
+    expect(countEstimates()).toBe(1);
+  });
+
+  it('review screen marks untouched measurements as estimates', async () => {
+    const onDone = jest.fn();
+    const tree = mountFlow(onDone);
+    await act(async () => {});
+    pressByText(tree.root, 'Beginner');
+    pressByText(tree.root, 'Continue');
+    pressByText(tree.root, 'Maintenance');
+    pressByText(tree.root, 'Sedentary');
+    pressByText(tree.root, 'Review my plan');
+    // Neither wheel was touched: both rows carry the estimate tag.
+    expect(visibleText(tree)).toContain('· estimate');
   });
 });

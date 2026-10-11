@@ -10,11 +10,12 @@ import {
   ViewStyle,
 } from 'react-native';
 import { BlurView } from 'expo-blur';
-import { ChevronRight } from 'lucide-react-native';
+import { ChevronLeft, ChevronRight } from 'lucide-react-native';
 import { useTheme } from '../../theme/tokens';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SPACING, BORDER_RADIUS } from '../../theme/spacing';
 import { useFrostedSurface } from './FrostedOverlay';
+import { tap } from '../../lib/feedback';
 
 // Glass toggle metrics — mirrors GlassToggle/FloatingNav pill so every
 // segmented toggle in the app shares one frosted-glass language.
@@ -86,6 +87,73 @@ export const SectionHeader: React.FC<{
       </View>
       {action ? <View>{action}</View> : null}
     </View>
+  );
+};
+
+/**
+ * Mount fade (+ slight rise) for full-screen overlays and swapped content.
+ * Entry-only by design: overlays unmount on close (mount-only-active), so an
+ * exit animation would need delayed unmounts — the hard cut on close reads
+ * as dismissal, the soft fade on open reads as arrival. Same tokens, no
+ * visual change once settled.
+ */
+export const FadeIn: React.FC<{
+  children: React.ReactNode;
+  style?: StyleProp<ViewStyle>;
+  duration?: number;
+  slide?: number;
+}> = ({ children, style, duration = 160, slide = 10 }) => {
+  const opacity = React.useRef(new Animated.Value(0)).current;
+  const rise = React.useRef(new Animated.Value(slide)).current;
+  React.useEffect(() => {
+    Animated.parallel([
+      Animated.timing(opacity, { toValue: 1, duration, useNativeDriver: true }),
+      Animated.timing(rise, { toValue: 0, duration, useNativeDriver: true }),
+    ]).start();
+  }, [opacity, rise, duration]);
+  return (
+    <Animated.View style={[style, { opacity, transform: [{ translateY: rise }] }]}>
+      {children}
+    </Animated.View>
+  );
+};
+
+/**
+ * Token-driven shimmer placeholder. Compose rows of <SkeletonBlock> where a
+ * spinner would otherwise flash (directory cold load, boot gate, detail
+ * sync). Loops opacity 0.45 ↔ 0.85; no new deps.
+ */
+export const SkeletonBlock: React.FC<{
+  width?: number | string;
+  height?: number;
+  radius?: number;
+  style?: StyleProp<ViewStyle>;
+}> = ({ width = '100%', height = 14, radius = 7, style }) => {
+  const { tokens } = useTheme();
+  const shimmer = React.useRef(new Animated.Value(0)).current;
+  React.useEffect(() => {
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(shimmer, { toValue: 1, duration: 850, useNativeDriver: true }),
+        Animated.timing(shimmer, { toValue: 0, duration: 850, useNativeDriver: true }),
+      ])
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [shimmer]);
+  return (
+    <Animated.View
+      style={[
+        {
+          width: width as number,
+          height,
+          borderRadius: radius,
+          backgroundColor: tokens.border,
+          opacity: shimmer.interpolate({ inputRange: [0, 1], outputRange: [0.45, 0.85] }),
+        },
+        style,
+      ]}
+    />
   );
 };
 
@@ -291,44 +359,100 @@ export const Chip: React.FC<{
   style?: StyleProp<ViewStyle>;
 }> = ({ label, selected = false, onPress, count, style }) => {
   const { tokens } = useTheme();
+  const [isPressed, setIsPressed] = useState(false);
+  const scale = React.useRef(new Animated.Value(1)).current;
+
+  return (
+    <Animated.View style={{ transform: [{ scale }] }}>
+      <Pressable
+        accessibilityRole={onPress ? 'button' : undefined}
+        onPress={() => {
+          tap();
+          onPress?.();
+        }}
+        onPressIn={() => {
+          setIsPressed(true);
+          Animated.spring(scale, { toValue: 0.96, useNativeDriver: true, speed: 40 }).start();
+        }}
+        onPressOut={() => {
+          setIsPressed(false);
+          Animated.spring(scale, { toValue: 1, useNativeDriver: true, speed: 20 }).start();
+        }}
+        style={[
+          styles.chip,
+          {
+            backgroundColor: selected ? tokens.accent : tokens.surfaceElevated,
+            borderColor: selected ? tokens.accent : tokens.border,
+            opacity: isPressed ? 0.75 : 1,
+          },
+          style,
+        ]}
+      >
+        <Text
+          style={[
+            styles.chipText,
+            { color: selected ? tokens.onAccent : tokens.textSecondary },
+          ]}
+        >
+          {label}
+        </Text>
+        {typeof count === 'number' ? (
+          <View
+            style={[
+              styles.chipBadge,
+              { backgroundColor: selected ? tokens.onAccent : tokens.border },
+            ]}
+          >
+            <Text
+              style={[
+                styles.chipBadgeText,
+                { color: selected ? tokens.accent : tokens.textPrimary },
+              ]}
+            >
+              {count}
+            </Text>
+          </View>
+        ) : null}
+      </Pressable>
+    </Animated.View>
+  );
+};
+
+/**
+ * Shared back chevron: 40px circle, pressed fade + haptic. Replaces the
+ * copy-pasted static chevron Pressables (which had zero press feedback).
+ * Same size, shape and colors as the originals — feel only.
+ */
+export const BackButton: React.FC<{
+  onPress: () => void;
+  accessibilityLabel?: string;
+}> = ({ onPress, accessibilityLabel = 'Back' }) => {
+  const { tokens } = useTheme();
+  const [isPressed, setIsPressed] = useState(false);
 
   return (
     <Pressable
-      onPress={onPress}
-      style={[
-        styles.chip,
-        {
-          backgroundColor: selected ? tokens.accent : tokens.surfaceElevated,
-          borderColor: selected ? tokens.accent : tokens.border,
-        },
-        style,
-      ]}
+      onPress={() => {
+        tap();
+        onPress();
+      }}
+      onPressIn={() => setIsPressed(true)}
+      onPressOut={() => setIsPressed(false)}
+      accessibilityLabel={accessibilityLabel}
+      accessibilityRole="button"
+      style={{
+        width: 40,
+        height: 40,
+        borderRadius: 20,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: tokens.surfaceElevated,
+        borderWidth: 1,
+        borderColor: tokens.border,
+        opacity: isPressed ? 0.7 : 1,
+      }}
     >
-      <Text
-        style={[
-          styles.chipText,
-          { color: selected ? tokens.onAccent : tokens.textSecondary },
-        ]}
-      >
-        {label}
-      </Text>
-      {typeof count === 'number' ? (
-        <View
-          style={[
-            styles.chipBadge,
-            { backgroundColor: selected ? tokens.onAccent : tokens.border },
-          ]}
-        >
-          <Text
-            style={[
-              styles.chipBadgeText,
-              { color: selected ? tokens.accent : tokens.textPrimary },
-            ]}
-          >
-            {count}
-          </Text>
-        </View>
-      ) : null}
+      <ChevronLeft size={20} color={tokens.textPrimary} />
     </Pressable>
   );
 };

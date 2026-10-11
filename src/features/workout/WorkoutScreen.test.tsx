@@ -1,4 +1,5 @@
 import { create, act } from 'react-test-renderer';
+import { Text } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ThemeProvider } from '../../theme/tokens';
 import { WorkoutScreen, getAssignedTemplates, getVisibleAssignedTemplates, getLiveLinkedCoachIds } from './WorkoutScreen';
@@ -8,6 +9,11 @@ import { ExercisePickerModal } from './ExercisePickerModal';
 import { EXERCISE_LIBRARY } from '../../data/exercises';
 import { localDb } from '../../db/localDb';
 import type { WorkoutTemplate, User } from '../../types';
+
+// syncEngine pulls in NetInfo, whose native module crashes bare Jest workers.
+jest.mock('../../sync/syncEngine', () => ({
+  syncEngine: { triggerSync: jest.fn(() => Promise.resolve({ success: true, syncedCount: 0 })) },
+}));
 
 const METRICS = {
   frame: { x: 0, y: 0, width: 390, height: 844 },
@@ -65,7 +71,19 @@ function mountScreen(onOpenExplore: () => void = () => {}): ReturnType<typeof cr
 }
 
 function textOf(tree: ReturnType<typeof create>): string {
-  return JSON.stringify(tree.toJSON());
+  // Visible-text walk: JSON-stringifying the host tree drags in the
+  // ScrollView's refreshControl element (fibers → template objects), which
+  // both throws on cycles and leaks non-visible names into negative
+  // assertions. Collecting Text children matches what the user actually sees
+  // (same approach as OnboardingFlow.test.tsx).
+  return tree.root
+    .findAllByType(Text)
+    .map((t) =>
+      Array.isArray(t.props.children)
+        ? t.props.children.map((c: unknown) => String(c ?? '')).join('')
+        : String(t.props.children ?? '')
+    )
+    .join(' ');
 }
 
 beforeEach(async () => {

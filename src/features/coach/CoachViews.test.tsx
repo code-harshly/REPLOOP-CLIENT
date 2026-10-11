@@ -21,6 +21,8 @@ jest.mock('../mycoach/myCoachService', () => ({
   followCoach: jest.fn(() => Promise.resolve()),
   unfollowCoach: jest.fn(() => Promise.resolve()),
   requestPairing: jest.fn(() => Promise.resolve()),
+  fetchCoachUnreadCount: jest.fn(() => Promise.resolve(0)),
+  subscribeMyMessages: jest.fn(() => () => {}),
   fetchReviewsForCoach: jest.fn(() => Promise.resolve([])),
   fetchMyReview: jest.fn(() => Promise.resolve(null)),
   upsertReview: jest.fn(() => Promise.resolve()),
@@ -103,6 +105,7 @@ const card = (over: Partial<CoachCard> = {}): CoachCard => ({
   gym: 'Iron Works',
   specialties: ['Strength', 'Conditioning'],
   bio: 'Ten years coaching.',
+  description: '',
   inviteCode: 'ABC123',
   ...over,
 });

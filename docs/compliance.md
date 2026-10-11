@@ -18,9 +18,15 @@ REPLOOP is a 13+ app. Google Play's Families Policy requires a declared target
 audience, and the calorie-safety floors in §4 assume the athlete is at least a
 teenager.
 
-- **Date of birth is required at sign-up** and is validated by
+- **Date of birth is required at email sign-up** and is validated by
   `validateDob()` in `src/lib/calc.ts`. It rejects malformed input, dates that
   parse but do not exist (`2020-02-31`), future dates, and anyone under 13.
+- **Social signup (Apple/Google) leaves DOB optional** to keep the flow
+  one-tap: a filled value is validated identically, otherwise the profile is
+  created with `dobSet: false` and DOB can be set later in Profile (which
+  shares the validator). Until a real DOB is set, age-based protections
+  (under-18 maintenance rule, 13+ gate) cannot apply — treat widening social
+  rollout to under-18 audiences as blocked on a mandatory DOB step.
 - **The gate is enforced in two places**: the sign-up form, and again inside
   `signUpWithEmail()`. A compliance control should not depend on one caller
   validating correctly. `AuthError.UNDER_AGE` is raised from the service.

@@ -4,8 +4,14 @@
  * Screens are plain overlay Views (not a nav stack), so without interception
  * the system back button exits the app from anywhere — even with Settings or
  * Profile open. Priority: close the topmost overlay first, then fall back to
- * the home tab; only exit when already on home with nothing open.
+ * the home tab; on home idle ask for exit confirmation instead of exiting.
+ *
+ * NOTE: COACH/src/lib is a symlink to this directory, so this file carries
+ * the client resolver and the coach resolver side by side. Both must stay
+ * dependency-free so either app compiles it standalone. Shared tests run
+ * under the CLIENTS suite (COACH jest only matches files under its rootDir).
  */
+
 export type HardwareBackTarget =
   | 'coachChat'
   | 'myCoach'
@@ -16,6 +22,7 @@ export type HardwareBackTarget =
   | 'settings'
   | 'explore'
   | 'homeTab'
+  | 'confirmExit'
   | 'exit';
 
 export interface OverlayBackState {
@@ -43,5 +50,36 @@ export function resolveHardwareBackTarget(s: OverlayBackState): HardwareBackTarg
   if (s.settingsOpen) return 'settings';
   if (s.exploreOpen) return 'explore';
   if (s.currentTab !== 'home') return 'homeTab';
+  return 'confirmExit';
+}
+
+export type CoachBackTarget =
+  | 'dismissExit'
+  | 'thread'
+  | 'detail'
+  | 'mealBuilder'
+  | 'settings'
+  | 'profile'
+  | 'confirmExit'
+  | 'exit';
+
+export interface CoachOverlayBackState {
+  showExitConfirm: boolean;
+  threadClientId: string | null;
+  detailClientId: string | null;
+  isMealBuilderOpen: boolean;
+  isSettingsOpen: boolean;
+  isProfileOpen: boolean;
+  currentTab: string;
+}
+
+export function resolveCoachBackTarget(s: CoachOverlayBackState): CoachBackTarget {
+  if (s.showExitConfirm) return 'dismissExit';
+  if (s.threadClientId) return 'thread';
+  if (s.detailClientId) return 'detail';
+  if (s.isMealBuilderOpen) return 'mealBuilder';
+  if (s.isSettingsOpen) return 'settings';
+  if (s.isProfileOpen) return 'profile';
+  if (s.currentTab === 'home') return 'confirmExit';
   return 'exit';
 }

@@ -1,21 +1,38 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { View, Text, Modal, ScrollView, Pressable, StyleSheet, Platform, KeyboardAvoidingView } from 'react-native';
 import { Image as ExpoImage } from 'expo-image';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import * as AppleAuthentication from 'expo-apple-authentication';
 import { useTheme } from '../../theme/tokens';
 import { localDb, generateId } from '../../db/localDb';
 import { User, ConsentRecord } from '../../types';
 import { Dialog } from '../../components/ui/Modals';
 import { Button, Input, SegmentedControl, GlassSwitch, DobInput } from '../../components/ui/BasicComponents';
 import { validateDob, MINIMUM_APP_AGE } from '../../lib/calc';
-import { ShieldAlert } from 'lucide-react-native';
-import { signInWithEmail, signUpWithEmail, toLocalUser, syncProfileToCloud, AuthError } from './authService';
+import { ShieldAlert, Apple } from 'lucide-react-native';
+import { signInWithEmail, signUpWithEmail, signInWithApple, signInWithGoogle, isAppleAuthAvailable, toLocalUser, syncProfileToCloud, AuthError, type AuthSession } from './authService';
+import { resetOnboardingForNewUser } from '../onboarding/onboardingService';
 import { syncEngine } from '../../sync/syncEngine';
 
 interface AuthModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSuccess: (user: User) => void;
+}
+
+/**
+ * Write the debounced local store out immediately. Called before leaving a
+ * successful sign-in/sign-up so the account survives a reload that happens
+ * inside the store's 300ms debounce window — the failure looked exactly like
+ * "signed in, then bounced back to the login screen". Never throws: a failed
+ * flush must not turn a successful auth into an error banner.
+ */
+async function flushLocalStore(): Promise<void> {
+  try {
+    await localDb.flush();
+  } catch (e: any) {
+    console.warn('[auth] could not persist profile after sign-in:', e?.message || e);
+  }
 }
 
 export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess }) => {
@@ -32,14 +49,40 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
   const [dob, setDob] = useState('');
   const [sex, setSex] = useState<'male' | 'female'>('male');
 
-  // Consents
-  const [consentTerms, setConsentTerms] = useState(false);
-  const [consentDataProcessing, setConsentDataProcessing] = useState(false);
-  const [medicalAcknowledged, setMedicalAcknowledged] = useState(false);
+  // Single consent switch covering the Terms + Privacy Policy, local &
+  // cloud data processing, and the medical disclaimer (compliance §1/§6).
+  const [consentsAccepted, setConsentsAccepted] = useState(false);
 
   const [error, setError] = useState<string | null>(null);
   const [showMedicalModal, setShowMedicalModal] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+
+  // Social auth: Apple is iOS-only (also an App Store requirement whenever a
+  // third-party login exists on iOS); Google is offered on both platforms.
+  const [appleAvailable, setAppleAvailable] = useState(false);
+  const [appleChecked, setAppleChecked] = useState(false);
+  const [socialBusy, setSocialBusy] = useState<null | 'apple' | 'google'>(null);
+  // A fresh social session whose owner has no profile yet (typically a new
+  // account created from the login tab). The modal stays open on a compact
+  // details step until DOB + consents are supplied, so the age gate
+  // (13+) and explicit consent can never be bypassed via social signup.
+  const [pendingSocial, setPendingSocial] = useState<{ session: AuthSession; provider: 'apple' | 'google' } | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (isOpen) {
+      setPendingSocial(null);
+      setSocialBusy(null);
+      setError(null);
+      setAppleChecked(false);
+      void isAppleAuthAvailable().then((v) => {
+        if (cancelled) return;
+        setAppleAvailable(v);
+        setAppleChecked(true);
+      });
+    }
+    return () => { cancelled = true; };
+  }, [isOpen]);
 
   // Top clearance that does not depend on measured insets: inside an iOS
   // modal (especially under Expo Go), the safe-area top inset has been
@@ -78,11 +121,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
         setError(dobCheck.error);
         return;
       }
-      if (!consentTerms || !consentDataProcessing) {
-        setError('Please accept terms and data processing.');
-        return;
-      }
-      if (!medicalAcknowledged) {
+      if (!consentsAccepted) {
         setShowMedicalModal(true);
         return;
       }
@@ -109,6 +148,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
         ];
         consents.forEach(c => localDb.addConsent(c));
         localDb.setUser(user);
+        // Persist the new account NOW, not on the 300ms store debounce: a
+        // reload in that window (dev fast-refresh, OS relaunch right after
+        // signing in) left the store empty, so boot found a session with no
+        // local user and dropped straight back to the login screen.
+        await flushLocalStore();
+        // Fresh account: it must enter onboarding even if a previous account
+        // on this device completed it (device-global keys are cleared too).
+        await resetOnboardingForNewUser(user.id);
         // Mirror profile to cloud + push any pending local changes now that
         // we're online with a live session.
         syncProfileToCloud(user).catch(() => {});
@@ -135,6 +182,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
           user = toLocalUser(session, { name: email.split('@')[0] });
           localDb.setUser(user);
         }
+        // Same durability guarantee as sign-up: the account must be on disk
+        // before we hand control back, or a quick reload signs the user out.
+        await flushLocalStore();
         // Mirror profile to cloud + push any pending local changes now that
         // we're online with a live session.
         syncProfileToCloud(user).catch(() => {});
@@ -155,6 +205,168 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const showSocialError = (e: any) => {
+    // Dismissing the provider sheet is not a failure — stay silent.
+    if (e instanceof AuthError && /cancel/i.test(e.message)) return;
+    if (e instanceof AuthError && e.code === 'OFFLINE') {
+      setError('Internet connection is required to sign in or create an account. Please go online and try again.');
+    } else if (e instanceof AuthError) {
+      setError(e.message);
+    } else {
+      setError(e?.message || 'Authentication failed. Please try again.');
+    }
+  };
+
+  /** Shared finish: mirror profile + push pending changes, then enter the app. */
+  const finalizeSocialUser = (user: User) => {
+    syncProfileToCloud(user).catch(() => {});
+    syncEngine.triggerSync('post_auth').catch(() => {});
+    onSuccess(user);
+    onClose();
+  };
+
+  const buildConsents = (userId: string): ConsentRecord[] => {
+    const now = new Date().toISOString();
+    return [
+      { id: generateId(), userId, type: 'terms', documentVersion: '1.0', acceptedAt: now },
+      { id: generateId(), userId, type: 'privacy', documentVersion: '1.0', acceptedAt: now },
+    ];
+  };
+
+  /** DOB is optional for social signup: a filled value must still be valid
+   * (and then counts as set); an empty field defers to the Profile screen,
+   * which handles dobSet=false. Email signup still requires it. */
+  const resolveSocialDob = (): { dob?: string; dobSet: boolean } | { error: string } => {
+    if (!dob.trim()) return { dobSet: false };
+    const check = validateDob(dob);
+    if (!check.ok) return { error: check.error };
+    return { dob: dob.trim(), dobSet: true };
+  };
+
+  const handleSocial = async (provider: 'apple' | 'google') => {
+    if (socialBusy || submitting) return;
+    setError(null);
+
+    // Signup-tab gate: consent only. Name comes from the provider and DOB is
+    // optional (resolved after auth) — email signup keeps its own gates.
+    if (mode === 'signup') {
+      if (!consentsAccepted) {
+        setShowMedicalModal(true);
+        return;
+      }
+    }
+
+    setSocialBusy(provider);
+    try {
+      const session = provider === 'apple' ? await signInWithApple() : await signInWithGoogle();
+      // Typed name wins; otherwise the provider-supplied name; email prefix
+      // only as a last resort (e.g. Apple private relay on repeat grants).
+      const socialName = name.trim() || session.displayName || session.email.split('@')[0];
+      if (mode === 'signup') {
+        const dobResult = resolveSocialDob();
+        if ('error' in dobResult) {
+          setError(dobResult.error);
+          return;
+        }
+        const user: User = toLocalUser(session, {
+          name: socialName,
+          dob: dobResult.dob,
+          sex,
+          dobSet: dobResult.dobSet,
+          sexSet: true,
+        });
+        await localDb.switchUser(user.id);
+        buildConsents(user.id).forEach(c => localDb.addConsent(c));
+        localDb.setUser(user);
+        await flushLocalStore();
+        // Fresh account — see email signup above.
+        await resetOnboardingForNewUser(user.id);
+        finalizeSocialUser(user);
+      } else {
+        // Login tab: pull FIRST so the cloud profile wins for returning
+        // athletes (same ordering as email sign-in). A genuinely new account
+        // has nothing to pull — it falls into the details step below for
+        // consents (DOB optional) instead of placeholder defaults.
+        await localDb.switchUser(session.supabaseUserId);
+        try {
+          await syncEngine.triggerSync('post_auth_pull');
+        } catch { /* fall through to the checks below */ }
+        const existing = localDb.getUser();
+        if (existing && existing.id === session.supabaseUserId && (existing.dobSet || existing.profileCompleted)) {
+          finalizeSocialUser(existing);
+        } else {
+          if (!name.trim()) setName(session.displayName || session.email.split('@')[0]);
+          setPendingSocial({ session, provider });
+        }
+      }
+    } catch (e: any) {
+      showSocialError(e);
+    } finally {
+      setSocialBusy(null);
+    }
+  };
+
+  /** Complete a fresh social account with the consent details (DOB optional). */
+  const handlePendingSocialContinue = async () => {
+    if (!pendingSocial) return;
+    const session = pendingSocial.session;
+    setError(null);
+    const displayName = name.trim() || session.displayName || session.email.split('@')[0];
+    if (!displayName) {
+      setError('Please enter your name.');
+      return;
+    }
+    const dobResult = resolveSocialDob();
+    if ('error' in dobResult) {
+      setError(dobResult.error);
+      return;
+    }
+    if (!consentsAccepted) {
+      setShowMedicalModal(true);
+      return;
+    }
+    setSocialBusy('google');
+    try {
+      const user: User = toLocalUser(session, {
+        name: displayName,
+        dob: dobResult.dob,
+        sex,
+        dobSet: dobResult.dobSet,
+        sexSet: true,
+      });
+      // Preserve the profile-fetched name when a pull restored one meanwhile.
+      const current = localDb.getUser();
+      const merged: User =
+        current && current.id === user.id && current.name && current.name !== session.email.split('@')[0]
+          ? { ...user, name: current.name }
+          : user;
+      localDb.setUser(merged);
+      buildConsents(merged.id).forEach(c => localDb.addConsent(c));
+      await flushLocalStore();
+      // Fresh account — see email signup above.
+      await resetOnboardingForNewUser(merged.id);
+      setPendingSocial(null);
+      finalizeSocialUser(merged);
+    } catch (e: any) {
+      showSocialError(e);
+    } finally {
+      setSocialBusy(null);
+    }
+  };
+
+  /** Back out of the details step: drop the half-created session entirely. */
+  const handlePendingSocialBack = async () => {
+    try {
+      const { signOut } = await import('./authService');
+      await signOut();
+    } catch { /* ignore */ }
+    try {
+      await localDb.wipe();
+    } catch { /* ignore */ }
+    setPendingSocial(null);
+    setError(null);
   };
 
   return (
@@ -186,8 +398,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
           >
             <View style={[styles.card, { borderColor: tokens.border }]}>
               <Text style={[styles.title, { color: tokens.textPrimary }]}>
-                {mode === 'signup' ? 'Create Account' : 'Welcome Back'}
+                {pendingSocial ? 'Almost done' : mode === 'signup' ? 'Create Account' : 'Welcome Back'}
               </Text>
+
+                {pendingSocial ? (
+                <Text style={[styles.hint, { color: tokens.textSecondary, marginBottom: 10 }]}>
+                  Your {pendingSocial.provider === 'apple' ? 'Apple' : 'Google'} account is connected. Add these details to finish creating your account.
+                </Text>
+              ) : null}
 
               {error ? (
                 <View
@@ -206,6 +424,64 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
                 style={styles.scroll}
                 contentContainerStyle={styles.form}
               >
+              {pendingSocial ? (
+                <>
+                  <Input
+                    label="Full Name"
+                    value={name}
+                    onChange={setName}
+                    style={styles.field}
+                  />
+                  <View style={styles.row}>
+                    <View style={styles.col}>
+                      <DobInput
+                        value={dob}
+                        onChange={setDob}
+                        style={styles.field}
+                      />
+                    </View>
+                    <View style={styles.col}>
+                      <Text style={[styles.fieldLabel, { color: tokens.textSecondary }]}>Sex</Text>
+                      <View style={styles.segmentWrap}>
+                        <SegmentedControl
+                          options={[
+                            { value: 'male', label: 'Male' },
+                            { value: 'female', label: 'Female' },
+                          ]}
+                          value={sex}
+                          onChange={setSex}
+                        />
+                      </View>
+                    </View>
+                  </View>
+
+                  <Text style={[styles.hint, { color: tokens.textSecondary }]}>
+                    {`${MINIMUM_APP_AGE}+ only. Height and weight are collected next, during onboarding, to set your calorie and macro targets.`}
+                  </Text>
+
+                  <View style={styles.consents}>
+                    <ConsentRow
+                      checked={consentsAccepted}
+                      onToggle={() => setConsentsAccepted(!consentsAccepted)}
+                      label="I accept the Terms and Privacy Policy, data processing, and medical disclaimer"
+                    />
+                  </View>
+
+                  <Button onPress={() => void handlePendingSocialContinue()} fullWidth size="md">
+                    {socialBusy ? 'Please wait…' : 'Continue'}
+                  </Button>
+
+                  <Pressable
+                    onPress={handlePendingSocialBack}
+                    style={styles.toggle}
+                  >
+                    <Text style={[styles.toggleText, { color: tokens.textSecondary }]}>
+                      Back to sign in
+                    </Text>
+                  </Pressable>
+                </>
+              ) : (
+                <>
               {mode === 'signup' ? (
                 <Input
                   label="Full Name"
@@ -267,19 +543,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
 
                   <View style={styles.consents}>
                     <ConsentRow
-                      checked={consentTerms}
-                      onToggle={() => setConsentTerms(!consentTerms)}
-                      label="I accept the Terms and Privacy Policy"
-                    />
-                    <ConsentRow
-                      checked={consentDataProcessing}
-                      onToggle={() => setConsentDataProcessing(!consentDataProcessing)}
-                      label="I consent to local & cloud data processing"
-                    />
-                    <ConsentRow
-                      checked={medicalAcknowledged}
-                      onToggle={() => setMedicalAcknowledged(!medicalAcknowledged)}
-                      label="I acknowledge the medical disclaimer"
+                      checked={consentsAccepted}
+                      onToggle={() => setConsentsAccepted(!consentsAccepted)}
+                      label="I accept the Terms and Privacy Policy, data processing, and medical disclaimer"
                     />
                   </View>
                 </>
@@ -302,6 +568,66 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
                   {mode === 'signup' ? 'Already have an account? Sign in' : "Don't have an account? Sign up"}
                 </Text>
               </Pressable>
+
+              <View style={styles.dividerRow}>
+                <View style={[styles.dividerLine, { backgroundColor: tokens.border }]} />
+                <Text style={[styles.dividerText, { color: tokens.textSecondary }]}>or</Text>
+                <View style={[styles.dividerLine, { backgroundColor: tokens.border }]} />
+              </View>
+
+              {appleAvailable && Platform.OS === 'ios' ? (
+                <AppleAuthentication.AppleAuthenticationButton
+                  buttonType={AppleAuthentication.AppleAuthenticationButtonType.SIGN_IN}
+                  buttonStyle={AppleAuthentication.AppleAuthenticationButtonStyle.BLACK}
+                  cornerRadius={12}
+                  style={styles.appleButton}
+                  onPress={() => void handleSocial('apple')}
+                />
+              ) : null}
+              {appleAvailable && Platform.OS === 'ios' && socialBusy === 'apple' ? (
+                <Text style={[styles.hint, { color: tokens.textSecondary, textAlign: 'center' }]}>
+                  Waiting for Apple…
+                </Text>
+              ) : null}
+
+              <Pressable
+                onPress={() => void handleSocial('google')}
+                disabled={socialBusy !== null || submitting}
+                style={[
+                  styles.googleButton,
+                  { opacity: socialBusy !== null || submitting ? 0.6 : 1 },
+                ]}
+              >
+                <Text style={styles.googleG}>G</Text>
+                <Text style={styles.googleLabel}>
+                  {socialBusy === 'google'
+                    ? 'Please wait…'
+                    : mode === 'signup'
+                      ? 'Sign up with Google'
+                      : 'Continue with Google'}
+                </Text>
+              </Pressable>
+              {Platform.OS === 'ios' && appleChecked && !appleAvailable ? (
+                <Pressable
+                  onPress={() => void handleSocial('apple')}
+                  disabled={socialBusy !== null || submitting}
+                  style={[
+                    styles.appleFallbackButton,
+                    { borderColor: tokens.border, opacity: socialBusy !== null || submitting ? 0.6 : 1 },
+                  ]}
+                >
+                  <Apple size={18} color={tokens.textPrimary} />
+                  <Text style={[styles.appleFallbackLabel, { color: tokens.textPrimary }]}>
+                    {socialBusy === 'apple'
+                      ? 'Please wait…'
+                      : mode === 'signup'
+                        ? 'Sign up with Apple'
+                        : 'Continue with Apple'}
+                  </Text>
+                </Pressable>
+              ) : null}
+                </>
+              )}
               </ScrollView>
             </View>
           </KeyboardAvoidingView>
@@ -311,19 +637,21 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
       <Dialog
         isOpen={showMedicalModal}
         onClose={() => setShowMedicalModal(false)}
-        title="Disclaimer"
-        confirmText="Agree"
+        title="Terms & Disclaimer"
+        confirmText="Accept All"
         onConfirm={() => {
-          setMedicalAcknowledged(true);
+          setConsentsAccepted(true);
           setShowMedicalModal(false);
         }}
       >
         <View className="flex-row items-center mb-2">
           <ShieldAlert size={16} color={tokens.destructive} />
-          <Text className="ml-2 font-bold" style={{ color: tokens.textPrimary }}>Medical Notice</Text>
+          <Text className="ml-2 font-bold" style={{ color: tokens.textPrimary }}>Please review</Text>
         </View>
         <Text className="text-xs leading-relaxed" style={{ color: tokens.textSecondary }}>
-          Reploop is not a medical provider. Consult a professional before training.
+          By continuing you accept the Terms of Service and Privacy Policy, consent to your data being
+          processed locally and in the cloud for sync, and acknowledge that Reploop is not a medical
+          provider — consult a professional before training.
         </Text>
       </Dialog>
     </Modal>
@@ -471,5 +799,59 @@ const styles = StyleSheet.create({
     fontSize: 12,
     textDecorationLine: 'underline',
     fontWeight: '600',
+  },
+  dividerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingTop: 2,
+  },
+  dividerLine: {
+    flex: 1,
+    height: 1,
+    opacity: 0.6,
+  },
+  dividerText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  // Official black Sign in with Apple button (iOS only).
+  appleButton: {
+    width: '100%',
+    height: 48,
+  },
+  // Fallback when the native Apple button cannot render: dark row with mark.
+  appleFallbackButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    height: 48,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  appleFallbackLabel: {
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  // Google button follows the brand row: white surface, coloured G.
+  googleButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    height: 48,
+    borderRadius: 12,
+    backgroundColor: '#FFFFFF',
+  },
+  googleG: {
+    fontSize: 18,
+    fontWeight: '900',
+    color: '#4285F4',
+  },
+  googleLabel: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: '#1F1F1F',
   },
 });

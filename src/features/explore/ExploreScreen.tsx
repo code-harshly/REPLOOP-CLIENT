@@ -8,6 +8,14 @@ import { toLocalDateKey } from '../../lib/dates';
 import { defaultMealSlot } from '../../lib/mealSlot';
 import { EXPLORE_PACKS, EXPLORE_TEMPLATES, type ExplorePack, type ExploreTemplate } from '../../data/exploreTemplates';
 import { MEAL_PACKS, EXPLORE_MEALS, mealTotals, type MealPack, type ExploreMeal } from '../../data/exploreMeals';
+import {
+  WORKOUT_PROGRAMS,
+  DIET_PROGRAMS,
+  programTemplates,
+  programMeals,
+  type ExploreWorkoutProgram,
+  type ExploreDietProgram,
+} from '../../data/explorePrograms';
 import { canCreateTemplate, countBillableTemplates, FREE_TEMPLATE_LIMIT, isPremiumUser } from '../../lib/premium';
 import { buildPlannedSets } from '../workout/prescription';
 import { PremiumSheet } from './PremiumSheet';
@@ -22,6 +30,8 @@ import {
   MealExploreCard,
 } from './ExploreCard';
 import { WorkoutDetailSheet, MealDetailSheet } from './ExploreDetailSheets';
+import { WorkoutProgramSheet, DietProgramSheet } from './ExploreProgramSheets';
+import { WorkoutProgramCard, DietProgramCard } from './ExploreProgramCard';
 import {
   filterMeals,
   filterWorkouts,
@@ -63,6 +73,8 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
   const [mealSort, setMealSort] = useState<MealSortId>('recommended');
   const [detail, setDetail] = useState<ExploreTemplate | null>(null);
   const [mealDetail, setMealDetail] = useState<ExploreMeal | null>(null);
+  const [programDetail, setProgramDetail] = useState<ExploreWorkoutProgram | null>(null);
+  const [dietProgramDetail, setDietProgramDetail] = useState<ExploreDietProgram | null>(null);
   const [showPremium, setShowPremium] = useState(false);
   const [justAddedId, setJustAddedId] = useState<string | null>(null);
   // Re-add confirm: set when the user tries to copy/start an explore workout
@@ -378,6 +390,31 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
 
   const detailLocked = !!detail?.premium && !premium;
   const mealDetailLocked = !!mealDetail?.premium && !premium;
+  /** Add every missing member of a workout program to My Templates. */
+  const handleAddProgramAll = () => {
+    const p = programDetail;
+    if (!p || !premium) return;
+    for (const t of programTemplates(p)) {
+      if (isExploreAdded(t.id, t.name)) continue;
+      localDb.upsertTemplate(buildTemplateFromExplore(t));
+    }
+    setProgramDetail(null);
+  };
+
+  /** Save every meal of a diet program to My Meals. */
+  const handleSaveDietProgramDay = () => {
+    const p = dietProgramDetail;
+    if (!p || !premium) return;
+    for (const { meal } of programMeals(p)) {
+      localDb.upsertRecipe(buildRecipeFromMeal(meal));
+    }
+    setDietProgramDetail(null);
+  };
+
+  const programAddedCount = (p: ExploreWorkoutProgram): number =>
+    programTemplates(p).filter((t) => isExploreAdded(t.id, t.name)).length;
+  const programLocked = programDetail !== null && !premium;
+  const dietProgramLocked = dietProgramDetail !== null && !premium;
   const slotLabel = defaultMealSlot();
   const slotName = slotLabel.charAt(0).toUpperCase() + slotLabel.slice(1);
 
@@ -463,6 +500,23 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
             contentContainerStyle={styles.listContent}
             showsVerticalScrollIndicator={false}
           >
+            {workoutQuery === '' && filter === 'all' && WORKOUT_PROGRAMS.length > 0 && (
+              <View style={{ gap: 8 }}>
+                <Text style={[styles.sectionLabel, { color: tokens.textSecondary }]}>PROGRAMS</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingRight: 16 }}>
+                  {WORKOUT_PROGRAMS.map((p) => (
+                    <View key={`prog-${p.id}`} style={{ width: 320 }}>
+                      <WorkoutProgramCard
+                        hero
+                        program={p}
+                        locked={!premium}
+                        onPress={() => setProgramDetail(p)}
+                      />
+                    </View>
+                  ))}
+                </ScrollView>
+              </View>
+            )}
             {workoutQuery === '' && filter === 'all' && featuredWorkouts.length > 0 && (
               <View style={{ gap: 8 }}>
                 <Text style={[styles.sectionLabel, { color: tokens.textSecondary }]}>FEATURED</Text>
@@ -539,6 +593,23 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
             contentContainerStyle={styles.listContent}
             showsVerticalScrollIndicator={false}
           >
+            {mealQuery === '' && mealFilter === 'all' && DIET_PROGRAMS.length > 0 && (
+              <View style={{ gap: 8 }}>
+                <Text style={[styles.sectionLabel, { color: tokens.textSecondary }]}>PROGRAMS</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingRight: 16 }}>
+                  {DIET_PROGRAMS.map((p) => (
+                    <View key={`prog-${p.id}`} style={{ width: 320 }}>
+                      <DietProgramCard
+                        hero
+                        program={p}
+                        locked={!premium}
+                        onPress={() => setDietProgramDetail(p)}
+                      />
+                    </View>
+                  ))}
+                </ScrollView>
+              </View>
+            )}
             {mealQuery === '' && mealFilter === 'all' && featuredMeals.length > 0 && (
               <View style={{ gap: 8 }}>
                 <Text style={[styles.sectionLabel, { color: tokens.textSecondary }]}>FEATURED</Text>
@@ -604,6 +675,21 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
         onLog={handleSaveAndLogMeal}
         onSave={handleSaveMealOnly}
         onUnlock={() => { setMealDetail(null); setShowPremium(true); }}
+      />
+      <WorkoutProgramSheet
+        program={programDetail}
+        lockedPreview={programLocked}
+        onClose={() => setProgramDetail(null)}
+        onAddAll={handleAddProgramAll}
+        onUnlock={() => { setProgramDetail(null); setShowPremium(true); }}
+        addedCount={programDetail ? programAddedCount(programDetail) : 0}
+      />
+      <DietProgramSheet
+        program={dietProgramDetail}
+        lockedPreview={dietProgramLocked}
+        onClose={() => setDietProgramDetail(null)}
+        onSaveDay={handleSaveDietProgramDay}
+        onUnlock={() => { setDietProgramDetail(null); setShowPremium(true); }}
       />
 
       <PremiumSheet isOpen={showPremium} onClose={() => setShowPremium(false)} />

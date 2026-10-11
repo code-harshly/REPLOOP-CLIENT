@@ -12,6 +12,8 @@ interface FloatingNavProps {
   currentTab: TabId;
   onSelectTab: (tab: TabId) => void;
   onOpenAiSheet: () => void;
+  /** Green new-activity dots per tab (e.g. unread coach messages). */
+  dots?: Partial<Record<TabId, boolean>>;
   visible?: boolean;
 }
 
@@ -111,6 +113,7 @@ export const FloatingNav: React.FC<FloatingNavProps> = React.memo(({
   currentTab,
   onSelectTab,
   onOpenAiSheet,
+  dots,
   visible = true,
 }: FloatingNavProps) => {
   const { tokens, resolvedMode } = useTheme();
@@ -257,6 +260,13 @@ export const FloatingNav: React.FC<FloatingNavProps> = React.memo(({
                     size={18}
                     color={isActive ? tokens.onAccent : tokens.textSecondary}
                   />
+                  {dots?.[tab.id] ? (
+                    <View
+                      accessibilityRole="text"
+                      accessibilityLabel="New activity"
+                      style={styles.dot}
+                    />
+                  ) : null}
                 </View>
                 <Text
                   numberOfLines={1}
@@ -341,6 +351,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: 'transparent',
+  },
+  /** New-activity dot: same green as the chat buttons. */
+  dot: {
+    position: 'absolute',
+    top: 6,
+    right: 6,
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: '#22C55E',
   },
   tabLabel: {
     fontSize: 10,

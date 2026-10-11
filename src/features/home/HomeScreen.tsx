@@ -1,13 +1,17 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import NetInfo from '@react-native-community/netinfo';
-import { View, Text, ScrollView, Pressable, StyleSheet, Dimensions } from 'react-native';
+import { View, Text, ScrollView, Pressable, StyleSheet, Dimensions, RefreshControl } from 'react-native';
 import { Image as ExpoImage } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../theme/tokens';
 import { User, LoggedSet, WorkoutSession, Exercise, WorkoutTemplate } from '../../types';
 import { localDb, generateId } from '../../db/localDb';
 import { syncEngine } from '../../sync/syncEngine';
+import { tap } from '../../lib/feedback';
 import { getRandomQuoteObject, MOTIVATIONAL_QUOTES, parseQuoteText } from '../../data/quotes';
+import { QUOTE_PACK_IDS, resolveQuotePool } from '../../data/quotePacks';
+import { isPremiumUser } from '../../lib/premium';
+import { PremiumSheet } from '../explore/PremiumSheet';
 import { EXERCISE_LIBRARY } from '../../data/exercises';
 import { calculateE1RM, kgToLb, lbToKg } from '../../lib/calc';
 import { fillWeightSeries } from '../../lib/weight';
@@ -129,6 +133,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const [isQuotesModalOpen, setIsQuotesModalOpen] = useState(false);
   const [customQuotes, setCustomQuotes] = useState<string[]>(() => quoteCache?.customs ?? []);
   const [selectedCustomQuote, setSelectedCustomQuote] = useState<string>(() => quoteCache?.selected ?? '');
+  // Library packs enabled for the rotation (premium only). All on by default;
+  // persisted so the choice survives restarts. Free users always resolve to
+  // the base pool regardless of this list.
+  const [enabledPackIds, setEnabledPackIds] = useState<string[]>(() => [...QUOTE_PACK_IDS]);
+  const [showPremium, setShowPremium] = useState(false);
+  // Premium activation writes localDb, which already triggers a rerender via
+  // the store subscription below — so pack unlocks apply immediately.
+  const premium = isPremiumUser(localDb.getUser());
 
   const { text: quoteTextDisplay, author: quoteAuthor } = useMemo(() => {
     return getQuoteAndAuthor(quote);
@@ -206,10 +218,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     void persistDailyQuote(next);
   };
 
-  // Pick a fresh random quote (built-in library + user customs).
+  // Pick a fresh random quote (free base + customs + enabled premium packs).
   // Used for manual Shuffle; the daily quote is handled by the launch effect.
   const shuffleQuote = (currentCustoms: string[] = customQuotes) => {
-    const pool = [...MOTIVATIONAL_QUOTES, ...currentCustoms];
+    const pool = resolveQuotePool(
+      MOTIVATIONAL_QUOTES,
+      currentCustoms,
+      isPremiumUser(localDb.getUser()),
+      enabledPackIds
+    );
     if (pool.length === 0) return;
     if (pool.length === 1) {
       applyQuote(pool[0]);
@@ -242,6 +259,24 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     const loadSettings = async () => {
       let loadedCustoms: string[] = [];
       let loadedSelected = '';
+      let loadedEnabled: string[] = [...QUOTE_PACK_IDS];
+
+      try {
+        const savedPacks = await safeStorage.getItem('quote_packs_enabled');
+        if (savedPacks) {
+          const parsed: unknown = JSON.parse(savedPacks);
+          if (Array.isArray(parsed)) {
+            const known = parsed.filter((id): id is string =>
+              QUOTE_PACK_IDS.includes(id as (typeof QUOTE_PACK_IDS)[number])
+            );
+            loadedEnabled = known;
+          }
+        }
+        if (cancelled) return;
+        setEnabledPackIds(loadedEnabled);
+      } catch {
+        // ignore — defaults (all packs on) stand
+      }
 
       try {
         const savedCustomQuotes = await safeStorage.getItem('custom_motivation_quotes');
@@ -280,7 +315,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         // fall through to re-roll
       }
 
-      const pool = [...MOTIVATIONAL_QUOTES, ...loadedCustoms];
+      const pool = resolveQuotePool(
+        MOTIVATIONAL_QUOTES,
+        loadedCustoms,
+        isPremiumUser(localDb.getUser()),
+        loadedEnabled
+      );
       const fresh = pool[Math.floor(Math.random() * pool.length)] ?? getRandomQuoteObject().text;
       if (cancelled) return;
       setQuote(fresh);
@@ -340,6 +380,28 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     await safeStorage.setItem('selected_custom_quote', q);
   };
 
+  // Library pack toggle (premium only): pack quotes join/leave the rotation.
+  const handleTogglePack = async (packId: string) => {
+    if (!isPremiumUser(localDb.getUser())) {
+      setShowPremium(true);
+      return;
+    }
+    const next = enabledPackIds.includes(packId)
+      ? enabledPackIds.filter((id) => id !== packId)
+      : [...enabledPackIds, packId];
+    setEnabledPackIds(next);
+    await safeStorage.setItem('quote_packs_enabled', JSON.stringify(next));
+  };
+
+  // Feature a pack quote as today's quote (premium only).
+  const handleFeaturePackQuote = (text: string) => {
+    if (!isPremiumUser(localDb.getUser())) {
+      setShowPremium(true);
+      return;
+    }
+    applyQuote(text);
+  };
+
   // Compute Top 3 Lifts and Total workout count from localDb
   const refreshHomeData = () => {
     setTemplates(localDb.getTemplates());
@@ -362,6 +424,20 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     });
     return unsub;
   }, []);
+
+  // Pull-to-refresh: force a cloud sync, then repaint from the store.
+  const [refreshing, setRefreshing] = useState(false);
+  const onRefresh = () => {
+    tap();
+    setRefreshing(true);
+    syncEngine
+      .triggerSync('home_ptr')
+      .catch(() => {})
+      .finally(() => {
+        refreshHomeData();
+        setRefreshing(false);
+      });
+  };
 
   // ── Body weight (feeds the coach weight graph) ───────────────
   const toDisplayWeight = (kg: number) =>
@@ -757,6 +833,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           },
         ]}
         showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={tokens.textSecondary} />
+        }
       >
         {/* 1. Header with greeting and avatar */}
         <View style={styles.header}>
@@ -1828,7 +1907,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           onDeleteCustomQuote={handleDeleteCustomQuote}
           onSelectCustomQuote={handleSelectCustomQuote}
           onNextQuote={() => shuffleQuote()}
+          isPremium={premium}
+          enabledPackIds={enabledPackIds}
+          onTogglePack={(id) => void handleTogglePack(id)}
+          onFeaturePackQuote={handleFeaturePackQuote}
+          onOpenPremium={() => setShowPremium(true)}
         />
+        <PremiumSheet isOpen={showPremium} onClose={() => setShowPremium(false)} />
       </ScrollView>
     </View>
   );

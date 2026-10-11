@@ -8,8 +8,9 @@ import {
   Input,
   SectionHeader,
   Chip,
+  BackButton,
 } from '../../components/ui/BasicComponents';
-import { Dialog } from '../../components/ui/Modals';
+import { Dialog, BottomSheet } from '../../components/ui/Modals';
 import { SPACING, BORDER_RADIUS } from '../../theme/spacing';
 import { localDb, generateId } from '../../db/localDb';
 import { syncEngine } from '../../sync/syncEngine';
@@ -20,11 +21,15 @@ import {
   revokePairing,
   updateSharingScope,
   fetchCoachCard,
+  fetchCoachUnreadCount,
+  validatePairingFields,
   describeCloudError,
+  readMyCoachSnapshot,
+  writeMyCoachSnapshot,
 } from './myCoachService';
 import type { CoachClientLink, CoachCard, SharingScope } from '../../types';
 import { isLinkLive, programDaysLeft } from '../../types';
-import { ChevronLeft, MessageCircle, ShieldCheck, UserPlus } from 'lucide-react-native';
+import { MessageCircle, ShieldCheck, UserPlus } from 'lucide-react-native';
 
 const SCOPES: { id: SharingScope; label: string; hint: string }[] = [
   { id: 'workouts', label: 'Workouts', hint: 'Sessions, sets & templates' },
@@ -39,16 +44,27 @@ interface MyCoachScreenProps {
 
 export const MyCoachScreen: React.FC<MyCoachScreenProps> = ({ onBack, onOpenChat }) => {
   const { tokens } = useTheme();
-  const [links, setLinks] = useState<CoachClientLink[]>([]);
-  const [cards, setCards] = useState<Record<string, CoachCard>>({});
+  // Seeded from the session cache when reopening Settings, so the second
+  // open paints instantly with zero network calls instead of reloading.
+  const [links, setLinks] = useState<CoachClientLink[]>(() => readMyCoachSnapshot()?.links ?? []);
+  const [cards, setCards] = useState<Record<string, CoachCard>>(() => readMyCoachSnapshot()?.cards ?? {});
   const [code, setCode] = useState('');
   const [preview, setPreview] = useState<CoachCard | null>(null);
   const [lookingUp, setLookingUp] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const [firstLoad, setFirstLoad] = useState(true);
+  const [firstLoad, setFirstLoad] = useState(() => !readMyCoachSnapshot());
   const [revokeTarget, setRevokeTarget] = useState<string | null>(null);
+  const [unreadByCoach, setUnreadByCoach] = useState<Record<string, number>>(
+    () => readMyCoachSnapshot()?.unreadByCoach ?? {}
+  );
+  // Pairing request form (contact + goals + message the coach sees pre-accept).
+  const [showRequestForm, setShowRequestForm] = useState(false);
+  const [reqContact, setReqContact] = useState('');
+  const [reqGoals, setReqGoals] = useState('');
+  const [reqMessage, setReqMessage] = useState('');
+  const [reqError, setReqError] = useState<string | null>(null);
 
   const refresh = async () => {
     setRefreshing(true);
@@ -68,7 +84,21 @@ export const MyCoachScreen: React.FC<MyCoachScreenProps> = ({ onBack, onOpenChat
         if (card) map[id] = card;
       }
       setCards(map);
+      // Unread dots (coach messages + update cards). Cleared by opening the
+      // chat, which marks the thread read.
+      const unreadEntries = await Promise.all(
+        ids.map(async (id) => [id, await fetchCoachUnreadCount(id)] as const)
+      );
+      const unreadMap: Record<string, number> = {};
+      for (const [id, count] of unreadEntries) {
+        if (count > 0) unreadMap[id] = count;
+      }
+      setUnreadByCoach(unreadMap);
+      // Session cache: subsequent Settings opens read this instead of
+      // hitting the network again. Mutations rewrite it via refresh().
+      writeMyCoachSnapshot({ links: rows, cards: map, unreadByCoach: unreadMap });
     } catch (e) {
+      // Warm cache stays on screen — the banner explains, the list remains.
       setError(describeCloudError(e, 'Loading your coaches'));
     } finally {
       setRefreshing(false);
@@ -77,6 +107,13 @@ export const MyCoachScreen: React.FC<MyCoachScreenProps> = ({ onBack, onOpenChat
   };
 
   useEffect(() => {
+    // Load-once: a warm session cache paints instantly with zero network
+    // calls. Only a cold open (or a new account) fetches. Pull-to-refresh
+    // and pairing mutations still force a reload via refresh().
+    if (readMyCoachSnapshot()) {
+      setFirstLoad(false);
+      return;
+    }
     void refresh();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -97,12 +134,31 @@ export const MyCoachScreen: React.FC<MyCoachScreenProps> = ({ onBack, onOpenChat
     }
   };
 
+  const openRequestForm = () => {
+    if (!preview || busy) return;
+    setReqError(null);
+    setShowRequestForm(true);
+  };
+
   const handleRequest = async () => {
     if (!preview || busy) return;
+    // The coach reads these before accepting: WhatsApp + goals required,
+    // short message optional.
+    const fieldError = validatePairingFields(reqContact, reqGoals);
+    if (fieldError) {
+      setReqError(fieldError);
+      return;
+    }
+    setReqError(null);
     setBusy(true);
     setError(null);
     try {
-      await requestPairing(preview.id);
+      await requestPairing(preview.id, {
+        name: localDb.getUser()?.name || '',
+        contact: reqContact,
+        goals: reqGoals,
+        message: reqMessage,
+      });
       // Consent trail: pairing = explicit data-sharing consent (GDPR Art. 6).
       const user = localDb.getUser();
       if (user) {
@@ -117,6 +173,10 @@ export const MyCoachScreen: React.FC<MyCoachScreenProps> = ({ onBack, onOpenChat
       }
       setCode('');
       setPreview(null);
+      setShowRequestForm(false);
+      setReqContact('');
+      setReqGoals('');
+      setReqMessage('');
       await refresh();
     } catch {
       setError('Pairing request failed. Retry when online.');
@@ -149,6 +209,16 @@ export const MyCoachScreen: React.FC<MyCoachScreenProps> = ({ onBack, onOpenChat
     setLinks((prev) => prev.map((l) => (l.coachId === link.coachId ? { ...l, sharingScope: next } : l)));
     try {
       await updateSharingScope(link.coachId, next);
+      // Write-through: the optimistic toggle above bypasses refresh(), so
+      // mirror it into the session cache to keep reopen-instant data correct.
+      const snap = readMyCoachSnapshot();
+      if (snap) {
+        writeMyCoachSnapshot({
+          links: snap.links.map((l) => (l.coachId === link.coachId ? { ...l, sharingScope: next } : l)),
+          cards: snap.cards,
+          unreadByCoach: snap.unreadByCoach,
+        });
+      }
     } catch {
       setError('Scope update failed offline — will retry. Pull to refresh to confirm.');
       await refresh();
@@ -170,18 +240,7 @@ export const MyCoachScreen: React.FC<MyCoachScreenProps> = ({ onBack, onOpenChat
       >
         {/* Header */}
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingBottom: SPACING.xs }}>
-          <Pressable
-            onPress={onBack}
-            accessibilityLabel="Back"
-            style={{
-              width: 40, height: 40, borderRadius: 20,
-              alignItems: 'center', justifyContent: 'center',
-              backgroundColor: tokens.surfaceElevated,
-              borderWidth: 1, borderColor: tokens.border,
-            }}
-          >
-            <ChevronLeft size={20} color={tokens.textPrimary} />
-          </Pressable>
+          <BackButton onPress={onBack} />
           <View>
             <Text style={{ fontSize: 24, fontWeight: '800', letterSpacing: -0.5, color: tokens.textPrimary }}>
               My Coach
@@ -246,6 +305,22 @@ export const MyCoachScreen: React.FC<MyCoachScreenProps> = ({ onBack, onOpenChat
                       {card?.name || 'Coach'}
                     </Text>
                     <ShieldCheck size={14} color={tokens.success} />
+                    {unreadByCoach[link.coachId] ? (
+                      <View
+                        accessibilityRole="text"
+                        accessibilityLabel={`${unreadByCoach[link.coachId]} unread message${unreadByCoach[link.coachId] === 1 ? '' : 's'}`}
+                        style={{
+                          minWidth: 20, height: 20, borderRadius: 10,
+                          alignItems: 'center', justifyContent: 'center',
+                          paddingHorizontal: 6,
+                          backgroundColor: tokens.accent,
+                        }}
+                      >
+                        <Text style={{ fontSize: 11, fontWeight: '800', color: tokens.onAccent }}>
+                          {unreadByCoach[link.coachId] > 9 ? '9+' : unreadByCoach[link.coachId]}
+                        </Text>
+                      </View>
+                    ) : null}
                   </View>
                   <Text style={{ fontSize: 12, marginTop: 1, color: tokens.textSecondary }} numberOfLines={1}>
                     {card?.gym ? `${card.gym} · ` : ''}{card?.specialties.slice(0, 2).join(' · ') || 'Paired coach'}
@@ -254,14 +329,33 @@ export const MyCoachScreen: React.FC<MyCoachScreenProps> = ({ onBack, onOpenChat
                     {programDaysLeft(link)} day{programDaysLeft(link) === 1 ? '' : 's'} left in program
                   </Text>
                 </View>
-                <Button
-                  size="sm"
-                  onPress={() => onOpenChat(link.coachId, cards[link.coachId]?.name || 'Coach')}
-                  style={{ backgroundColor: '#22C55E', borderColor: '#22C55E' }}
-                  textColor="#000000"
-                >
-                  <MessageCircle size={14} color="#000000" />
-                </Button>
+                <View>
+                  <Button
+                    size="sm"
+                    onPress={() => onOpenChat(link.coachId, cards[link.coachId]?.name || 'Coach')}
+                    style={{ backgroundColor: '#22C55E', borderColor: '#22C55E' }}
+                    textColor="#000000"
+                  >
+                    <MessageCircle size={14} color="#000000" />
+                  </Button>
+                  {unreadByCoach[link.coachId] ? (
+                    <View
+                      accessibilityRole="text"
+                      accessibilityLabel={`New message from ${card?.name || 'coach'}`}
+                      style={{
+                        position: 'absolute',
+                        top: -3,
+                        right: -3,
+                        width: 12,
+                        height: 12,
+                        borderRadius: 6,
+                        backgroundColor: '#22C55E',
+                        borderWidth: 2,
+                        borderColor: tokens.bg,
+                      }}
+                    />
+                  ) : null}
+                </View>
               </View>
 
               <SectionHeader title="Shares with coach" subtitle="Turn off anything private — takes effect on next sync" />
@@ -336,7 +430,7 @@ export const MyCoachScreen: React.FC<MyCoachScreenProps> = ({ onBack, onOpenChat
             <SectionHeader title="Program ended" subtitle="Ask your coach to renew" />
             <Text style={{ fontSize: 13, color: tokens.textSecondary }}>
               Your program with {cards[link.coachId]?.name || 'your coach'} has ended.
-              Chat is read-only — ask them to renew for 3 more months, or send a fresh request.
+              Chat is read-only — ask them to renew{link.programMonths ? ` for ${link.programMonths} more month${link.programMonths === 1 ? '' : 's'}` : ''}, or send a fresh request.
             </Text>
             <View style={{ flexDirection: 'row', gap: 8 }}>
               <View style={{ flex: 1 }}>
@@ -409,6 +503,11 @@ export const MyCoachScreen: React.FC<MyCoachScreenProps> = ({ onBack, onOpenChat
                   {preview.bio}
                 </Text>
               ) : null}
+              {preview.description ? (
+                <Text style={{ fontSize: 13, lineHeight: 18, color: tokens.textSecondary }}>
+                  {preview.description}
+                </Text>
+              ) : null}
               <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
                 {['workouts', 'nutrition', 'body'].map((s) => (
                   <Chip key={s} label={s === 'body' ? 'Body metrics' : s[0].toUpperCase() + s.slice(1)} selected={false} />
@@ -419,12 +518,12 @@ export const MyCoachScreen: React.FC<MyCoachScreenProps> = ({ onBack, onOpenChat
               </Text>
               <Button
                 fullWidth
-                onPress={handleRequest}
+                onPress={openRequestForm}
                 disabled={busy}
                 style={{ backgroundColor: '#22C55E', borderColor: '#22C55E' }}
                 textColor="#000000"
               >
-                {busy ? 'Sending…' : 'Request Pairing'}
+                Request Pairing
               </Button>
             </View>
           )}
@@ -440,6 +539,64 @@ export const MyCoachScreen: React.FC<MyCoachScreenProps> = ({ onBack, onOpenChat
         confirmVariant="destructive"
         onConfirm={handleRevoke}
       />
+
+      <BottomSheet
+        isOpen={showRequestForm}
+        onClose={() => setShowRequestForm(false)}
+        title={`Request ${preview?.name || 'coach'}`}
+        subtitle="Your coach reads this before accepting."
+        size="md"
+      >
+        <View style={{ gap: SPACING.elementGap, paddingBottom: SPACING.md }}>
+          <View>
+            <Text style={{ fontSize: 13, fontWeight: '500', color: tokens.textSecondary, marginBottom: 8 }}>
+              Your name
+            </Text>
+            <Text style={{ fontSize: 15, fontWeight: '700', color: tokens.textPrimary }}>
+              {localDb.getUser()?.name || 'Athlete'}
+            </Text>
+          </View>
+          <Input
+            label="WhatsApp number"
+            value={reqContact}
+            onChange={setReqContact}
+            placeholder="+91 98765 43210"
+            maxLength={200}
+          />
+          <Input
+            label="Your goals"
+            value={reqGoals}
+            onChange={setReqGoals}
+            placeholder="e.g. Lose 8 kg in 4 months and build upper-body strength"
+            multiline
+            numberOfLines={3}
+            maxLength={500}
+          />
+          <Input
+            label="Message for coach (optional)"
+            value={reqMessage}
+            onChange={setReqMessage}
+            placeholder="Anything they should know first — injuries, schedule…"
+            multiline
+            numberOfLines={2}
+            maxLength={500}
+          />
+          {reqError ? (
+            <Text style={{ fontSize: 12, fontWeight: '700', color: tokens.destructive }}>
+              {reqError}
+            </Text>
+          ) : null}
+          <Button
+            fullWidth
+            onPress={handleRequest}
+            disabled={busy}
+            style={{ backgroundColor: '#22C55E', borderColor: '#22C55E' }}
+            textColor="#000000"
+          >
+            {busy ? 'Sending…' : 'Send Request'}
+          </Button>
+        </View>
+      </BottomSheet>
     </Screen>
   );
 };

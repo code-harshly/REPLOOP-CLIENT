@@ -303,6 +303,15 @@ export const Dialog: React.FC<{
   cancelText = 'Cancel',
 }) => {
   const { tokens } = useTheme();
+  // Pop on open: 0.96 → 1 spring, matching the AnchoredMenu entry feel.
+  // The OS Modal handles the fade; this only scales the card itself.
+  const pop = useRef(new Animated.Value(0.96)).current;
+  useEffect(() => {
+    if (isOpen) {
+      pop.setValue(0.96);
+      Animated.spring(pop, { toValue: 1, ...ENTRY_SPRING }).start();
+    }
+  }, [isOpen, pop]);
 
   return (
     <Modal
@@ -313,12 +322,13 @@ export const Dialog: React.FC<{
     >
       <View style={styles.overlayCentered}>
         <Pressable style={[styles.backdrop, { backgroundColor: tokens.scrim }]} onPress={onClose} />
-        <View
+        <Animated.View
           style={[
             styles.dialogContainer,
             {
               backgroundColor: tokens.surface,
               borderColor: tokens.border,
+              transform: [{ scale: pop }],
             },
           ]}
         >
@@ -378,7 +388,7 @@ export const Dialog: React.FC<{
               </Pressable>
             ) : null}
           </View>
-        </View>
+        </Animated.View>
       </View>
     </Modal>
   );

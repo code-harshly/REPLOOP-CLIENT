@@ -11,7 +11,8 @@ import {
   NumberInput,
   IconButton,
 } from '../../components/ui/BasicComponents';
-import { BottomSheet } from '../../components/ui/Modals';
+import { BottomSheet, Dialog } from '../../components/ui/Modals';
+import { warn } from '../../lib/feedback';
 import { Plus, Trash2, Search } from 'lucide-react-native';
 
 interface RecipeBuilderModalProps {
@@ -50,6 +51,7 @@ export const RecipeBuilderModal: React.FC<RecipeBuilderModalProps> = ({
   const [ingredients, setIngredients] = useState<DraftIngredient[]>([]);
   const [isPicking, setIsPicking] = useState(false);
   const [query, setQuery] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState<Recipe | null>(null);
 
   /** Built-in foods plus the athlete's own custom foods, deduplicated by name. */
   const foodOptions = useMemo<FoodOption[]>(() => {
@@ -186,6 +188,7 @@ export const RecipeBuilderModal: React.FC<RecipeBuilderModalProps> = ({
   };
 
   return (
+    <>
     <BottomSheet isOpen={isOpen} onClose={onClose} title="Meal Library">
       <View style={styles.container}>
         <View style={styles.header}>
@@ -346,7 +349,10 @@ export const RecipeBuilderModal: React.FC<RecipeBuilderModalProps> = ({
                       variant="destructive"
                       label="Delete recipe"
                       icon={<Trash2 size={16} color="#FFFFFF" />}
-                      onPress={() => localDb.deleteRecipe(r.id)}
+                      onPress={() => {
+                        warn();
+                        setDeleteTarget(r);
+                      }}
                     />
                   </View>
                 </View>
@@ -414,6 +420,19 @@ export const RecipeBuilderModal: React.FC<RecipeBuilderModalProps> = ({
         </View>
       </BottomSheet>
     </BottomSheet>
+    <Dialog
+      isOpen={deleteTarget !== null}
+      onClose={() => setDeleteTarget(null)}
+      title="Delete saved meal?"
+      description={deleteTarget ? `"${deleteTarget.name}" will be removed from your meal library.` : undefined}
+      confirmText="Delete"
+      confirmVariant="destructive"
+      onConfirm={() => {
+        if (deleteTarget) localDb.deleteRecipe(deleteTarget.id);
+        setDeleteTarget(null);
+      }}
+    />
+    </>
   );
 };
 

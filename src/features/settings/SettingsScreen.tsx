@@ -16,7 +16,7 @@ import {
 import { SPACING, BORDER_RADIUS } from '../../theme/spacing';
 import { BottomSheet } from '../../components/ui/Modals';
 import { PremiumSheet } from '../explore/PremiumSheet';
-import { FREE_TEMPLATE_LIMIT, isPremiumUser } from '../../lib/premium';
+import { FREE_TEMPLATE_LIMIT, premiumStatus } from '../../lib/premium';
 import {
   RefreshCw,
   LogOut,
@@ -313,11 +313,16 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           />
           <ListRow
             title="Premium"
-            subtitle={
-              isPremiumUser(localDb.getUser())
-                ? 'Active — unlimited templates'
-                : `Up to ${FREE_TEMPLATE_LIMIT} templates free`
-            }
+            subtitle={(() => {
+              const status = premiumStatus(localDb.getUser());
+              if (status.state === 'active') {
+                return status.planLabel === 'Lifetime'
+                  ? 'Lifetime · never expires'
+                  : `${status.planLabel} · ${status.daysLeft} day${status.daysLeft === 1 ? '' : 's'} left`;
+              }
+              if (status.state === 'expired') return `${status.planLabel} expired — tap to renew`;
+              return `Up to ${FREE_TEMPLATE_LIMIT} templates free`;
+            })()}
             icon={<Crown size={18} color={tokens.premium ?? tokens.accent} />}
             onPress={() => setShowPremium(true)}
           />

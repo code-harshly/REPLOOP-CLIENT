@@ -1,6 +1,7 @@
-import { describeCloudError, readDirectorySnapshot, writeDirectorySnapshot, clearDirectorySnapshot } from './myCoachService';
+import { describeCloudError, readDirectorySnapshot, writeDirectorySnapshot, clearDirectorySnapshot, readMyCoachSnapshot, writeMyCoachSnapshot, clearMyCoachSnapshot, readThreadSnapshot, writeThreadSnapshot, hydrateThreadSnapshot, clearThreadSnapshots, fetchCoachUnreadCount, fetchHasUnreadCoachMessages, buildPairingPayload, validatePairingFields } from './myCoachService';
 import { localDb } from '../../db/localDb';
-import type { User } from '../../types';
+import { safeStorage } from '../../storage/storageAdapter';
+import type { User, ChatMessage } from '../../types';
 
 const makeUser = (id: string): User => {
   const now = new Date().toISOString();
@@ -20,8 +21,10 @@ describe('describeCloudError', () => {
   });
 
   it('maps missing tables/columns to the migration', () => {
-    expect(describeCloudError(new Error('relation "public.coach_profiles" does not exist'), 'X'))
+    expect(describeCloudError(new Error('relation "public.coach_clients" does not exist'), 'X'))
       .toMatch(/coach_schema\.sql.*coach_schema_v2\.sql/);
+    expect(describeCloudError(new Error('relation "public.coach_clients" does not exist'), 'X'))
+      .toMatch(/coach_schema_v5\.sql/);
     expect(
       describeCloudError(new Error("Could not find the 'request_message' column of 'coach_clients' in the schema cache"), 'X')
     ).toMatch(/coach_schema_v2\.sql/);
@@ -70,5 +73,142 @@ describe('directorySnapshot', () => {
     expect(readDirectorySnapshot()?.follows).toEqual(['c9']);
     clearDirectorySnapshot();
     expect(readDirectorySnapshot()).toBeNull();
+  });
+});
+
+describe('threadSnapshot', () => {
+  const chatMsg = (id: string, body: string): ChatMessage => ({
+    id,
+    coachId: 'coach_A',
+    clientId: 'u1',
+    senderId: 'coach_A',
+    body,
+    createdAt: '2026-09-27T10:00:00.000Z',
+    readAt: null,
+    kind: 'text',
+    meta: null,
+  });
+
+  beforeEach(() => {
+    clearThreadSnapshots();
+    localDb.setUser(null);
+  });
+
+  it('returns null when empty and ignores writes with no user', () => {
+    expect(readThreadSnapshot('coach_A')).toBeNull();
+    writeThreadSnapshot('coach_A', [chatMsg('m1', 'hi')], 'u1');
+    expect(readThreadSnapshot('coach_A')).toBeNull();
+  });
+
+  it('round-trips per coach and isolates coaches', async () => {
+    localDb.setUser(makeUser('u1'));
+    writeThreadSnapshot('coach_A', [chatMsg('m1', 'hi')], 'u1');
+    expect(readThreadSnapshot('coach_A')?.messages.map((m) => m.id)).toEqual(['m1']);
+    expect(readThreadSnapshot('coach_B')).toBeNull();
+    // Cold start: memory cleared, disk refills.
+    clearThreadSnapshots();
+    expect(readThreadSnapshot('coach_A')).toBeNull();
+    const snap = await hydrateThreadSnapshot('coach_A');
+    expect(snap?.messages.map((m) => m.id)).toEqual(['m1']);
+    expect(readThreadSnapshot('coach_A')?.myId).toBe('u1');
+  });
+
+  it('never leaks across accounts', () => {
+    localDb.setUser(makeUser('u1'));
+    writeThreadSnapshot('coach_A', [chatMsg('m1', 'hi')], 'u1');
+    localDb.setUser(makeUser('u2'));
+    expect(readThreadSnapshot('coach_A')).toBeNull();
+  });
+
+  it('rejects corrupt payloads and caps stored messages', async () => {
+    localDb.setUser(makeUser('u9'));
+    await safeStorage.setItem('reploop_client_chat:u9:coach_Z', 'not-json{{{');
+    expect(await hydrateThreadSnapshot('coach_Z')).toBeNull();
+    const many = Array.from({ length: 250 }, (_, i) => chatMsg(`m${i}`, `msg ${i}`));
+    writeThreadSnapshot('coach_Y', many, 'u9');
+    expect(readThreadSnapshot('coach_Y')?.messages).toHaveLength(200);
+    expect(readThreadSnapshot('coach_Y')?.messages[0].id).toBe('m50');
+  });
+});
+
+describe('myCoachSnapshot', () => {
+  beforeEach(() => {
+    clearMyCoachSnapshot();
+    localDb.setUser(null);
+  });
+
+  it('returns null when empty and ignores writes with no user', () => {
+    expect(readMyCoachSnapshot()).toBeNull();
+    writeMyCoachSnapshot({ links: [], cards: {}, unreadByCoach: {} });
+    expect(readMyCoachSnapshot()).toBeNull();
+  });
+
+  it('round-trips for the owning user only', () => {
+    localDb.setUser(makeUser('u1'));
+    writeMyCoachSnapshot({ links: [], cards: {}, unreadByCoach: { c1: 2 } });
+    expect(readMyCoachSnapshot()?.unreadByCoach).toEqual({ c1: 2 });
+    localDb.setUser(makeUser('u2'));
+    expect(readMyCoachSnapshot()).toBeNull();
+    localDb.setUser(makeUser('u1'));
+    expect(readMyCoachSnapshot()?.unreadByCoach).toEqual({ c1: 2 });
+    clearMyCoachSnapshot();
+    expect(readMyCoachSnapshot()).toBeNull();
+  });
+});
+
+describe('fetchCoachUnreadCount', () => {  it('returns 0 without a session instead of throwing', async () => {    await expect(fetchCoachUnreadCount('coach_1')).resolves.toBe(0);
+  });
+});
+
+describe('fetchHasUnreadCoachMessages', () => {
+  it('reports no unread without a session instead of throwing', async () => {
+    await expect(fetchHasUnreadCoachMessages()).resolves.toBe(false);
+  });
+});
+
+describe('buildPairingPayload', () => {
+  it('trims fields to column limits and nulls blanks', () => {
+    const p = buildPairingPayload('coach_1', 'client_1', {
+      name: '  Alex  ',
+      contact: '+91 98765 43210',
+      goals: 'x'.repeat(600),
+      message: '   ',
+    });
+    expect(p).toMatchObject({
+      coach_id: 'coach_1',
+      client_id: 'client_1',
+      status: 'pending',
+      invited_by: 'client',
+      request_name: 'Alex',
+      request_contact: '+91 98765 43210',
+      request_message: null,
+    });
+    expect((p.request_goals as string).length).toBe(500);
+    expect(p.sharing_scope).toEqual(['workouts', 'nutrition', 'body']);
+  });
+
+  it('defaults to all-null details', () => {
+    const p = buildPairingPayload('coach_1', 'client_1');
+    expect(p).toMatchObject({
+      request_name: null,
+      request_contact: null,
+      request_goals: null,
+      request_message: null,
+    });
+  });
+});
+
+describe('validatePairingFields', () => {
+  it('accepts a valid number and goals', () => {
+    expect(validatePairingFields('+91 98765 43210', 'Lose 8 kg')).toBeNull();
+  });
+
+  it('rejects short numbers', () => {
+    expect(validatePairingFields('123', 'Lose 8 kg')).toBe('Enter a valid WhatsApp number.');
+    expect(validatePairingFields('', 'Lose 8 kg')).toBe('Enter a valid WhatsApp number.');
+  });
+
+  it('rejects blank goals', () => {
+    expect(validatePairingFields('+91 98765 43210', '   ')).toBe('Tell your coach your goals.');
   });
 });

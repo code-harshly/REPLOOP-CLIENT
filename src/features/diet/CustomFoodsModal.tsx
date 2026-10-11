@@ -10,7 +10,8 @@ import {
   NumberInput,
   IconButton,
 } from '../../components/ui/BasicComponents';
-import { BottomSheet } from '../../components/ui/Modals';
+import { BottomSheet, Dialog } from '../../components/ui/Modals';
+import { warn } from '../../lib/feedback';
 import { Plus, Trash2 } from 'lucide-react-native';
 
 interface CustomFoodsModalProps {
@@ -27,6 +28,7 @@ export const CustomFoodsModal: React.FC<CustomFoodsModalProps> = ({ isOpen, onCl
   const [protein, setProtein] = useState<number>(20);
   const [carbs, setCarbs] = useState<number>(10);
   const [fat, setFat] = useState<number>(5);
+  const [deleteTarget, setDeleteTarget] = useState<CustomFood | null>(null);
 
   const handleSave = () => {
     if (!name.trim()) return;
@@ -48,7 +50,8 @@ export const CustomFoodsModal: React.FC<CustomFoodsModalProps> = ({ isOpen, onCl
   };
 
   return (
-    <BottomSheet isOpen={isOpen} onClose={onClose} title="Custom Foods Library">
+    <>
+      <BottomSheet isOpen={isOpen} onClose={onClose} title="Custom Foods Library">
       <View style={styles.container}>
         <View style={styles.header}>
           <Text style={[styles.subtitle, { color: tokens.textSecondary }]}>
@@ -144,7 +147,10 @@ export const CustomFoodsModal: React.FC<CustomFoodsModalProps> = ({ isOpen, onCl
                       variant="destructive"
                       label="Delete custom food"
                       icon={<Trash2 size={16} color="#FFFFFF" />}
-                      onPress={() => localDb.deleteCustomFood(cf.id)}
+                      onPress={() => {
+                        warn();
+                        setDeleteTarget(cf);
+                      }}
                     />
                   </View>
                 </View>
@@ -153,7 +159,20 @@ export const CustomFoodsModal: React.FC<CustomFoodsModalProps> = ({ isOpen, onCl
           </View>
         )}
       </View>
-    </BottomSheet>
+      </BottomSheet>
+      <Dialog
+        isOpen={deleteTarget !== null}
+        onClose={() => setDeleteTarget(null)}
+        title="Delete custom food?"
+        description={deleteTarget ? `"${deleteTarget.name}" will be removed from your library.` : undefined}
+        confirmText="Delete"
+        confirmVariant="destructive"
+        onConfirm={() => {
+          if (deleteTarget) localDb.deleteCustomFood(deleteTarget.id);
+          setDeleteTarget(null);
+        }}
+      />
+    </>
   );
 };
 

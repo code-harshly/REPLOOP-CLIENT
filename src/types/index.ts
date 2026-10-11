@@ -323,9 +323,17 @@ export interface CoachClientLink {
   sharingScope: SharingScope[];
   /** Optional note sent with a Connect request (≤500 chars). */
   requestMessage?: string | null;
-  /** Set on accept — the 3-month program clock starts here. */
+  /** Display name attached to a pairing request (≤100 chars). */
+  requestName?: string | null;
+  /** WhatsApp contact attached to a pairing request (≤200 chars). */
+  requestContact?: string | null;
+  /** Free-text goals attached to a pairing request (≤500 chars). */
+  requestGoals?: string | null;
+  /** Coach-chosen program length in months (v5; default 3). Drives expires_at. */
+  programMonths?: number | null;
+  /** Set on accept — the program clock starts here. */
   activatedAt?: string | null;
-  /** Generated: activated_at + 3 months. Null until accepted. */
+  /** Generated: activated_at + program_months. Null until accepted. */
   expiresAt?: string | null;
   createdAt: string;
   updatedAt: string;
@@ -337,6 +345,7 @@ export interface CoachCard {
   gym: string;
   specialties: string[];
   bio: string;
+  description: string;
   inviteCode: string;
 }
 
@@ -348,6 +357,28 @@ export interface ChatMessage {
   body: string;
   createdAt: string;
   readAt?: string | null;
+  /** 'text' = human chat, 'system' = coach-update card (see CoachUpdateMeta). */
+  kind: 'text' | 'system';
+  meta?: CoachUpdateMeta | null;
+}
+
+/**
+ * Frozen snapshot behind a coach-update system message. Stored in
+ * messages.meta so the "View changes" card renders even if the underlying
+ * template/recipe/targets are edited or deleted later.
+ */
+export interface CoachUpdateMeta {
+  updateKind: 'template' | 'recipe' | 'macros';
+  /** 'added' for new shares, 'updated' for re-shares / macro edits. */
+  action: 'added' | 'updated';
+  /** Item name, or 'Daily macros'. */
+  title: string;
+  /** Detail lines for the expanded card (exercises, meal items…). */
+  lines: string[];
+  /** Macro diff rows (macros updates only). */
+  changes?: { label: string; before: string; after: string }[];
+  /** Assigned row id (template/recipe clone), when applicable. */
+  refId?: string;
 }
 
 // ── Coach directory: follow + reviews + public stats ────────────

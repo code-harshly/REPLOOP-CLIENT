@@ -1,10 +1,33 @@
 import * as SecureStore from 'expo-secure-store';
 import NetInfo from '@react-native-community/netinfo';
+import { Platform } from 'react-native';
+import type * as AppleAuthenticationTypes from 'expo-apple-authentication';
+import type * as WebBrowserTypes from 'expo-web-browser';
 import { getSupabase, isSupabaseConfigured, assertSupabaseUrlValid, supabaseUrl } from '../../lib/supabase';
 import { setAccessToken } from '../../lib/apiConfig';
 import { safeStorage } from '../../storage/storageAdapter';
 import { validateDob } from '../../lib/calc';
 import type { User } from '../../types';
+
+// Social providers are lazy-required inside the functions that need them so
+// that importing this service (e.g. from sync/chat code and their Jest
+// suites) never pulls native browser/linking modules at load time.
+function requireAppleAuth(): typeof AppleAuthenticationTypes {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  return require('expo-apple-authentication') as typeof AppleAuthenticationTypes;
+}
+
+function requireWebBrowser(): typeof WebBrowserTypes {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  return require('expo-web-browser') as typeof WebBrowserTypes;
+}
+
+// Completes the browser OAuth session when the app is reopened via the
+// deep-link redirect (required for Google sign-in on native). Guarded and
+// lazy so runtimes without the native module (Jest, web) are unaffected.
+try {
+  requireWebBrowser().maybeCompleteAuthSession();
+} catch { /* ignore — unavailable in this runtime */ }
 
 const SESSION_KEY = 'reploop_auth_session_v1';
 
@@ -14,6 +37,8 @@ export interface AuthSession {
   accessToken: string;
   refreshToken: string;
   expiresAt: number; // epoch ms
+  /** Display name supplied by the social provider, if any (Google/Apple). */
+  displayName?: string;
 }
 
 export type AuthErrorCode =
@@ -270,6 +295,214 @@ export async function signOut(): Promise<void> {
     await client?.auth.signOut();
   } catch { /* ignore */ }
   await persistSession(null);
+}
+
+/**
+ * Whether native Sign in with Apple can be offered on this device.
+ * Apple only permits (and only implements) it on iOS — Android always false.
+ */
+export async function isAppleAuthAvailable(): Promise<boolean> {
+  try {
+    if (Platform.OS !== 'ios') return false;
+    return await requireAppleAuth().isAvailableAsync();
+  } catch {
+    return false;
+  }
+}
+
+/** Deep-link the OAuth provider redirects back to after authentication. */
+export function getSocialRedirectUrl(): string {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const Linking = require('expo-linking') as typeof import('expo-linking');
+    return Linking.createURL('auth/callback');
+  } catch {
+    // Last resort: derive the scheme from the app config so CLIENTS
+    // (reploop) and COACH (reploop-coach) each get their own redirect.
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const Constants = require('expo-constants').default;
+      const scheme = Constants?.expoConfig?.scheme || 'reploop';
+      return `${scheme}://auth/callback`;
+    } catch {
+      return 'reploop://auth/callback';
+    }
+  }
+}
+
+function toPersistedSession(data: {
+  user: { id: string; email?: string | null };
+  session: { access_token: string; refresh_token: string; expires_at?: number | null };
+}, fallbackEmail: string, displayName?: string): AuthSession {
+  return {
+    supabaseUserId: data.user.id,
+    email: (data.user.email || fallbackEmail).trim().toLowerCase(),
+    accessToken: data.session.access_token,
+    refreshToken: data.session.refresh_token,
+    expiresAt: (data.session.expires_at || 0) * 1000,
+    ...(displayName ? { displayName } : null),
+  };
+}
+
+/** Pick a human display name out of Supabase user metadata, if present. */
+function metadataDisplayName(user: { user_metadata?: any }): string | undefined {
+  const md = user?.user_metadata;
+  const candidate = md?.full_name || md?.name;
+  return typeof candidate === 'string' && candidate.trim() ? candidate.trim() : undefined;
+}
+
+/**
+ * Native Sign in with Apple (iPhones only). Uses the system Apple sheet,
+ * then exchanges the identity token with Supabase — no password, and works
+ * for both first-time signup and returning login (Supabase upserts the user).
+ * Dismissing the Apple sheet throws an AuthError whose message notes the
+ * cancellation (callers stay silent for those).
+ */
+export async function signInWithApple(): Promise<AuthSession> {
+  if (!(await isOnline())) throw new AuthError('OFFLINE', 'Internet connection is required to sign in. You can continue offline only if you stayed signed in.');
+  if (Platform.OS !== 'ios') throw new AuthError('UNKNOWN', 'Apple sign-in is only available on iPhones.');
+  const client = requireSupabase();
+  let AppleAuthentication: typeof AppleAuthenticationTypes;
+  try {
+    AppleAuthentication = requireAppleAuth();
+  } catch {
+    throw new AuthError('UNKNOWN', 'Apple sign-in is not available in this build.');
+  }
+  let credential: AppleAuthenticationTypes.AppleAuthenticationCredential;
+  try {
+    credential = await AppleAuthentication.signInAsync({
+      requestedScopes: [
+        AppleAuthentication.AppleAuthenticationScope.EMAIL,
+        AppleAuthentication.AppleAuthenticationScope.FULL_NAME,
+      ],
+    });
+  } catch (e: any) {
+    if (e?.code === 'ERR_REQUEST_CANCELED') throw new AuthError('UNKNOWN', 'Apple sign-in was cancelled.');
+    throw toAuthError(e);
+  }
+  if (!credential.identityToken) {
+    throw new AuthError('UNKNOWN', 'Apple sign-in failed. Please try again.');
+  }
+  try {
+    const { data, error } = await client.auth.signInWithIdToken({
+      provider: 'apple',
+      token: credential.identityToken,
+    });
+    if (error || !data.session || !data.user) {
+      throw new AuthError('UNKNOWN', error?.message || 'Apple sign-in failed. Please try again.');
+    }
+    // Apple only shares email/name on the very first grant — fall back to the
+    // credential fields, then to whatever Supabase returned.
+    const fallbackEmail =
+      data.user.email || credential.email || 'apple-user@reploop.app';
+    // First-grant person name comes from the credential itself (it is not in
+    // the identity token Supabase sees), so capture it here for the profile.
+    const appleName = [credential.fullName?.givenName, credential.fullName?.familyName]
+      .filter((p): p is string => !!p && !!p.trim())
+      .map((p) => p.trim())
+      .join(' ');
+    const session = toPersistedSession(
+      { user: data.user, session: data.session },
+      fallbackEmail,
+      appleName || metadataDisplayName(data.user)
+    );
+    await persistSession(session);
+    return session;
+  } catch (e: any) {
+    if (e instanceof AuthError) throw e;
+    throw toAuthError(e);
+  }
+}
+
+/** Pull the PKCE `code` out of the OAuth deep-link callback URL. */
+function extractOAuthCode(callbackUrl: string): string | null {
+  try {
+    const qIndex = callbackUrl.indexOf('?');
+    const hIndex = callbackUrl.indexOf('#');
+    if (qIndex >= 0) {
+      const queryEnd = hIndex >= 0 && hIndex > qIndex ? hIndex : callbackUrl.length;
+      const params = new URLSearchParams(callbackUrl.slice(qIndex + 1, queryEnd));
+      const providerError = params.get('error_description') || params.get('error');
+      if (providerError) throw new AuthError('UNKNOWN', decodeURIComponent(providerError));
+      const code = params.get('code');
+      if (code) return code;
+    }
+    if (hIndex >= 0) {
+      const params = new URLSearchParams(callbackUrl.slice(hIndex + 1));
+      const providerError = params.get('error_description') || params.get('error');
+      if (providerError) throw new AuthError('UNKNOWN', decodeURIComponent(providerError));
+    }
+    return null;
+  } catch (e: any) {
+    if (e instanceof AuthError) throw e;
+    return null;
+  }
+}
+
+/**
+ * Google sign-in / sign-up (Android + iPhone) via the system browser.
+ * Opens the Google consent screen, returns through the app's deep link, and
+ * exchanges the PKCE code with Supabase. First-time users get a Supabase
+ * account automatically, so the same button serves login and signup.
+ * Dismissing the browser throws an AuthError whose message notes the
+ * cancellation (callers stay silent for those).
+ */
+export async function signInWithGoogle(): Promise<AuthSession> {
+  if (!(await isOnline())) throw new AuthError('OFFLINE', 'Internet connection is required to sign in. You can continue offline only if you stayed signed in.');
+  const client = requireSupabase();
+  let WebBrowser: typeof WebBrowserTypes;
+  try {
+    WebBrowser = requireWebBrowser();
+  } catch {
+    throw new AuthError('UNKNOWN', 'Google sign-in is not available in this build.');
+  }
+  const redirectTo = getSocialRedirectUrl();
+  let authUrl: string;
+  try {
+    const { data, error } = await client.auth.signInWithOAuth({
+      provider: 'google',
+      options: { redirectTo, skipBrowserRedirect: true },
+    });
+    if (error || !data?.url) {
+      throw new AuthError('UNKNOWN', error?.message || 'Could not start Google sign-in. Please try again.');
+    }
+    authUrl = data.url;
+  } catch (e: any) {
+    if (e instanceof AuthError) throw e;
+    throw toAuthError(e);
+  }
+  let result: WebBrowserTypes.WebBrowserAuthSessionResult;
+  try {
+    result = await WebBrowser.openAuthSessionAsync(authUrl, redirectTo);
+  } catch (e: any) {
+    throw toAuthError(e);
+  }
+  if (result.type !== 'success' || !result.url) {
+    throw new AuthError('UNKNOWN', 'Google sign-in was cancelled.');
+  }
+  const code = extractOAuthCode(result.url);
+  if (!code) {
+    throw new AuthError(
+      'UNKNOWN',
+      'Google sign-in completed but returned no code. Add this redirect URL in Supabase Auth → URL Configuration → Redirect URLs, then try again.'
+    );
+  }
+  try {
+    const { data, error } = await client.auth.exchangeCodeForSession(code);
+    if (error || !data.session || !data.user) {
+      throw new AuthError('UNKNOWN', error?.message || 'Google sign-in failed. Please try again.');
+    }
+    const session = toPersistedSession(
+      { user: data.user, session: data.session },
+      data.user.email || 'google-user@reploop.app',
+      metadataDisplayName(data.user)
+    );
+    await persistSession(session);
+    return session;
+  } catch (e: any) {
+    if (e instanceof AuthError) throw e;
+    throw toAuthError(e);
+  }
 }
 
 /** Build the local User profile from a session + signup form extras. */

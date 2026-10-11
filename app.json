@@ -17,7 +17,8 @@
       "**/*"
     ],
     "ios": {
-      "bundleIdentifier": "com.reploop.fitness"
+      "bundleIdentifier": "com.reploop.fitness",
+      "usesAppleSignIn": true
     },
     "android": {
       "adaptiveIcon": {
@@ -76,7 +77,8 @@
             }
           }
         }
-      ]
+      ],
+      "expo-web-browser"
     ],
     "experiments": {
       "typedRoutes": true

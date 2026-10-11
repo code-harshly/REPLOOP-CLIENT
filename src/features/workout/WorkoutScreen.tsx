@@ -6,6 +6,7 @@ import {
   ScrollView,
   Pressable,
   BackHandler,
+  RefreshControl,
 } from 'react-native';
 import { useTheme } from '../../theme/tokens';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -19,6 +20,8 @@ import {
 } from '../../types';
 import { isLinkLive } from '../../types';
 import { localDb, generateId } from '../../db/localDb';
+import { syncEngine } from '../../sync/syncEngine';
+import { tap } from '../../lib/feedback';
 import { fetchMyLinks } from '../mycoach/myCoachService';
 import { EXERCISE_LIBRARY } from '../../data/exercises';
 import {
@@ -146,6 +149,20 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({ onOpenExplore }) =
     setActiveSession(localDb.getActiveSession());
     setLinkedCoaches(localDb.getLinkedCoaches());
     setCoachLinksFetchedAt(localDb.getCoachLinksFetchedAt());
+  };
+
+  // Pull-to-refresh: force a cloud sync, then repaint from the store.
+  const [refreshing, setRefreshing] = useState(false);
+  const onRefresh = () => {
+    tap();
+    setRefreshing(true);
+    syncEngine
+      .triggerSync('workout_ptr')
+      .catch(() => {})
+      .finally(() => {
+        reloadData();
+        setRefreshing(false);
+      });
   };
 
   useEffect(() => {
@@ -373,6 +390,9 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({ onOpenExplore }) =
           styles.scrollContent,
           { paddingBottom: Math.max(insets.bottom, 12) + 96 },
         ]}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={tokens.textSecondary} />
+        }
       >
         {/* SECTION 1: TEMPLATES */}
         {activeTab === 'templates' && (

@@ -18,8 +18,10 @@ import {
   DobInput,
 } from '../../components/ui/BasicComponents';
 import { SPACING, BORDER_RADIUS } from '../../theme/spacing';
-import { ChevronLeft, ChevronRight, CheckCircle2, Pencil, AlertCircle, Trash2 } from 'lucide-react-native';
+import { ChevronLeft, ChevronRight, CheckCircle2, Pencil, AlertCircle, Trash2, Crown } from 'lucide-react-native';
 import { Dialog } from '../../components/ui/Modals';
+import { premiumStatus } from '../../lib/premium';
+import { PremiumSheet } from '../explore/PremiumSheet';
 
 interface ProfileScreenProps {
   onBack: () => void;
@@ -127,6 +129,8 @@ const ProfileOverview: React.FC<{
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
   const [isDeleting, setIsDeleting] = useState(false);
+  const [showPremium, setShowPremium] = useState(false);
+  const premium = premiumStatus(user);
 
   const handleDeleteAccount = async () => {
     if (deleteConfirmText.toLowerCase() !== 'delete') return;
@@ -143,6 +147,18 @@ const ProfileOverview: React.FC<{
       await signOut();
     } catch { /* ignore */ }
     await localDb.wipe();
+    try {
+      const { resetOnboardingForNewUser } = await import('../onboarding/onboardingService');
+      if (user?.id) await resetOnboardingForNewUser(user.id);
+    } catch { /* ignore */ }
+    try {
+      const { clearDirectorySnapshot, clearMyCoachSnapshot, clearThreadSnapshots } = await import(
+        '../mycoach/myCoachService'
+      );
+      clearDirectorySnapshot();
+      clearMyCoachSnapshot();
+      clearThreadSnapshots();
+    } catch { /* ignore */ }
     setIsDeleting(false);
     setShowDeleteModal(false);
     setDeleteConfirmText('');
@@ -226,9 +242,41 @@ const ProfileOverview: React.FC<{
             </Text>
           </View>
           <View style={{ flex: 1 }}>
-            <Text style={{ fontSize: 20, fontWeight: '800', letterSpacing: -0.3, color: tokens.textPrimary }}>
-              {firstNameOf(user.name)}
-            </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <Text style={{ fontSize: 20, fontWeight: '800', letterSpacing: -0.3, color: tokens.textPrimary }}>
+                {firstNameOf(user.name)}
+              </Text>
+              {premium.state === 'active' ? (
+                <Pressable
+                  onPress={() => setShowPremium(true)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Premium active. View your plan."
+                  style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}
+                >
+                  <Crown size={14} color={tokens.premium ?? tokens.accent} />
+                  <Text style={{ fontSize: 11, fontWeight: '800', letterSpacing: 0.8, color: tokens.premium ?? tokens.accent }}>
+                    PREMIUM
+                  </Text>
+                </Pressable>
+              ) : premium.state === 'expired' ? (
+                <Pressable
+                  onPress={() => setShowPremium(true)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Premium expired. Renew your plan."
+                  style={{
+                    paddingHorizontal: 8,
+                    paddingVertical: 3,
+                    borderRadius: 999,
+                    borderWidth: 1,
+                    borderColor: tokens.destructive,
+                  }}
+                >
+                  <Text style={{ fontSize: 10, fontWeight: '800', letterSpacing: 0.6, color: tokens.destructive }}>
+                    EXPIRED
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
             <Text style={{ fontSize: 12, marginTop: 2, color: tokens.textSecondary }} numberOfLines={1}>
               {user.email}
             </Text>
@@ -432,8 +480,7 @@ const ProfileOverview: React.FC<{
       <Dialog
         isOpen={showDeleteModal}
         onClose={() => setShowDeleteModal(false)}
-        title="Delete Account?"
-        description="This action is irreversible. Your cloud data and this device's copy are both erased."
+        title="Delete Account?"        description="This action is irreversible. Your cloud data and this device's copy are both erased."
         icon={
           <View
             style={{
@@ -460,6 +507,8 @@ const ProfileOverview: React.FC<{
           />
         </View>
       </Dialog>
+
+      <PremiumSheet isOpen={showPremium} onClose={() => setShowPremium(false)} />
     </Screen>
   );
 };

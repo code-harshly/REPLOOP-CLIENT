@@ -1,9 +1,10 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { View, StyleSheet, Text, BackHandler } from 'react-native';
+import { View, StyleSheet, Text, BackHandler, AppState } from 'react-native';
 import { Image as ExpoImage } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '../src/theme/tokens';
 import { FloatingNav, TabId } from '../src/components/nav/FloatingNav';
+import { FadeIn } from '../src/components/ui/BasicComponents';
 import { HomeScreen } from '../src/features/home/HomeScreen';
 import { WorkoutScreen } from '../src/features/workout/WorkoutScreen';
 import { DietScreen } from '../src/features/diet/DietScreen';
@@ -19,8 +20,10 @@ import { AuthModal } from '../src/features/auth/AuthModal';
 import { OnboardingFlow } from '../src/features/onboarding/OnboardingFlow';
 import { hasCompletedOnboarding } from '../src/features/onboarding/onboardingService';
 import { getStoredSession, signOut } from '../src/features/auth/authService';
+import { fetchHasUnreadCoachMessages, subscribeMyMessages } from '../src/features/mycoach/myCoachService';
 import { localDb } from '../src/db/localDb';
 import { syncEngine } from '../src/sync/syncEngine';
+import { Dialog } from '../src/components/ui/Modals';
 import { resolveHardwareBackTarget } from '../src/lib/backNav';
 import { toLocalDateKey } from '../src/lib/dates';
 import { User, WorkoutSession, MealSlot } from '../src/types';
@@ -46,7 +49,11 @@ export default function MainApp() {
   const isAddFoodOpen = addFoodCtx !== null;
   const [isBooting, setIsBooting] = useState(true);
   const [isOnboardingOpen, setIsOnboardingOpen] = useState(false);
+  // Green nav dot: an unread coach message exists. Realtime insert lights it
+  // live; opening the chat (mark-read) or foregrounding recomputes it.
+  const [hasCoachUnread, setHasCoachUnread] = useState(false);
   const [activeSession, setActiveSession] = useState<WorkoutSession | null>(localDb.getActiveSession());
+  const [showExitConfirm, setShowExitConfirm] = useState(false);
 
   // Mount-only-active: only the selected tab is mounted. This keeps tab
   // switches fast on low-end Android (Expo Go) — hidden tabs unmount so
@@ -109,6 +116,38 @@ export default function MainApp() {
     return () => { unsub(); };
   }, []);
 
+  // Coach-message green dot. Signed-in only: realtime insert lights it,
+  // foreground + overlay changes recompute it (the chat marks the thread
+  // read on open, so closing the chat is what clears it).
+  const refreshCoachDot = useCallback(() => {
+    if (!user) {
+      setHasCoachUnread(false);
+      return;
+    }
+    void fetchHasUnreadCoachMessages().then(setHasCoachUnread).catch(() => {});
+  }, [user]);
+
+  useEffect(() => {
+    if (!user) {
+      setHasCoachUnread(false);
+      return;
+    }
+    refreshCoachDot();
+    const unsubInsert = subscribeMyMessages(() => setHasCoachUnread(true));
+    const appStateSub = AppState.addEventListener('change', (s) => {
+      if (s === 'active') refreshCoachDot();
+    });
+    return () => {
+      unsubInsert();
+      appStateSub.remove();
+    };
+  }, [user, refreshCoachDot]);
+
+  // Opening/closing the chat or My Coach changes what is marked read.
+  useEffect(() => {
+    if (!isCoachChatOpen && !isMyCoachOpen) refreshCoachDot();
+  }, [isCoachChatOpen, isMyCoachOpen, refreshCoachDot]);
+
   // Boot: restore persisted session (works offline) or force login.
   // No demo seed user — first launch requires online login.
   // Onboarding guard: newly signed-up users (profileCompleted=false and no
@@ -155,6 +194,26 @@ export default function MainApp() {
     // Awaited: storage removal is async, and racing it would let the next
     // account's writes land before the previous athlete's data is erased.
     await localDb.wipe();
+    // Onboarding state is device-global storage: drop it so the next account
+    // on this phone gets its own first-run flow (returning athletes still
+    // skip via their cloud-restored profileCompleted).
+    try {
+      const { resetOnboardingForNewUser } = await import(
+        '../src/features/onboarding/onboardingService'
+      );
+      if (user?.id) await resetOnboardingForNewUser(user.id);
+    } catch { /* ignore */ }
+    // Drop session-only coach caches (directory / my-coach / threads) so the
+    // next account never paints the previous athlete's roster from memory.
+    // (The caches also guard by userId, this just frees memory promptly.)
+    try {
+      const { clearDirectorySnapshot, clearMyCoachSnapshot, clearThreadSnapshots } = await import(
+        '../src/features/mycoach/myCoachService'
+      );
+      clearDirectorySnapshot();
+      clearMyCoachSnapshot();
+      clearThreadSnapshots();
+    } catch { /* ignore */ }
     setUser(null);
     setIsAuthOpen(true);
   };
@@ -201,6 +260,7 @@ export default function MainApp() {
         case 'settings': setIsSettingsOpen(false); return true;
         case 'explore': setExploreCtx(null); return true;
         case 'homeTab': handleSelectTab('home'); return true;
+        case 'confirmExit': setShowExitConfirm(true); return true;
         case 'exit': return false;
       }
     });
@@ -272,33 +332,33 @@ export default function MainApp() {
 
         {/* Full-screen overlay: Settings */}
         {isSettingsOpen && (
-          <View style={[styles.overlay, { backgroundColor: tokens.bg }]}>
+          <FadeIn style={[styles.overlay, { backgroundColor: tokens.bg }]}>
             <SettingsScreen
               onBack={() => setIsSettingsOpen(false)}
               onLogout={() => { handleLogout(); setIsSettingsOpen(false); }}
               onOpenProfile={() => { setIsSettingsOpen(false); setIsProfileOpen(true); }}
               onOpenMyCoach={() => { setIsSettingsOpen(false); setIsMyCoachOpen(true); }}
             />
-          </View>
+          </FadeIn>
         )}
 
         {/* Full-screen overlay: Muscle Analysis */}
         {isMuscleAnalysisOpen && (
-          <View style={[styles.overlay, { backgroundColor: tokens.bg }]}>
+          <FadeIn style={[styles.overlay, { backgroundColor: tokens.bg }]}>
             <MuscleAnalysisScreen onBack={() => setIsMuscleAnalysisOpen(false)} />
-          </View>
+          </FadeIn>
         )}
 
         {/* Full-screen overlay: REPLOOP AI chat */}
         {isAiChatOpen && (
-          <View style={[styles.overlay, { backgroundColor: tokens.bg }]}>
+          <FadeIn style={[styles.overlay, { backgroundColor: tokens.bg }]}>
             <AiChatScreen onBack={() => setIsAiChatOpen(false)} />
-          </View>
+          </FadeIn>
         )}
 
         {/* Full-screen overlay: Explore (blank page for now) */}
         {exploreCtx && (
-          <View style={[styles.overlay, { backgroundColor: tokens.bg }]}>
+          <FadeIn style={[styles.overlay, { backgroundColor: tokens.bg }]}>
             <ExploreScreen
               key={`${exploreCtx.tab}-${exploreCtx.date}`}
               initialTab={exploreCtx.tab}
@@ -306,19 +366,19 @@ export default function MainApp() {
               onBack={() => setExploreCtx(null)}
               onStartWorkout={() => handleSelectTab('workout')}
             />
-          </View>
+          </FadeIn>
         )}
 
         {/* Full-screen overlay: Profile */}
         {isProfileOpen && (
-          <View style={[styles.overlay, { backgroundColor: tokens.bg }]}>
+          <FadeIn style={[styles.overlay, { backgroundColor: tokens.bg }]}>
             <ProfileScreen onBack={() => setIsProfileOpen(false)} />
-          </View>
+          </FadeIn>
         )}
 
         {/* Full-screen overlay: My Coach */}
         {isMyCoachOpen && (
-          <View style={[styles.overlay, { backgroundColor: tokens.bg }]}>
+          <FadeIn style={[styles.overlay, { backgroundColor: tokens.bg }]}>
             <MyCoachScreen
               onBack={() => setIsMyCoachOpen(false)}
               onOpenChat={(coachId, coachName) => {
@@ -326,30 +386,30 @@ export default function MainApp() {
                 setCoachChatCtx({ coachId, coachName });
               }}
             />
-          </View>
+          </FadeIn>
         )}
 
         {/* Full-screen overlay: Coach Chat */}
         {isCoachChatOpen && coachChatCtx && (
-          <View style={[styles.overlay, { backgroundColor: tokens.bg, zIndex: 20 }]}>
+          <FadeIn style={[styles.overlay, { backgroundColor: tokens.bg, zIndex: 20 }]}>
             <CoachChatScreen
               coachId={coachChatCtx.coachId}
               coachName={coachChatCtx.coachName}
               onBack={() => setCoachChatCtx(null)}
             />
-          </View>
+          </FadeIn>
         )}
 
         {/* Full-screen overlay: Log Food */}
         {isAddFoodOpen && addFoodCtx && (
-          <View style={[styles.overlay, { backgroundColor: tokens.bg }]}>
+          <FadeIn style={[styles.overlay, { backgroundColor: tokens.bg }]}>
             <AddFoodScreen
               key={`${addFoodCtx.date}-${addFoodCtx.slot}`}
               date={addFoodCtx.date}
               initialMealSlot={addFoodCtx.slot}
               onBack={() => setAddFoodCtx(null)}
             />
-          </View>
+          </FadeIn>
         )}
 
         {/* FloatingNav lives inside the SAME container as all screens so
@@ -358,12 +418,23 @@ export default function MainApp() {
           currentTab={currentTab}
           onSelectTab={handleSelectTab}
           onOpenAiSheet={handleOpenAiSheet}
+          dots={{ coach: hasCoachUnread }}
           visible={!activeSession && !isOverlayOpen}
         />
       </View>
 
       {/* Sheet-style modals rendered outside so they cover the full SafeAreaView */}
       <AuthModal isOpen={isAuthOpen} onClose={() => setIsAuthOpen(false)} onSuccess={handleAuthSuccess} />
+      <Dialog
+        isOpen={showExitConfirm}
+        onClose={() => setShowExitConfirm(false)}
+        title="Exit app?"
+        description="Are you sure you want to exit or not?"
+        confirmText="Exit"
+        confirmVariant="destructive"
+        onConfirm={() => BackHandler.exitApp()}
+        cancelText="Stay"
+      />
       {/* One-time post-signup onboarding (TEST flag forces every boot) */}
       <OnboardingFlow isOpen={isOnboardingOpen} onDone={() => setIsOnboardingOpen(false)} />
     </SafeAreaView>

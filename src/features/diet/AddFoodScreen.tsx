@@ -1,11 +1,12 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, TextInput, Pressable } from 'react-native';
+import { View, Text, TextInput } from 'react-native';
 import { useTheme } from '../../theme/tokens';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MealSlot, CustomFood, Recipe } from '../../types';
 import { localDb } from '../../db/localDb';
 import { AddFoodForm } from './AddFoodModal';
-import { ChevronLeft, Search } from 'lucide-react-native';
+import { BackButton } from '../../components/ui/BasicComponents';
+import { Search } from 'lucide-react-native';
 
 interface AddFoodScreenProps {
   date: string;
@@ -47,22 +48,7 @@ export const AddFoodScreen: React.FC<AddFoodScreenProps> = ({
           gap: 12,
         }}
       >
-        <Pressable
-          onPress={onBack}
-          accessibilityLabel="Back"
-          style={{
-            width: 40,
-            height: 40,
-            borderRadius: 20,
-            alignItems: 'center',
-            justifyContent: 'center',
-            backgroundColor: tokens.surfaceElevated,
-            borderWidth: 1,
-            borderColor: tokens.border,
-          }}
-        >
-          <ChevronLeft size={20} color={tokens.textPrimary} />
-        </Pressable>
+        <BackButton onPress={onBack} />
         <View style={{ flex: 1 }}>
           <Text style={{ fontSize: 17, fontWeight: '800', color: tokens.textPrimary }}>
             Log Food

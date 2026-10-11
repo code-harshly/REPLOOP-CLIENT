@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { View, Text, ScrollView, StyleSheet, Pressable } from 'react-native';
+import { View, Text, ScrollView, StyleSheet, Pressable, RefreshControl } from 'react-native';
 import { useTheme } from '../../theme/tokens';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -36,6 +36,8 @@ import {
 import { CustomFoodsModal } from './CustomFoodsModal';
 import { DietOnboardingModal } from './DietOnboardingModal';
 import { ensureDietProfile } from '../onboarding/onboardingService';
+import { syncEngine } from '../../sync/syncEngine';
+import { tap, warn } from '../../lib/feedback';
 
 interface DietScreenProps {
   onOpenAddFood: (slot: MealSlot, date: string) => void;
@@ -64,6 +66,8 @@ export const DietScreen: React.FC<DietScreenProps> = ({ onOpenAddFood, onOpenExp
   const [showCustomFoodModal, setShowCustomFoodModal] = useState(false);
   const [showWaterEditDialog, setShowWaterEditDialog] = useState(false);
   const [waterEditInput, setWaterEditInput] = useState('0');
+  // Pending food-log delete (confirmed via Dialog below).
+  const [deleteLogTarget, setDeleteLogTarget] = useState<FoodLog | null>(null);
   const [targetsError, setTargetsError] = useState<string | null>(null);
   const [targetsRetrying, setTargetsRetrying] = useState(false);
 
@@ -76,6 +80,20 @@ export const DietScreen: React.FC<DietScreenProps> = ({ onOpenAddFood, onOpenExp
     setFoodLogs(localDb.getFoodLogs(selectedDate));
     setWaterTotalMl(localDb.getWaterTotal(selectedDate));
     setCustomFoods(localDb.getCustomFoods());
+  };
+
+  // Pull-to-refresh: force a cloud sync, then repaint from the store.
+  const [refreshing, setRefreshing] = useState(false);
+  const onRefresh = () => {
+    tap();
+    setRefreshing(true);
+    syncEngine
+      .triggerSync('diet_ptr')
+      .catch(() => {})
+      .finally(() => {
+        refreshDietData();
+        setRefreshing(false);
+      });
   };
 
   useEffect(() => {
@@ -193,6 +211,9 @@ export const DietScreen: React.FC<DietScreenProps> = ({ onOpenAddFood, onOpenExp
           { paddingBottom: Math.max(insets.bottom, 12) + 96 },
         ]}
         showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={tokens.textSecondary} />
+        }
       >
         {/* Date Navigator Header */}
         <View style={styles.dateHeader}>
@@ -378,15 +399,22 @@ export const DietScreen: React.FC<DietScreenProps> = ({ onOpenAddFood, onOpenExp
               <Droplet size={20} color="#0EA5E9" />
             </View>
             <View>
-              <Text
+              <Pressable
                 onPress={canEdit ? () => {
+                  tap();
                   setWaterEditInput(String(waterTotalMl));
                   setShowWaterEditDialog(true);
                 } : undefined}
-                style={[styles.waterVolume, { color: tokens.textPrimary }]}
+                disabled={!canEdit}
+                accessibilityLabel="Edit exact water amount"
+                accessibilityRole={canEdit ? 'button' : undefined}
+                hitSlop={8}
+                style={({ pressed }) => ({ opacity: pressed && canEdit ? 0.6 : 1 })}
               >
-                {waterTotalMl} ml
-              </Text>
+                <Text style={[styles.waterVolume, { color: tokens.textPrimary }]}>
+                  {waterTotalMl} ml
+                </Text>
+              </Pressable>
               <Text style={[styles.waterHint, { color: tokens.textSecondary }]}>
                 {canEdit ? 'Tap to edit exact' : 'Read-only'}
               </Text>
@@ -503,7 +531,10 @@ export const DietScreen: React.FC<DietScreenProps> = ({ onOpenAddFood, onOpenExp
                               variant="destructive"
                               label="Delete food item"
                               icon={<Trash2 size={14} color="#FFFFFF" />}
-                              onPress={() => localDb.deleteFoodLog(log.id)}
+                              onPress={() => {
+                                warn();
+                                setDeleteLogTarget(log);
+                              }}
                               style={{ backgroundColor: tokens.destructive, width: 28, height: 28 }}
                             />
                           )}
@@ -554,6 +585,20 @@ export const DietScreen: React.FC<DietScreenProps> = ({ onOpenAddFood, onOpenExp
           }}
         />
       )}
+
+      {/* Delete Food Log Confirm */}
+      <Dialog
+        isOpen={deleteLogTarget !== null}
+        onClose={() => setDeleteLogTarget(null)}
+        title="Delete this entry?"
+        description={deleteLogTarget ? `"${deleteLogTarget.name}" (${Math.round(deleteLogTarget.kcal)} kcal) will be removed from this day.` : undefined}
+        confirmText="Delete"
+        confirmVariant="destructive"
+        onConfirm={() => {
+          if (deleteLogTarget) localDb.deleteFoodLog(deleteLogTarget.id);
+          setDeleteLogTarget(null);
+        }}
+      />
 
       {/* Edit Water Dialog */}
       <Dialog

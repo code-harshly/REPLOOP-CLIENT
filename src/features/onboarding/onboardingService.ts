@@ -7,16 +7,27 @@ import type { ActivityLevel, DietProfile, User } from '../../types';
 import {
   ONBOARDING_DRAFT_KEY,
   ONBOARDING_FLAG_KEY,
+  onboardingDraftKey,
+  onboardingFlagKey,
   PRIMARY_GOAL_TO_DIET_GOAL,
   PRIMARY_GOAL_TO_FITNESS_GOAL,
   type OnboardingDraft,
   type OnboardingPayload,
 } from './types';
 
-export async function hasCompletedOnboarding(): Promise<boolean> {
+export async function hasCompletedOnboarding(userId?: string | null): Promise<boolean> {
+  const uid = userId ?? localDb.getUser()?.id ?? null;
   try {
-    const flag = await safeStorage.getItem(ONBOARDING_FLAG_KEY);
-    if (flag === 'true') return true;
+    // Per-account flag first: account B on a shared device must never
+    // inherit account A's completion.
+    if (uid) {
+      if ((await safeStorage.getItem(onboardingFlagKey(uid))) === 'true') return true;
+      // Legacy device-global 'true' belongs to whoever finished first — it
+      // must NOT count for a different account (but keeps working for the
+      // account that set it when we can't tell them apart).
+      return !!localDb.getUser()?.profileCompleted && localDb.getUser()?.id === uid;
+    }
+    if ((await safeStorage.getItem(ONBOARDING_FLAG_KEY)) === 'true') return true;
     // Back-compat: a completed profile counts as onboarded.
     const user = localDb.getUser();
     return !!user?.profileCompleted;
@@ -25,17 +36,32 @@ export async function hasCompletedOnboarding(): Promise<boolean> {
   }
 }
 
-export async function setOnboardingComplete(): Promise<void> {
+export async function setOnboardingComplete(userId?: string | null): Promise<void> {
+  const uid = userId ?? localDb.getUser()?.id ?? null;
   try {
-    await safeStorage.setItem(ONBOARDING_FLAG_KEY, 'true');
+    await safeStorage.setItem(uid ? onboardingFlagKey(uid) : ONBOARDING_FLAG_KEY, 'true');
   } catch {
     // memory fallback already handled by safeStorage
   }
 }
 
-export async function loadOnboardingDraft(): Promise<OnboardingDraft> {
+/** A fresh account starts incomplete: drop any completion flag + draft. */
+export async function resetOnboardingForNewUser(userId: string): Promise<void> {
   try {
-    const raw = await safeStorage.getItem(ONBOARDING_DRAFT_KEY);
+    await safeStorage.removeItem(onboardingFlagKey(userId));
+    await safeStorage.removeItem(onboardingDraftKey(userId));
+    // Legacy global keys must not leak a previous account's state either.
+    await safeStorage.removeItem(ONBOARDING_FLAG_KEY);
+    await safeStorage.removeItem(ONBOARDING_DRAFT_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+export async function loadOnboardingDraft(userId?: string | null): Promise<OnboardingDraft> {
+  const uid = userId ?? localDb.getUser()?.id ?? null;
+  try {
+    const raw = await safeStorage.getItem(uid ? onboardingDraftKey(uid) : ONBOARDING_DRAFT_KEY);
     if (raw) return JSON.parse(raw) as OnboardingDraft;
   } catch {
     // ignore corrupt draft
@@ -43,17 +69,19 @@ export async function loadOnboardingDraft(): Promise<OnboardingDraft> {
   return {};
 }
 
-export async function saveOnboardingDraft(draft: OnboardingDraft): Promise<void> {
+export async function saveOnboardingDraft(draft: OnboardingDraft, userId?: string | null): Promise<void> {
+  const uid = userId ?? localDb.getUser()?.id ?? null;
   try {
-    await safeStorage.setItem(ONBOARDING_DRAFT_KEY, JSON.stringify(draft));
+    await safeStorage.setItem(uid ? onboardingDraftKey(uid) : ONBOARDING_DRAFT_KEY, JSON.stringify(draft));
   } catch {
     // ignore
   }
 }
 
-export async function clearOnboardingDraft(): Promise<void> {
+export async function clearOnboardingDraft(userId?: string | null): Promise<void> {
+  const uid = userId ?? localDb.getUser()?.id ?? null;
   try {
-    await safeStorage.removeItem(ONBOARDING_DRAFT_KEY);
+    await safeStorage.removeItem(uid ? onboardingDraftKey(uid) : ONBOARDING_DRAFT_KEY);
   } catch {
     // ignore
   }

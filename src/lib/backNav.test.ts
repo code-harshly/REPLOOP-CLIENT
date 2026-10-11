@@ -1,4 +1,9 @@
-import { resolveHardwareBackTarget, type OverlayBackState } from './backNav';
+import {
+  resolveHardwareBackTarget,
+  resolveCoachBackTarget,
+  type OverlayBackState,
+  type CoachOverlayBackState,
+} from './backNav';
 
 const idle: OverlayBackState = {
   coachChatOpen: false,
@@ -13,9 +18,19 @@ const idle: OverlayBackState = {
   gated: false,
 };
 
+const coachIdle: CoachOverlayBackState = {
+  showExitConfirm: false,
+  threadClientId: null,
+  detailClientId: null,
+  isMealBuilderOpen: false,
+  isSettingsOpen: false,
+  isProfileOpen: false,
+  currentTab: 'home',
+};
+
 describe('resolveHardwareBackTarget', () => {
-  it('exits when on home with nothing open', () => {
-    expect(resolveHardwareBackTarget(idle)).toBe('exit');
+  it('asks for exit confirmation when on home with nothing open', () => {
+    expect(resolveHardwareBackTarget(idle)).toBe('confirmExit');
   });
 
   it('never traps back behind the auth gate or onboarding', () => {
@@ -45,5 +60,41 @@ describe('resolveHardwareBackTarget', () => {
 
   it.each(['workout', 'diet', 'coach'] as const)('falls back to the home tab from %s', (tab) => {
     expect(resolveHardwareBackTarget({ ...idle, currentTab: tab })).toBe('homeTab');
+  });
+});
+
+describe('resolveCoachBackTarget', () => {
+  it('asks for exit confirmation on home idle', () => {
+    expect(resolveCoachBackTarget(coachIdle)).toBe('confirmExit');
+  });
+
+  it('dismisses the open exit dialog first', () => {
+    expect(resolveCoachBackTarget({ ...coachIdle, showExitConfirm: true })).toBe('dismissExit');
+    expect(
+      resolveCoachBackTarget({ ...coachIdle, showExitConfirm: true, threadClientId: 'c1' })
+    ).toBe('dismissExit');
+  });
+
+  it.each([
+    ['threadClientId', 'thread', 'c1'],
+    ['detailClientId', 'detail', 'c1'],
+    ['isMealBuilderOpen', 'mealBuilder', true],
+    ['isSettingsOpen', 'settings', true],
+    ['isProfileOpen', 'profile', true],
+  ] as const)('closes %s instead of exiting', (flag, expected, value) => {
+    expect(resolveCoachBackTarget({ ...coachIdle, [flag]: value } as CoachOverlayBackState)).toBe(expected);
+  });
+
+  it('closes the topmost overlay first when stacked', () => {
+    expect(
+      resolveCoachBackTarget({ ...coachIdle, detailClientId: 'c1', threadClientId: 'c2' })
+    ).toBe('thread');
+    expect(
+      resolveCoachBackTarget({ ...coachIdle, isProfileOpen: true, isSettingsOpen: true })
+    ).toBe('settings');
+  });
+
+  it.each(['workout', 'diet', 'chat'] as const)('exits directly from %s', (tab) => {
+    expect(resolveCoachBackTarget({ ...coachIdle, currentTab: tab })).toBe('exit');
   });
 });

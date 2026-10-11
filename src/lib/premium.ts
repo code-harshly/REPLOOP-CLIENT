@@ -28,6 +28,54 @@ export function isPremiumUser(user: User | null | undefined, now: Date = new Dat
   return new Date(user.premiumExpiresAt).getTime() > now.getTime();
 }
 
+export type PremiumState = 'active' | 'expired' | 'free';
+
+export interface PremiumStatus {
+  state: PremiumState;
+  planId: PremiumPlanId | null;
+  /** Monthly / Yearly / Lifetime — kept for expired plans too, null when free. */
+  planLabel: string | null;
+  /** Whole days left, rounded up; null for lifetime, free, and expired. */
+  daysLeft: number | null;
+  expiresAt: string | null;
+}
+
+const PLAN_SHORT_LABELS: Record<PremiumPlanId, string> = {
+  monthly: 'Monthly',
+  yearly: 'Yearly',
+  lifetime: 'Lifetime',
+};
+
+function knownPlanId(plan: string | null | undefined): PremiumPlanId | null {
+  return plan === 'monthly' || plan === 'yearly' || plan === 'lifetime' ? plan : null;
+}
+
+/**
+ * Single status readout for badge, menu, and sheet so the three surfaces
+ * can never disagree. Unknown/missing plans read as free.
+ */
+export function premiumStatus(
+  user: Pick<User, 'premiumPlan' | 'premiumExpiresAt'> | null | undefined,
+  now: Date = new Date()
+): PremiumStatus {
+  const planId = knownPlanId(user?.premiumPlan ?? null);
+  if (!planId) {
+    return { state: 'free', planId: null, planLabel: null, daysLeft: null, expiresAt: null };
+  }
+  if (planId === 'lifetime') {
+    return { state: 'active', planId, planLabel: PLAN_SHORT_LABELS[planId], daysLeft: null, expiresAt: null };
+  }
+  const expiresAt = user?.premiumExpiresAt ?? null;
+  if (expiresAt && new Date(expiresAt).getTime() > now.getTime()) {
+    const daysLeft = Math.max(
+      1,
+      Math.ceil((new Date(expiresAt).getTime() - now.getTime()) / 86400000)
+    );
+    return { state: 'active', planId, planLabel: PLAN_SHORT_LABELS[planId], daysLeft, expiresAt };
+  }
+  return { state: 'expired', planId, planLabel: PLAN_SHORT_LABELS[planId], daysLeft: null, expiresAt };
+}
+
 /**
  * Templates counting toward the free cap: own rows only. Coach-assigned
  * programs and soft-deleted rows never count (seeds do — they're yours).

@@ -26,6 +26,15 @@ export type OnboardingDraft = Partial<OnboardingPayload>;
 export const ONBOARDING_FLAG_KEY = 'reploop_has_completed_onboarding_v1';
 export const ONBOARDING_DRAFT_KEY = 'reploop_onboarding_draft_v1';
 
+/**
+ * Device-global safeStorage holds these keys, but onboarding state belongs
+ * to an account, not the device: a stale 'true' from account A must never
+ * suppress the first-run flow (or pre-fill metrics) for account B on the
+ * same phone. All readers/writers use the per-user variants below.
+ */
+export const onboardingFlagKey = (userId: string): string => `${ONBOARDING_FLAG_KEY}:${userId}`;
+export const onboardingDraftKey = (userId: string): string => `${ONBOARDING_DRAFT_KEY}:${userId}`;
+
 export const ACTIVITY_LABEL_TO_LEVEL: Record<OnboardingActivityLabel, ActivityLevel> = {
   Sedentary: 1,
   'Lightly Active': 2,

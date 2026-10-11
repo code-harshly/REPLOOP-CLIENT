@@ -38,12 +38,22 @@ function switchTab(tree: ReturnType<typeof create>, tab: ExploreTab) {
 }
 
 function openMealCard(tree: ReturnType<typeof create>, name: string) {
-  const card = tree.root.findAll(
-    (n: any) => typeof n.props?.onPress === 'function' && allText(n).includes(name)
-  );
-  expect(card.length).toBeGreaterThan(0);
+  // Exact card label — program cards also render member names. The card can
+  // appear twice (Featured carousel + full list); either opens the sheet.
+  const cards = tree.root.findAllByProps({ accessibilityLabel: `Open ${name}` });
+  expect(cards.length).toBeGreaterThan(0);
   act(() => {
-    card[0].props.onPress();
+    cards[0].props.onPress();
+  });
+}
+
+function openWorkoutCard(tree: ReturnType<typeof create>, name: string) {
+  // Exact card label — program cards also render member names. The card can
+  // appear twice (Featured carousel + full list); either opens the sheet.
+  const cards = tree.root.findAllByProps({ accessibilityLabel: `Open ${name}` });
+  expect(cards.length).toBeGreaterThan(0);
+  act(() => {
+    cards[0].props.onPress();
   });
 }
 
@@ -161,13 +171,7 @@ describe('ExploreScreen', () => {
 
   it('opens locked premium packs as a teaser preview with an unlock path', () => {
     const tree = mountExplore();
-    const card = tree.root.findAll(
-      (n: any) => typeof n.props?.onPress === 'function' && allText(n).includes('Golden Era: Chest & Back')
-    );
-    expect(card.length).toBeGreaterThan(0);
-    act(() => {
-      card[0].props.onPress();
-    });
+    openWorkoutCard(tree, 'Golden Era: Chest & Back');
     // Teaser detail shows a preview + unlock CTA instead of the full paywall.
     expect(textOf(tree)).toContain('preview');
     expect(textOf(tree)).toContain('Unlock Premium');
@@ -441,8 +445,7 @@ describe('ExploreScreen', () => {
     act(() => tree.unmount());
   });
 
-  it('offers Start Workout inside the free workout detail sheet', () => {
-    act(() => {
+  it('offers Start Workout inside the free workout detail sheet', () => {    act(() => {
       localDb.getTemplates().forEach((t) => localDb.deleteTemplate(t.id));
     });
     const tree = mountExplore();
@@ -456,6 +459,89 @@ describe('ExploreScreen', () => {
     expect(textOf(tree)).toContain('Start Workout');
     pressButtonContaining(tree, 'Start Workout');
     expect(localDb.getActiveSession()).toBeTruthy();
+    act(() => tree.unmount());
+  });
+});
+
+function openProgramCard(tree: ReturnType<typeof create>, name: string) {
+  const cards = tree.root.findAllByProps({ accessibilityLabel: `Open program ${name}` });
+  expect(cards.length).toBeGreaterThan(0);
+  act(() => {
+    cards[0].props.onPress();
+  });
+}
+
+function typeExploreSearch(tree: ReturnType<typeof create>, query: string) {
+  const search = tree.root.findByProps({ accessibilityLabel: 'Explore search' });
+  act(() => {
+    search.props.onChangeText(query);
+  });
+}
+
+function makePremiumUser(): User {
+  return { ...makeUser(), premiumPlan: 'lifetime' };
+}
+
+describe('Explore programs', () => {
+  it('shows a PROGRAMS section on the idle workouts tab, hidden while searching', () => {
+    const tree = mountExplore();
+    expect(textOf(tree)).toContain('PROGRAMS');
+    expect(textOf(tree)).toContain('Golden Era Arnold Split');
+    typeExploreSearch(tree, 'bench');
+    expect(textOf(tree)).not.toContain('PROGRAMS');
+    act(() => tree.unmount());
+  });
+
+  it('shows a PROGRAMS section with blurred diet details on the meals tab', () => {
+    const tree = mountExplore({ initialTab: 'meals' });
+    expect(textOf(tree)).toContain('PROGRAMS');
+    expect(textOf(tree)).toContain('Pro Cut Full Day');
+    expect(textOf(tree)).toContain('Premium full-day plan');
+    typeExploreSearch(tree, 'omelette');
+    expect(textOf(tree)).not.toContain('PROGRAMS');
+    act(() => tree.unmount());
+  });
+
+  it('routes a locked workout program tap to the paywall', () => {
+    const tree = mountExplore();
+    openProgramCard(tree, 'Golden Era Arnold Split');
+    expect(textOf(tree)).toContain('Unlock Premium');
+    pressButtonContaining(tree, 'Unlock Premium');
+    expect(textOf(tree)).toContain('Go Premium');
+    act(() => tree.unmount());
+  });
+
+  it('routes a locked diet program tap to the paywall', () => {
+    const tree = mountExplore({ initialTab: 'meals' });
+    openProgramCard(tree, 'Pro Cut Full Day');
+    expect(textOf(tree)).toContain('Unlock Premium');
+    pressButtonContaining(tree, 'Unlock Premium');
+    expect(textOf(tree)).toContain('Go Premium');
+    act(() => tree.unmount());
+  });
+
+  it('adds all member templates for premium users', () => {
+    act(() => {
+      localDb.setUser(makePremiumUser());
+    });
+    const tree = mountExplore();
+    openProgramCard(tree, 'Gym Strength Foundations');
+    pressButtonContaining(tree, 'Add all 3 to My Templates');
+    for (const name of ['Gym Upper Power', 'Gym Arm Day', 'Gym Legs Strength']) {
+      const saved = localDb.getTemplates().find((t) => t.name === name && !t.deletedAt);
+      expect(saved).toBeTruthy();
+    }
+    act(() => tree.unmount());
+  });
+
+  it('saves the full day for premium users', () => {
+    act(() => {
+      localDb.setUser(makePremiumUser());
+    });
+    const tree = mountExplore({ initialTab: 'meals' });
+    openProgramCard(tree, 'Pro Cut Full Day');
+    pressButtonContaining(tree, 'Save full day to My Meals');
+    expect(localDb.getRecipes().filter((r) => !r.deletedAt)).toHaveLength(3);
     act(() => tree.unmount());
   });
 });

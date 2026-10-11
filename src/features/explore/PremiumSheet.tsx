@@ -5,12 +5,12 @@ import { SPACING, BORDER_RADIUS } from '../../theme/spacing';
 import { Button, Card } from '../../components/ui/BasicComponents';
 import { BottomSheet } from '../../components/ui/Modals';
 import { localDb } from '../../db/localDb';
-import { Crown, Check, Dumbbell, UtensilsCrossed, Infinity as InfinityIcon } from 'lucide-react-native';
+import { Crown, Check, Dumbbell, UtensilsCrossed, Quote, Infinity as InfinityIcon } from 'lucide-react-native';
 import {
   FREE_TEMPLATE_LIMIT,
   PREMIUM_PLANS,
   expiryForPlan,
-  isPremiumUser,
+  premiumStatus,
   type PremiumPlanId,
 } from '../../lib/premium';
 
@@ -28,7 +28,15 @@ export const PremiumSheet: React.FC<PremiumSheetProps> = ({ isOpen, onClose }) =
   const { tokens } = useTheme();
   const [busyId, setBusyId] = useState<PremiumPlanId | null>(null);
   const user = localDb.getUser();
-  const active = isPremiumUser(user);
+  const status = premiumStatus(user);
+  const active = status.state === 'active';
+
+  const statusLine =
+    status.state !== 'active'
+      ? null
+      : status.daysLeft == null || !status.expiresAt
+        ? `${status.planLabel} plan · never expires`
+        : `${status.planLabel} plan · ${status.daysLeft} day${status.daysLeft === 1 ? '' : 's'} left · expires ${new Date(status.expiresAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}`;
 
   const handleChoose = (planId: PremiumPlanId) => {
     if (!user || busyId) return;
@@ -57,6 +65,13 @@ export const PremiumSheet: React.FC<PremiumSheetProps> = ({ isOpen, onClose }) =
       size="md"
     >
       <View style={styles.content}>
+        {status.state === 'expired' ? (
+          <View style={[styles.expiredBanner, { backgroundColor: tokens.surfaceElevated, borderColor: tokens.destructive }]}>
+            <Text style={[styles.expiredText, { color: tokens.destructive }]}>
+              Your {status.planLabel} plan expired — pick a plan below to renew.
+            </Text>
+          </View>
+        ) : null}
         <View style={[styles.hero, { backgroundColor: tokens.surfaceElevated, borderColor: tokens.border }]}>
           <View style={[styles.crownWrap, { backgroundColor: `${tokens.premium ?? tokens.accent}1A`, borderColor: `${tokens.premium ?? tokens.accent}44` }]}>
             <Crown size={28} color={tokens.premium ?? tokens.accent} />
@@ -65,15 +80,18 @@ export const PremiumSheet: React.FC<PremiumSheetProps> = ({ isOpen, onClose }) =
             {active ? 'Premium active' : 'Unlock the full Explore shelf'}
           </Text>
           <Text style={[styles.heroSubtitle, { color: tokens.textSecondary }]}>
-            {active
-              ? 'Unlimited templates, all premium workouts and meals.'
-              : `Free holds ${FREE_TEMPLATE_LIMIT} templates. Premium unlocks Golden Era, Pro meals + unlimited saves.`}
+            {active && statusLine
+              ? statusLine
+              : active
+                ? 'Unlimited templates, all premium workouts and meals.'
+                : `Free holds ${FREE_TEMPLATE_LIMIT} templates. Premium unlocks Golden Era, Pro meals, quote library packs + unlimited saves.`}
           </Text>
           {!active && (
             <View style={styles.benefits}>
               {[
                 { icon: <Dumbbell size={13} color={tokens.premium ?? tokens.accent} />, label: 'Golden Era Arnold Split + all future packs' },
-                { icon: <UtensilsCrossed size={13} color={tokens.premium ?? tokens.accent} />, label: 'Pro cut & mass meals with full macros' },
+                { icon: <UtensilsCrossed size={13} color={tokens.premium ?? tokens.accent} />, label: 'Premium programs: workout bundles + full-day meal plans' },
+                { icon: <Quote size={13} color={tokens.premium ?? tokens.accent} />, label: 'Quote library: Gita, Bible + Stoic packs in your rotation' },
                 { icon: <InfinityIcon size={13} color={tokens.premium ?? tokens.accent} />, label: 'Unlimited templates & meal saves' },
               ].map((b) => (
                 <View key={b.label} style={styles.benefitRow}>
@@ -214,5 +232,17 @@ const styles = StyleSheet.create({
     fontStyle: 'italic',
     textAlign: 'center',
     paddingVertical: SPACING.sm,
+  },
+  expiredBanner: {
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  expiredText: {
+    fontSize: 12,
+    fontWeight: '700',
+    lineHeight: 17,
+    textAlign: 'center',
   },
 });

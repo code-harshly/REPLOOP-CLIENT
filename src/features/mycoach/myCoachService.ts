@@ -11,6 +11,10 @@ function toLink(row: any): CoachClientLink {
     invitedBy: row.invited_by,
     sharingScope: Array.isArray(row.sharing_scope) ? row.sharing_scope : [],
     requestMessage: row.request_message ?? null,
+    requestName: row.request_name ?? null,
+    requestContact: row.request_contact ?? null,
+    requestGoals: row.request_goals ?? null,
+    programMonths: typeof row.program_months === 'number' ? row.program_months : null,
     activatedAt: row.activated_at ?? null,
     expiresAt: row.expires_at ?? null,
     createdAt: row.created_at,
@@ -25,6 +29,7 @@ function toCoachCard(row: any): CoachCard {
     gym: row.gym ?? '',
     specialties: Array.isArray(row.specialties) ? row.specialties : [],
     bio: row.bio ?? '',
+    description: row.description ?? '',
     inviteCode: row.invite_code ?? '',
   };
 }
@@ -38,6 +43,8 @@ function toMessage(row: any): ChatMessage {
     body: row.body,
     createdAt: row.created_at,
     readAt: row.read_at ?? null,
+    kind: row.kind === 'system' ? 'system' : 'text',
+    meta: row.meta ?? null,
   };
 }
 
@@ -69,21 +76,61 @@ export async function lookupCoachByCode(code: string): Promise<CoachCard | null>
   return toCoachCard(data);
 }
 
+/** Shared request-form rules (both Connect entry points): WhatsApp + goals required. */
+export function validatePairingFields(contact: string, goals: string): string | null {
+  if ((contact || '').replace(/\D/g, '').length < 7) {
+    return 'Enter a valid WhatsApp number.';
+  }
+  if (!(goals || '').trim()) {
+    return 'Tell your coach your goals.';
+  }
+  return null;
+}
+
+export interface PairingRequestDetails {
+  name?: string;
+  contact?: string;
+  goals?: string;
+  message?: string;
+}
+
+const pairingSlice = (v: string | undefined, max: number): string | null => {
+  const t = (v || '').trim().slice(0, max);
+  return t || null;
+};
+
+/**
+ * Pure payload for a pairing request (trimmed to column limits), testable
+ * without a session. Re-requests overwrite via the PK upsert.
+ */
+export function buildPairingPayload(
+  coachId: string,
+  clientId: string,
+  details: PairingRequestDetails = {}
+): Record<string, string | string[] | null> {
+  return {
+    coach_id: coachId,
+    client_id: clientId,
+    status: 'pending',
+    invited_by: 'client',
+    sharing_scope: ['workouts', 'nutrition', 'body'],
+    request_name: pairingSlice(details.name, 100),
+    request_contact: pairingSlice(details.contact, 200),
+    request_goals: pairingSlice(details.goals, 500),
+    request_message: pairingSlice(details.message, 500),
+    updated_at: new Date().toISOString(),
+  };
+}
+
 /** Request pairing (client creates a pending row). Scope defaults to all. */
-export async function requestPairing(coachId: string, message?: string): Promise<void> {
+export async function requestPairing(coachId: string, details?: PairingRequestDetails | string): Promise<void> {
   const ctx = await ensureSupabaseSession();
   if (!ctx) throw new Error('NO_SESSION');
-  const trimmed = (message || '').trim().slice(0, 500);
+  // Back-compat: the old second arg was a bare message string.
+  const normalized: PairingRequestDetails =
+    typeof details === 'string' ? { message: details } : details || {};
   const { error } = await (ctx.client as any).from('coach_clients').upsert(
-    {
-      coach_id: coachId,
-      client_id: ctx.userId,
-      status: 'pending',
-      invited_by: 'client',
-      sharing_scope: ['workouts', 'nutrition', 'body'],
-      request_message: trimmed || null,
-      updated_at: new Date().toISOString(),
-    },
+    buildPairingPayload(coachId, ctx.userId, normalized),
     { onConflict: 'coach_id,client_id' }
   );
   if (error) throw new Error(error.message);
@@ -141,7 +188,7 @@ export function describeCloudError(e: any, what: string): string {
     return 'Your existing links loaded but the directory did not — the listings may have been removed. Pull to retry, and check with your coach.';
   }
   if (/relation .* does not exist|Could not find the table|schema cache|not exist.*table/i.test(msg)) {
-    return 'Coach backend tables are missing. Run COACH/supabase/coach_schema.sql then coach_schema_v2.sql in the Supabase SQL Editor, then retry.';
+    return 'Coach backend tables are missing. Run COACH/supabase/coach_schema.sql, coach_schema_v2.sql, coach_schema_v3.sql, coach_schema_v4.sql, then coach_schema_v5.sql in order in the Supabase SQL Editor, then retry.';
   }
   if (/row-level security|permission denied|not authorized|JWT|jwt/i.test(msg)) {
     return 'Cloud blocked the request (RLS/policy). Re-run the coach migrations so all policies exist, then retry.';
@@ -181,7 +228,7 @@ export async function fetchCoachDirectory(): Promise<CoachCard[]> {
   if (!ctx) throw new Error('NO_SESSION');
   const { data, error } = await (ctx.client as any)
     .from('coach_profiles')
-    .select('id,name,gym,specialties,bio,invite_code')
+    .select('id,name,gym,specialties,bio,description,invite_code')
     .order('name', { ascending: true });
   if (error) throw new Error(error.message);
   return (data || []).map(toCoachCard);
@@ -338,6 +385,111 @@ export function clearDirectorySnapshot(): void {
   directorySnapshot = null;
 }
 
+// ── MyCoach snapshot cache ──────────────────────────────────────
+// The Settings overlay unmounts on every close, so without this each open
+// replays the empty → fetch → paint cycle (links + N cards + N unread
+// counts). Session-only memory cache: first open loads once, later opens
+// paint instantly with zero network calls. Pull-to-refresh and pairing
+// mutations rewrite it; logout/account switch invalidates via userId guard.
+export interface MyCoachSnapshot {
+  userId: string;
+  links: CoachClientLink[];
+  cards: Record<string, CoachCard>;
+  unreadByCoach: Record<string, number>;
+  at: number;
+}
+
+let myCoachSnapshot: MyCoachSnapshot | null = null;
+
+export function readMyCoachSnapshot(): MyCoachSnapshot | null {
+  if (!myCoachSnapshot) return null;
+  // Never leak one account's roster into another after logout/switch.
+  if (myCoachSnapshot.userId !== localDb.getUser()?.id) return null;
+  return myCoachSnapshot;
+}
+
+export function writeMyCoachSnapshot(
+  snap: Omit<MyCoachSnapshot, 'userId' | 'at'>
+): void {
+  const uid = localDb.getUser()?.id;
+  if (!uid) return;
+  myCoachSnapshot = { ...snap, userId: uid, at: Date.now() };
+}
+
+export function clearMyCoachSnapshot(): void {
+  myCoachSnapshot = null;
+}
+
+// ── Thread snapshot cache ───────────────────────────────────────
+// Chat threads unmount on every close, so without this each open replays
+// the empty → fetch → paint cycle. Snapshots paint instantly (memory, then
+// disk for cold starts) while the network refresh runs silently behind.
+// Disk payloads embed the owning user id and are validated on read, and
+// memory keys include it — one account's chats never leak into another's.
+
+export interface ThreadSnapshot {
+  userId: string;
+  coachId: string;
+  messages: ChatMessage[];
+  myId: string;
+  at: number;
+}
+
+const MAX_CACHED_MESSAGES = 200;
+
+const threadSnapshots = new Map<string, ThreadSnapshot>();
+
+function threadSnapshotKey(userId: string, coachId: string): string {
+  return `reploop_client_chat:${userId}:${coachId}`;
+}
+
+/** Instant (memory-only) read for useState seeding. Null on miss or user switch. */
+export function readThreadSnapshot(coachId: string): ThreadSnapshot | null {
+  const uid = localDb.getUser()?.id;
+  if (!uid) return null;
+  return threadSnapshots.get(threadSnapshotKey(uid, coachId)) ?? null;
+}
+
+/** Fire-and-forget: memory + disk. Never throws. */
+export function writeThreadSnapshot(coachId: string, messages: ChatMessage[], myId: string): void {
+  const uid = localDb.getUser()?.id;
+  if (!uid) return;
+  const snap: ThreadSnapshot = {
+    userId: uid,
+    coachId,
+    messages: messages.slice(-MAX_CACHED_MESSAGES),
+    myId,
+    at: Date.now(),
+  };
+  threadSnapshots.set(threadSnapshotKey(uid, coachId), snap);
+  void safeStorage.setItem(threadSnapshotKey(uid, coachId), JSON.stringify(snap)).catch(() => {});
+}
+
+/** Disk read for cold starts (fills the memory map too). Null on any miss. */
+export async function hydrateThreadSnapshot(coachId: string): Promise<ThreadSnapshot | null> {
+  const uid = localDb.getUser()?.id;
+  if (!uid) return null;
+  const key = threadSnapshotKey(uid, coachId);
+  const hit = threadSnapshots.get(key);
+  if (hit) return hit;
+  try {
+    const raw = await safeStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as ThreadSnapshot;
+    if (!parsed || parsed.userId !== uid || parsed.coachId !== coachId || !Array.isArray(parsed.messages)) {
+      return null;
+    }
+    threadSnapshots.set(key, parsed);
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function clearThreadSnapshots(): void {
+  threadSnapshots.clear();
+}
+
 // ── Client-side chat (I am the client; coach is the counterpart) ───
 
 export async function fetchCoachThread(coachId: string, limit = 200): Promise<{ messages: ChatMessage[]; myId: string }> {
@@ -365,6 +517,25 @@ export async function markCoachThreadRead(coachId: string): Promise<void> {
     .neq('sender_id', ctx.userId)
     .is('read_at', null);
   if (error) throw new Error(error.message);
+}
+
+/** Count of unread messages from a coach (drives the dot on the Coach card). */
+export async function fetchCoachUnreadCount(coachId: string): Promise<number> {
+  try {
+    const ctx = await ensureSupabaseSession();
+    if (!ctx) return 0;
+    const { count, error } = await (ctx.client as any)
+      .from('messages')
+      .select('id', { count: 'exact', head: true })
+      .eq('coach_id', coachId)
+      .eq('client_id', ctx.userId)
+      .neq('sender_id', ctx.userId)
+      .is('read_at', null);
+    if (error) return 0;
+    return count ?? 0;
+  } catch {
+    return 0;
+  }
 }
 
 export interface PendingChatMessage {
@@ -457,6 +628,62 @@ export function subscribeCoachThread(coachId: string, onInsert: (message: ChatMe
           (payload: any) => {
             const row = payload?.new;
             if (row && row.coach_id === coachId) onInsert(toMessage(row));
+          }
+        )
+        .subscribe();
+    } catch { /* realtime unavailable — polling covers it */ }
+  })();
+  return () => {
+    cancelled = true;
+    try {
+      channel?.unsubscribe?.();
+    } catch { /* ignore */ }
+  };
+}
+
+/**
+ * Any unread coach message? Single head-count (limit 1) across all my
+ * coaches — drives the green nav dot. Best-effort: false when offline.
+ */
+export async function fetchHasUnreadCoachMessages(): Promise<boolean> {
+  try {
+    const ctx = await ensureSupabaseSession();
+    if (!ctx) return false;
+    const { count, error } = await (ctx.client as any)
+      .from('messages')
+      .select('id', { count: 'exact', head: true })
+      .eq('client_id', ctx.userId)
+      .neq('sender_id', ctx.userId)
+      .is('read_at', null)
+      .limit(1);
+    if (error) return false;
+    return (count ?? 0) > 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Live inserts from ANY coach (not one thread) so the nav dot lights while
+ * the user sits on another tab. Own messages are ignored — only inbound
+ * activity should badge. Caller unsubscribes.
+ */
+export function subscribeMyMessages(onInsert: (message: ChatMessage) => void): () => void {
+  let channel: any = null;
+  let cancelled = false;
+  void (async () => {
+    try {
+      const ctx = await ensureSupabaseSession();
+      if (!ctx || cancelled) return;
+      const client: any = ctx.client;
+      channel = client
+        .channel('client-any-coach-messages')
+        .on(
+          'postgres_changes',
+          { event: 'INSERT', schema: 'public', table: 'messages', filter: `client_id=eq.${ctx.userId}` },
+          (payload: any) => {
+            const row = payload?.new;
+            if (row && row.sender_id !== ctx.userId) onInsert(toMessage(row));
           }
         )
         .subscribe();

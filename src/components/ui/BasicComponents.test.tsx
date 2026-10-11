@@ -1,7 +1,8 @@
 import React from 'react';
 import { create, act } from 'react-test-renderer';
 import { ThemeProvider } from '../../theme/tokens';
-import { Button, Card } from './BasicComponents';
+import { Button, Card, Chip, BackButton, FadeIn, SkeletonBlock } from './BasicComponents';
+import { tap, confirm, warn } from '../../lib/feedback';
 
 /**
  * Regression cover for the NativeWind function-style bug: an element carrying
@@ -95,5 +96,48 @@ describe('pressable Card', () => {
     expect(style.padding).toBeGreaterThan(0);
     expect(style.borderRadius).toBeGreaterThan(0);
     act(() => tree.unmount());
+  });
+});
+
+describe('Phase 1 primitives', () => {
+  it('BackButton renders a 40px circle with a Back label', () => {
+    const tree = render(<BackButton onPress={() => {}} />);
+    const views = host(tree.toJSON());
+    const style = flat(views[0].props.style);
+    expect(style.width).toBe(40);
+    expect(style.height).toBe(40);
+    expect(style.borderRadius).toBe(20);
+    const pressed = tree.root.findByProps({ accessibilityLabel: 'Back' });
+    act(() => {
+      pressed.props.onPress();
+    });
+    act(() => tree.unmount());
+  });
+
+  it('Chip fires onPress and keeps selected styling', () => {
+    const spy = jest.fn();
+    const tree = render(<Chip label="Gita" selected onPress={spy} />);
+    tree.root.findAll((n: any) => typeof n.props?.onPress === 'function')[0].props.onPress();
+    expect(spy).toHaveBeenCalledTimes(1);
+    act(() => tree.unmount());
+  });
+
+  it('FadeIn and SkeletonBlock render without crashing', () => {
+    const fade = render(
+      <FadeIn>
+        <></>
+      </FadeIn>
+    );
+    expect(fade.toJSON()).toBeTruthy();
+    act(() => fade.unmount());
+    const skel = render(<SkeletonBlock width={120} height={12} />);
+    expect(skel.toJSON()).toBeTruthy();
+    act(() => skel.unmount());
+  });
+
+  it('feedback helpers never throw without native haptics', () => {
+    expect(() => tap()).not.toThrow();
+    expect(() => confirm()).not.toThrow();
+    expect(() => warn()).not.toThrow();
   });
 });

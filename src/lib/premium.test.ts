@@ -5,6 +5,7 @@ import {
   countBillableTemplates,
   expiryForPlan,
   isPremiumUser,
+  premiumStatus,
   type PremiumPlanId,
 } from './premium';
 import type { User, WorkoutTemplate } from '../types';
@@ -118,5 +119,56 @@ describe('PREMIUM_PLANS', () => {
   it('keeps PremiumPlanId in step with the plans', () => {
     const ids: PremiumPlanId[] = ['monthly', 'yearly', 'lifetime'];
     expect(PREMIUM_PLANS.map((p) => p.id).sort()).toEqual([...ids].sort());
+  });
+});
+
+describe('premiumStatus', () => {
+  const now = new Date('2026-09-30T00:00:00.000Z');
+
+  it('reads free with no plan', () => {
+    expect(premiumStatus(null, now)).toEqual({
+      state: 'free', planId: null, planLabel: null, daysLeft: null, expiresAt: null,
+    });
+    expect(premiumStatus(user(), now).state).toBe('free');
+  });
+
+  it('reads active monthly with rounded-up days left', () => {
+    const s = premiumStatus(
+      user({ premiumPlan: 'monthly', premiumExpiresAt: '2026-10-23T12:00:00.000Z' }),
+      now
+    );
+    expect(s.state).toBe('active');
+    expect(s.planLabel).toBe('Monthly');
+    expect(s.daysLeft).toBe(24);
+    expect(s.expiresAt).toBe('2026-10-23T12:00:00.000Z');
+  });
+
+  it('reads lifetime as active without expiry', () => {
+    expect(premiumStatus(user({ premiumPlan: 'lifetime' }), now)).toEqual({
+      state: 'active', planId: 'lifetime', planLabel: 'Lifetime', daysLeft: null, expiresAt: null,
+    });
+  });
+
+  it('reads past expiry as expired, keeping the old plan label', () => {
+    const s = premiumStatus(
+      user({ premiumPlan: 'yearly', premiumExpiresAt: '2026-09-01T00:00:00.000Z' }),
+      now
+    );
+    expect(s).toEqual({
+      state: 'expired', planId: 'yearly', planLabel: 'Yearly', daysLeft: null,
+      expiresAt: '2026-09-01T00:00:00.000Z',
+    });
+  });
+
+  it('treats expiry exactly now as expired', () => {
+    const s = premiumStatus(
+      user({ premiumPlan: 'monthly', premiumExpiresAt: '2026-09-30T00:00:00.000Z' }),
+      now
+    );
+    expect(s.state).toBe('expired');
+  });
+
+  it('fails closed on unknown plan ids', () => {
+    expect(premiumStatus(user({ premiumPlan: 'trial' as any }), now).state).toBe('free');
   });
 });
