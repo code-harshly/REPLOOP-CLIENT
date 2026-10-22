@@ -173,6 +173,32 @@ export async function fetchCoachCard(coachId: string): Promise<CoachCard | null>
   return toCoachCard(data);
 }
 
+/**
+ * Preflight: verify the coach backend migrations have been applied so the
+ * follow table exists. Returns null when healthy, otherwise a human-readable
+ * diagnosis. The follow button needs public.coach_followers, which is created
+ * by coach_schema_v2.sql.
+ */
+export async function checkFollowBackend(): Promise<string | null> {
+  const ctx = await ensureSupabaseSession();
+  if (!ctx) return 'Not signed in. Please sign in again.';
+  const { error } = await (ctx.client as any)
+    .from('coach_followers')
+    .select('coach_id', { count: 'exact', head: true });
+  if (!error) return null;
+  const msg = String(error.message || error);
+  if (/relation .* does not exist|Could not find the table|schema cache/i.test(msg)) {
+    return 'Coach backend tables are missing. Run COACH/supabase/coach_schema.sql then coach_schema_v2.sql (and v3–v6) in order in your Supabase project SQL Editor, then retry.';
+  }
+  if (/row-level security|permission denied|not authorized|JWT/i.test(msg)) {
+    return 'Cloud blocked the follow table (RLS/policy). Re-run COACH/supabase/coach_schema.sql so the coach policies are applied, then retry.';
+  }
+  if (/Failed to fetch|Network request failed/i.test(msg)) {
+    return 'Network error reaching Supabase. Check your connection and retry.';
+  }
+  return `Cloud error: ${msg}`;
+}
+
 // ── Directory, follow, reviews, stats ─────────────────────────
 
 /**

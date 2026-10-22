@@ -209,16 +209,6 @@ export const PRLineChart: React.FC<{
               >
                 {dateStr}
               </SvgText>
-              <SvgText
-                x={cx}
-                y={cy - 8}
-                textAnchor="middle"
-                fontSize="10"
-                fontWeight="600"
-                fill={tokens.textPrimary}
-              >
-                {d.value}
-              </SvgText>
             </G>
           );
         })}

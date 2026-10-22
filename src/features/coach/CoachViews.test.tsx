@@ -20,6 +20,7 @@ jest.mock('../mycoach/myCoachService', () => ({
   fetchCoachStats: jest.fn(() => Promise.resolve(null)),
   followCoach: jest.fn(() => Promise.resolve()),
   unfollowCoach: jest.fn(() => Promise.resolve()),
+  checkFollowBackend: jest.fn(() => null),
   requestPairing: jest.fn(() => Promise.resolve()),
   fetchCoachUnreadCount: jest.fn(() => Promise.resolve(0)),
   subscribeMyMessages: jest.fn(() => () => {}),
@@ -29,6 +30,15 @@ jest.mock('../mycoach/myCoachService', () => ({
   assertSessionValid: jest.fn(() => Promise.resolve()),
   readDirectorySnapshot: jest.fn(() => null),
   writeDirectorySnapshot: jest.fn(),
+  describeCloudError: jest.fn((e: any, what: string) => {
+    const msg = String(e?.message || e || '');
+    if (/relation .* does not exist|Could not find the table|schema cache/i.test(msg))
+      return 'Coach backend tables are missing. Run COACH/supabase/coach_schema.sql then coach_schema_v2.sql in order in your Supabase project SQL Editor, then retry.';
+    if (/row-level security|permission denied|not authorized|JWT/i.test(msg))
+      return 'Cloud blocked the request (RLS/policy). Re-run the coach migrations so all policies exist, then retry.';
+    if (/Failed to fetch|Network request failed/i.test(msg)) return 'Network error. Check your connection and retry.';
+    return `${what} failed (${msg || 'unknown error'}). Retry when online.`;
+  }),
 }));
 
 // syncEngine pulls in NetInfo, whose native module crashes bare Jest workers.

@@ -14,7 +14,6 @@ import { isPremiumUser } from '../../lib/premium';
 import { PremiumSheet } from '../explore/PremiumSheet';
 import { EXERCISE_LIBRARY } from '../../data/exercises';
 import { calculateE1RM, kgToLb, lbToKg } from '../../lib/calc';
-import { fillWeightSeries } from '../../lib/weight';
 import { recoveryColor, recoveryDisplay, recoveryProgress } from '../../lib/recovery';
 import { shiftDateKey, toLocalDateKey } from '../../lib/dates';
 import { useWeeklySteps, STEP_GOAL } from '../../lib/useWeeklySteps';
@@ -456,16 +455,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     ? Math.round((currentWeightKg - prevWeightKg) * 10) / 10
     : null;
   const weightSeries = useMemo(() => {
-    // Only the Weight BottomSheet consumes this — skip the day-by-day
-    // expansion (up to ~3660 iterations) on mount while the sheet is closed.
+    // Only the Weight BottomSheet consumes this — plot actual logged days
+    // only, and keep the last 7 so the graph stays readable (not every
+    // historical point, not gap-filled days).
     if (!isWeightOpen) return [];
-    return fillWeightSeries(
-      sortedMeasurements.map((m) => ({ date: m.date, weightKg: m.weightKg }))
-    ).map((p) => ({ date: p.date, value: toDisplayWeight(p.value) }));
-  },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [sortedMeasurements, weightUnit, isWeightOpen]
-  );
+    return sortedMeasurements
+      .slice(-7)
+      .map((m) => ({ date: m.date, value: toDisplayWeight(m.weightKg) }));
+  }, [sortedMeasurements, weightUnit, isWeightOpen]);
 
   // Seed the first history point from the profile once, so existing users
   // get a graph without a manual log. Stable daily id makes it a no-op after.

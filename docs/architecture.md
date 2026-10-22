@@ -35,7 +35,8 @@ the network is never in the read or write path.
   Separately, and only for the AI Coach:
 
   src/features/coach  --POST /v1/chat-->  server.ts  -->  Gemini
-                        (EXPO_PUBLIC_API_URL)   (holds GEMINI_API_KEY)
+                        (Supabase JWT +       (holds GEMINI_API_KEY)
+                         compact local context)
 ```
 
 ## Why there are two backends
@@ -45,9 +46,11 @@ They do different jobs and neither can replace the other:
 - **Supabase** owns identity and durable sync. The device talks to it directly
   with the athlete's own JWT; row-level security scopes every query to
   `auth.uid()`. There is no application server in this path.
-- **`server.ts`** exists for exactly one reason: `GEMINI_API_KEY` cannot ship
-  inside a mobile bundle, so the Coach prompt has to be proxied. It holds no
-  user data, serves no sync routes, and needs no database.
+- **`server.ts`** keeps `GEMINI_API_KEY` out of the mobile bundle and validates
+  the caller's Supabase JWT before proxying prompts. The client selects a
+  compact, question-relevant context from its local store (meal logs, working
+  sets, weight history, and active plans); the server does not persist it or
+  serve sync routes.
 
 ## Core principles
 

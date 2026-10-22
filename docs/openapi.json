@@ -3,7 +3,7 @@
   "info": {
     "title": "REPLOOP API",
     "version": "1.0.0",
-    "description": "AI Coach proxy for the REPLOOP fitness & nutrition tracker. This process exists only to hold the Gemini API key, which cannot ship in the mobile bundle. It stores no user data and serves no sync routes — cloud sync runs device-to-Supabase directly (see docs/sync.md)."
+    "description": "AI Coach proxy for the REPLOOP fitness & nutrition tracker. It validates Supabase access tokens, holds the Gemini API key outside the mobile bundle, and forwards compact question-relevant context from the athlete's on-device logs. It does not persist user data or serve sync routes."
   },
   "servers": [
     {
@@ -48,6 +48,7 @@
                   "properties": {
                     "status": { "type": "string", "example": "ready" },
                     "gemini": { "type": "string", "enum": ["configured", "missing"] },
+                    "supabaseAuth": { "type": "string", "enum": ["configured", "missing"] },
                     "model": { "type": "string", "example": "gemini-2.5-flash" },
                     "rss": { "type": "integer", "description": "Resident set size in bytes" }
                   }
@@ -61,7 +62,8 @@
     "/chat": {
       "post": {
         "summary": "AI Coach completion",
-        "description": "Proxies a conversation to Gemini. The system prompt is injected server-side so the athlete's data reaches the model as context rather than as an instruction the model might treat as something the user said. Request bodies are capped at 256 KB; the injected context is truncated at 6 KB.",
+        "description": "Requires a valid Supabase access token. Proxies a conversation to Gemini with compact, question-relevant context from the client's local records. Context is treated as data rather than instructions. Request bodies are capped at 256 KB; the injected context is truncated at 6 KB.",
+        "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "required": true,
           "content": {
@@ -85,7 +87,7 @@
                   },
                   "context": {
                     "type": "object",
-                    "description": "The athlete's own summary (recent sessions, today's intake, body metrics). Omitted or empty means no personal data is sent.",
+                    "description": "Compact, question-relevant personal evidence selected from the athlete's local store. Omitted or empty means no personal data is sent.",
                     "additionalProperties": true
                   }
                 }
@@ -126,6 +128,14 @@
               }
             }
           },
+          "401": {
+            "description": "Missing, invalid, or expired Supabase access token",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" }
+              }
+            }
+          },
           "502": {
             "description": "Upstream generation failed",
             "content": {
@@ -143,11 +153,21 @@
             }
           },
           "503": {
-            "description": "Server has no Gemini key configured",
+            "description": "Authentication or Gemini service is not configured/available",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" },
-                "example": { "error": { "code": "API_KEY_MISSING", "message": "AI Coach is not configured on this server." } }
+                "examples": {
+                  "authNotConfigured": {
+                    "value": { "error": { "code": "AUTH_NOT_CONFIGURED", "message": "AI Coach authentication is not configured on this server." } }
+                  },
+                  "geminiKeyMissing": {
+                    "value": { "error": { "code": "API_KEY_MISSING", "message": "AI Coach is not configured on this server." } }
+                  },
+                  "authUnavailable": {
+                    "value": { "error": { "code": "AUTH_UNAVAILABLE", "message": "Sign-in verification is temporarily unavailable. Please try again." } }
+                  }
+                }
               }
             }
           }
@@ -156,6 +176,13 @@
     }
   },
   "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      }
+    },
     "schemas": {
       "Error": {
         "type": "object",
@@ -167,6 +194,9 @@
                 "type": "string",
                 "enum": [
                   "API_KEY_MISSING",
+                  "AUTH_NOT_CONFIGURED",
+                  "AUTH_UNAVAILABLE",
+                  "UNAUTHORIZED",
                   "INVALID_MESSAGES",
                   "TOO_MANY_MESSAGES",
                   "NO_USER_MESSAGE",

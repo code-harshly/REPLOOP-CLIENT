@@ -11,6 +11,7 @@ import {
   fetchMyFollows,
   followCoach,
   unfollowCoach,
+  checkFollowBackend,
   requestPairing,
   validatePairingFields,
   fetchCoachUnreadCount,
@@ -39,6 +40,7 @@ import { apiUrl, authHeaders, isApiConfigured } from '../../lib/apiConfig';
 import { useKeyboardHeight } from '../../lib/useKeyboardHeight';
 import { tap } from '../../lib/feedback';
 import { SkeletonBlock } from '../../components/ui/BasicComponents';
+import { buildCoachContext } from './coachContext';
 
 /** One directory row: public card + aggregates + my relationship to them. */
 export interface DirectoryEntry {
@@ -138,6 +140,14 @@ export const CoachScreen: React.FC<{
       // Session first: a dead token makes EVERYTHING (directory, links,
       // follows) come back as valid-looking empty lists via RLS. Fail loud.
       await assertSessionValid();
+      // Follow table must exist before any follow/fetch-my-follows call.
+      const followCheck = await checkFollowBackend();
+      if (followCheck) {
+        setError(followCheck);
+        setLoading(false);
+        setRefreshing(false);
+        return;
+      }
       const [coaches, rows, follows] = await Promise.all([
         fetchCoachDirectory(),
         fetchMyLinks(),
@@ -325,11 +335,11 @@ export const CoachScreen: React.FC<{
       if (wasFollowed) await unfollowCoach(entry.coach.id);
       else await followCoach(entry.coach.id);
       setFollowedIds(await fetchMyFollows().catch(() => followedIds));
-    } catch {
+    } catch (e: any) {
       setFollowedIds((prev) =>
         wasFollowed ? [...prev, entry.coach.id] : prev.filter((id) => id !== entry.coach.id)
       );
-      setError('Could not update follow. Retry when online.');
+      setError(describeCloudError(e, 'Follow'));
     } finally {
       setBusyId(null);
     }
@@ -1201,55 +1211,17 @@ const CHAT_TIMEOUT_MS = 30000;
  * injects this into the system prompt. Keep it small — it is token spend on
  * every turn — and prefer derived totals over raw rows.
  */
-function buildCoachContext() {
-  const today = toLocalDateKey(new Date());
-
-  const sessions = localDb.getSessions();
-  const completed = sessions
-    .filter((s) => s.status === 'completed')
-    .sort((a, b) => new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime());
-
-  const recent = completed.slice(0, 5).map((s) => {
-    const sets = localDb.getSets(s.id).filter((st) => st.type !== 'warmup');
-    const volumeKg = sets.reduce((sum, st) => sum + st.weightKg * st.reps, 0);
-    const topSet = sets.reduce(
-      (best, st) => (st.weightKg > best.weightKg ? { weightKg: st.weightKg, reps: st.reps } : best),
-      { weightKg: 0, reps: 0 }
-    );
-    return {
-      date: s.startedAt.slice(0, 10),
-      name: s.name || 'Workout',
-      workingSets: sets.length,
-      volumeKg: Math.round(volumeKg),
-      topSet,
-    };
+function getCoachContext(question: string) {
+  return buildCoachContext(question, {
+    today: toLocalDateKey(new Date()),
+    user: localDb.getUser(),
+    diet: localDb.getDietProfile(),
+    foodLogs: localDb.getFoodLogs(),
+    measurements: localDb.getBodyMeasurements(),
+    sessions: localDb.getSessions(),
+    sets: localDb.getSets(),
+    templates: localDb.getTemplates(),
   });
-
-  const foodLogs = localDb.getFoodLogs(today);
-  const kcal = foodLogs.reduce((sum, f) => sum + (f.kcal || 0), 0);
-  const protein = foodLogs.reduce((sum, f) => sum + (f.proteinG || 0), 0);
-  const waterMl = localDb.getWaterTotal(today);
-
-  const user = localDb.getUser();
-  const diet = localDb.getDietProfile();
-
-  return {
-    today,
-    athlete: user
-      ? {
-          heightCm: user.heightCm,
-          weightKg: user.weightKg,
-          sex: user.sex,
-          age: user.dob ? Math.floor((Date.now() - new Date(user.dob).getTime()) / 31557600000) : undefined,
-        }
-      : undefined,
-    targets: diet
-      ? { goal: diet.goal, kcal: diet.calorieTarget, proteinG: diet.proteinG, carbsG: diet.carbsG, fatG: diet.fatG }
-      : undefined,
-    todayIntake: { kcal: Math.round(kcal), proteinG: Math.round(protein), waterMl },
-    recentWorkouts: recent,
-    totals: { completedSessions: completed.length },
-  };
 }
 
 const AI_CHAT_GREETING: ChatMessage = {
@@ -1369,7 +1341,7 @@ const useAiChat = () => {
         method: 'POST',
         headers: authHeaders(),
         signal: controller.signal,
-        body: JSON.stringify({ messages: nextMessages, context: buildCoachContext() }),
+        body: JSON.stringify({ messages: nextMessages, context: getCoachContext(userMsg) }),
       });
       const data = await response.json();
       setMessages((prev) => [

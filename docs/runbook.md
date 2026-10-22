@@ -11,10 +11,12 @@ Loaded from `.env` at startup (see `.env.example`).
 |---|---|---|
 | `GEMINI_API_KEY` | for the Coach | never exposed to the app bundle |
 | `GEMINI_MODEL` | no | defaults to `gemini-2.5-flash` |
+| `SUPABASE_URL` or `EXPO_PUBLIC_SUPABASE_URL` | for the Coach | validates the signed-in user's access token |
+| `SUPABASE_ANON_KEY` or `EXPO_PUBLIC_SUPABASE_ANON_KEY` | for the Coach | public project key; never use a service-role key |
 | `PORT` | no | defaults to `3000` |
 
-`GET /v1/health/ready` reports `gemini: configured | missing`, so a deploy with
-no key is visible in monitoring rather than as a user-facing error.
+`GET /v1/health/ready` reports whether the Gemini key and Supabase auth
+configuration are present, so a misconfigured deploy is visible in monitoring.
 
 ## 2. Health endpoints
 
@@ -30,11 +32,20 @@ no key is visible in monitoring rather than as a user-facing error.
 | `GET /v1/health/ready` | readiness + config echo |
 | `POST /v1/chat` | Coach proxy to Gemini |
 
-`POST /v1/chat` takes `{ messages, context? }` and returns `{ content }`.
+`POST /v1/chat` takes `{ messages, context? }` and returns `{ content }`. It
+requires `Authorization: Bearer <Supabase access token>`; the server verifies
+the token with Supabase before forwarding a prompt to Gemini. The client sends a
+compact, question-relevant snapshot from its local store: recent meal entries
+and totals for nutrition questions, dated working sets for workout questions,
+plus relevant profile, weight-history, and coach-plan data. The server does not
+persist prompts or context.
+
 Errors return `{ error: { code, message } }` with a stable `code`:
 
 | Code | Status | Meaning |
 |---|---|---|
+| `AUTH_NOT_CONFIGURED` | 503 | server is missing Supabase URL or anon key |
+| `UNAUTHORIZED` | 401 | missing, invalid, or expired Supabase access token |
 | `API_KEY_MISSING` | 503 | server has no `GEMINI_API_KEY` |
 | `INVALID_MESSAGES` | 400 | missing or empty `messages` |
 | `TOO_MANY_MESSAGES` | 400 | over 40 turns — start a new chat |
@@ -45,18 +56,19 @@ Errors return `{ error: { code, message } }` with a stable `code`:
 The request body is capped at 256 KB and the injected user-data context is
 truncated at 6 KB, so a long conversation cannot run away with the token budget.
 
-## 4. Cost and abuse
+## 4. Privacy, cost and abuse
 
-`/v1/chat` is an unauthenticated proxy to a metered API, reachable by anyone who
-can reach the host. Before exposing it publicly:
+The chat endpoint requires a valid Supabase access token, but this is not a
+per-user rate limit. Before exposing it publicly:
 
-- Put it behind a rate limiter or an auth gate at the edge. There is no
-  per-identity throttle in the app today, so the key's exposure is the only
-  limit.
+- Add a per-user rate limit at the API or hosting edge.
 - Watch spend on the Gemini project. Set a budget alert.
-- The Coach sends the athlete's own summary (recent sessions, today's intake,
-  body metrics) to the model — confirm that is acceptable under the privacy
-  policy before enabling it in production.
+- The Coach sends relevant personal data (profile metrics, meal logs, workout
+  sets, weight history, and coach-assigned plans) to Google Gemini. Ensure this
+  is disclosed in the privacy policy and user-facing consent before production.
+- The context contains recorded evidence, not a complete account of activity.
+  The model must not claim a meal or workout change caused weight or strength
+  changes.
 
 ## 5. Load testing
 
