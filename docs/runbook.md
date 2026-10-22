@@ -10,7 +10,7 @@ Loaded from `.env` at startup (see `.env.example`).
 | Variable | Required | Notes |
 |---|---|---|
 | `GEMINI_API_KEY` | for the Coach | never exposed to the app bundle |
-| `GEMINI_MODEL` | no | defaults to `gemini-2.5-flash` |
+| `GEMINI_MODEL` | no | defaults to `gemini-3.8-flash` |
 | `SUPABASE_URL` or `EXPO_PUBLIC_SUPABASE_URL` | for the Coach | validates the signed-in user's access token |
 | `SUPABASE_ANON_KEY` or `EXPO_PUBLIC_SUPABASE_ANON_KEY` | for the Coach | public project key; never use a service-role key |
 | `PORT` | no | defaults to `3000` |
