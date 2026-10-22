@@ -1,5 +1,5 @@
 import React, { useState, useRef, useMemo, useEffect, useCallback } from 'react';
-import { View, Text, ScrollView, Pressable, TextInput, Dimensions, RefreshControl, Animated } from 'react-native';
+import { Alert, View, Text, ScrollView, Pressable, TextInput, Dimensions, RefreshControl, Animated } from 'react-native';
 import { Image as ExpoImage } from 'expo-image';
 import { localDb, generateId } from '../../db/localDb';
 import { toLocalDateKey } from '../../lib/dates';
@@ -37,6 +37,7 @@ import { safeStorage } from '../../storage/storageAdapter';
 import { isPremiumUser } from '../../lib/premium';
 import { PremiumSheet } from '../explore/PremiumSheet';
 import { apiUrl, authHeaders, isApiConfigured } from '../../lib/apiConfig';
+import { ensureSupabaseSession } from '../auth/authService';
 import { useKeyboardHeight } from '../../lib/useKeyboardHeight';
 import { tap } from '../../lib/feedback';
 import { SkeletonBlock } from '../../components/ui/BasicComponents';
@@ -1204,6 +1205,7 @@ export const AI_MEMBERSHIP_PROMPT =
 
 /** Generous enough for a cold Gemini call, short enough to not hang the UI. */
 const CHAT_TIMEOUT_MS = 30000;
+const AI_COACH_CONSENT_VERSION = 'ai-coach-gemini-1.0';
 
 /**
  * A compact snapshot of the athlete's own data, sent alongside the chat so the
@@ -1335,6 +1337,53 @@ const useAiChat = () => {
               'AI Coach needs a configured API URL (EXPO_PUBLIC_API_URL) and a running Coach server. Your message is not lost — try again once configured.',
           },
         ]);
+        return;
+      }
+      const session = await ensureSupabaseSession();
+      if (!session) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            role: 'assistant',
+            content: 'Please sign in again to use the AI Coach. Your message is still in this chat.',
+          },
+        ]);
+        return;
+      }
+      const hasAiConsent = localDb.getConsents().some(
+        (consent) =>
+          consent.userId === session.userId &&
+          consent.type === 'data_processing' &&
+          consent.documentVersion === AI_COACH_CONSENT_VERSION
+      );
+      if (!hasAiConsent) {
+        Alert.alert(
+          'AI Coach data sharing',
+          'To answer from your logs, your messages and relevant profile, meal, workout, weight, and coach-plan data will be sent to Google Gemini. REPLOOP does not store AI prompts or context on its API server; Google handles submitted data under its applicable privacy policies.',
+          [
+            {
+              text: 'Not now',
+              style: 'cancel',
+              onPress: () => setMessages((prev) => [
+                ...prev,
+                { role: 'assistant', content: 'No data was sent. Agree to data sharing to use the AI Coach.' },
+              ]),
+            },
+            {
+              text: 'Agree and continue',
+              onPress: () => {
+                localDb.addConsent({
+                  id: generateId(),
+                  userId: session.userId,
+                  type: 'data_processing',
+                  documentVersion: AI_COACH_CONSENT_VERSION,
+                  acceptedAt: new Date().toISOString(),
+                });
+                void sendText(userMsg);
+              },
+            },
+          ]
+        );
         return;
       }
       const response = await fetch(apiUrl('/v1/chat'), {

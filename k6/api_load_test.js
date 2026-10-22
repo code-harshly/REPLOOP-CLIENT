@@ -20,6 +20,11 @@ import { check, sleep } from 'k6';
 
 const BASE_URL = (__ENV.API_BASE_URL || 'http://localhost:3000') + '/v1';
 const COACH_LOAD = (__ENV.COACH_LOAD || '0') === '1';
+const COACH_AUTH_TOKEN = (__ENV.COACH_AUTH_TOKEN || '').trim();
+
+if (COACH_LOAD && !COACH_AUTH_TOKEN) {
+  throw new Error('Set COACH_AUTH_TOKEN to a valid Supabase access token when COACH_LOAD=1.');
+}
 
 export const options = {
   stages: [
@@ -64,7 +69,7 @@ export default function () {
     const chat = http.post(
       `${BASE_URL}/chat`,
       JSON.stringify({ messages: [{ role: 'user', content: 'How many protein sources should I eat?' }] }),
-      { headers: { 'Content-Type': 'application/json' } }
+      { headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${COACH_AUTH_TOKEN}` } }
     );
     check(chat, {
       'coach status 200': (r) => r.status === 200,

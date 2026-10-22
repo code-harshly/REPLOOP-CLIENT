@@ -79,7 +79,9 @@ API_BASE_URL=https://your-api k6 run k6/api_load_test.js
 
 Health, readiness, and request validation are exercised by default. Coach
 round-trips are opt-in via `COACH_LOAD=1`, because a 50-VU run against Gemini
-measures the upstream quota and your bill, not this server.
+measures the upstream quota and your bill, not this server. Set
+`COACH_AUTH_TOKEN` to a valid Supabase access token for those authenticated
+round-trips.
 
 Thresholds: p95 < 500 ms, error rate < 1%.
 

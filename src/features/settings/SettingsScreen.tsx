@@ -418,7 +418,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           <View style={{ gap: SPACING.md }}>
             <Text style={{ fontSize: 13, lineHeight: 20, color: tokens.textSecondary }}>
               {showLegalModal === 'disclaimer' && "Reploop is not a medical app. Consult a doctor before starting any exercise or diet program."}
-              {showLegalModal === 'privacy' && "Your data is stored locally and synced only to your account. We do not sell your health data."}
+              {showLegalModal === 'privacy' && "Your data is stored locally and may sync to your account. If you use AI Coach, your messages and relevant profile, meal, workout, weight, and coach-plan data are sent to Google Gemini to generate replies. REPLOOP does not store AI prompts or context on its API server; Google's handling is subject to its applicable privacy policies. We do not sell your health data."}
               {showLegalModal === 'terms' && "By using the app, you agree to our terms of service and assume all responsibility for your physical training."}
             </Text>
             <Button onPress={() => setShowLegalModal(null)} variant="secondary" fullWidth>Dismiss</Button>

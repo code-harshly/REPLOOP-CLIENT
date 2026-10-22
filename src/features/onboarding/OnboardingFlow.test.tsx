@@ -32,6 +32,7 @@ jest.mock('react-native/Libraries/Modal/Modal', () => {
 });
 
 const mockSubmit = submitOnboarding as unknown as jest.Mock;
+const mountedTrees: ReturnType<typeof create>[] = [];
 
 const METRICS = {
   frame: { x: 0, y: 0, width: 390, height: 844 },
@@ -49,6 +50,7 @@ function mountFlow(onDone: () => void) {
       </SafeAreaProvider>
     );
   });
+  mountedTrees.push(tree!);
   return tree!;
 }
 
@@ -105,7 +107,16 @@ function visibleText(tree: ReturnType<typeof create>): string {
 }
 
 beforeEach(() => {
+  jest.useFakeTimers();
   jest.clearAllMocks();
+});
+
+afterEach(() => {
+  act(() => {
+    for (const tree of mountedTrees.splice(0)) tree.unmount();
+  });
+  jest.clearAllTimers();
+  jest.useRealTimers();
 });
 
 describe('OnboardingFlow submit failure', () => {

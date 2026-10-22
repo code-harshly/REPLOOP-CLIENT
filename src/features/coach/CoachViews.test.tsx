@@ -1,6 +1,6 @@
 import React from 'react';
 import { create, act } from 'react-test-renderer';
-import { Keyboard, TextInput } from 'react-native';
+import { Alert, Keyboard, TextInput } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ThemeProvider } from '../../theme/tokens';
 import { CoachScreen, AiChatScreen, AiChatModal, AI_MEMBERSHIP_PROMPT, filterDirectory, ratingLabel, formatSuccessRate } from './CoachViews';
@@ -53,6 +53,14 @@ jest.mock('../../lib/apiConfig', () => ({
   authHeaders: jest.fn(() => ({})),
   isApiConfigured: jest.fn(() => true),
 }));
+jest.mock('../auth/authService', () => ({
+  ensureSupabaseSession: jest.fn(() => Promise.resolve({
+    client: null,
+    userId: 'u1',
+    accessToken: 'test-access-token',
+  })),
+}));
+import { ensureSupabaseSession } from '../auth/authService';
 import { localDb } from '../../db/localDb';
 
 /**
@@ -235,12 +243,42 @@ describe('AI chat membership gate', () => {
   });
 
   it('members reach the API and get a real reply', async () => {
+    jest.spyOn(Alert, 'alert').mockImplementation((_title, _message, buttons) => {
+      buttons?.find((button) => button.text === 'Agree and continue')?.onPress?.();
+    });
     localDb.setUser(makeUser(true));
     const tree = mount(<AiChatScreen onBack={() => {}} />);
     await sendMessage(tree, 'best chest workout?');
     expect(global.fetch).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(tree.toJSON())).toContain('AI says hi');
     expect(JSON.stringify(tree.toJSON())).not.toContain(AI_MEMBERSHIP_PROMPT);
+    expect(localDb.getConsents()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ userId: 'u1', type: 'data_processing', documentVersion: 'ai-coach-gemini-1.0' }),
+    ]));
+    act(() => tree.unmount());
+  });
+
+  it('does not send data when the user declines AI data sharing', async () => {
+    jest.spyOn(Alert, 'alert').mockImplementation((_title, message, buttons) => {
+      expect(message).toContain('Google Gemini');
+      buttons?.find((button) => button.text === 'Not now')?.onPress?.();
+    });
+    localDb.setUser(makeUser(true));
+    const tree = mount(<AiChatScreen onBack={() => {}} />);
+    await sendMessage(tree, 'best chest workout?');
+    expect(global.fetch).not.toHaveBeenCalled();
+    expect(localDb.getConsents()).toHaveLength(0);
+    expect(JSON.stringify(tree.toJSON())).toContain('No data was sent');
+    act(() => tree.unmount());
+  });
+
+  it('asks members to sign in again when the session is unavailable', async () => {
+    jest.mocked(ensureSupabaseSession).mockResolvedValueOnce(null);
+    localDb.setUser(makeUser(true));
+    const tree = mount(<AiChatScreen onBack={() => {}} />);
+    await sendMessage(tree, 'best chest workout?');
+    expect(global.fetch).not.toHaveBeenCalled();
+    expect(JSON.stringify(tree.toJSON())).toContain('Please sign in again to use the AI Coach');
     act(() => tree.unmount());
   });
 
@@ -273,6 +311,13 @@ describe('AI chat membership gate', () => {
 
   it('a suggestion chip sends its prompt', async () => {
     localDb.setUser(makeUser(true));
+    localDb.addConsent({
+      id: 'ai-coach-consent',
+      userId: 'u1',
+      type: 'data_processing',
+      documentVersion: 'ai-coach-gemini-1.0',
+      acceptedAt: new Date().toISOString(),
+    });
     const tree = mount(<AiChatScreen onBack={() => {}} />);
     const chip = tree.root.findByProps({ accessibilityLabel: 'Ask: Plan a push day' });
     await act(async () => {

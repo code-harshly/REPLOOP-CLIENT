@@ -111,11 +111,11 @@ corresponding store rather than as done.
 4. **No parental-consent flow for ages 13–15** where GDPR-K requires it.
 5. **No analytics or crash reporting.** Nothing is collected; keep it that way,
    or update the store privacy labels first.
-6. **AI Coach sends personal data to Google.** A compact, question-relevant
-   summary (meal logs, working sets, body metrics, weight history, and active
-   plans) is sent to Gemini on each Coach turn. Confirm this is disclosed in the
-   privacy policy and user-facing consent before enabling the Coach in
-   production.
+6. **AI Coach sends personal data to Google.** A first-use consent prompt and
+   in-app privacy disclosure now explain that chat messages and relevant logged
+   data are sent to Gemini. Confirm the wording and Google's data-handling terms
+   are appropriate before enabling the Coach in production; consent withdrawal
+   is not yet supported.
 
 ### Closed since the last review
 
