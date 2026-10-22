@@ -62,8 +62,12 @@ function buildSystemInstruction(context: unknown): string {
 
 /** Client roles are 'user' | 'assistant'; Gemini requires 'user' | 'model'. */
 function toGeminiHistory(messages: ChatTurn[]): Content[] {
-  return messages
-    .filter((m) => m && typeof m.content === 'string' && m.content.trim().length > 0)
+  const validMessages = messages.filter(
+    (m) => m && typeof m.content === 'string' && m.content.trim().length > 0
+  );
+  const firstUserTurn = validMessages.findIndex((m) => m.role === 'user');
+  return validMessages
+    .slice(firstUserTurn < 0 ? validMessages.length : firstUserTurn)
     .map((m) => ({
       role: m.role === 'user' ? ('user' as const) : ('model' as const),
       parts: [{ text: m.content }],
