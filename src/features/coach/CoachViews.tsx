@@ -1203,8 +1203,8 @@ type ChatMessage = { role: 'user' | 'assistant'; content: string; paywall?: bool
 export const AI_MEMBERSHIP_PROMPT =
   'REPLOOP AI is a member-only feature. Get a membership to keep chatting with your AI coach.';
 
-/** Generous enough for a cold Gemini call, short enough to not hang the UI. */
-const CHAT_TIMEOUT_MS = 30000;
+/** Gemini can take longer under load; keep the client timeout above normal cold-start latency. */
+const CHAT_TIMEOUT_MS = 90000;
 const AI_COACH_CONSENT_VERSION = 'ai-coach-gemini-1.0';
 
 /**
@@ -1324,8 +1324,8 @@ const useAiChat = () => {
     }
     setIsLoading(true);
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), CHAT_TIMEOUT_MS);
+    let controller: AbortController | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
 
     try {
       if (!isApiConfigured()) {
@@ -1386,13 +1386,20 @@ const useAiChat = () => {
         );
         return;
       }
+      controller = new AbortController();
+      timer = setTimeout(() => controller?.abort(), CHAT_TIMEOUT_MS);
       const response = await fetch(apiUrl('/v1/chat'), {
         method: 'POST',
         headers: authHeaders(),
         signal: controller.signal,
         body: JSON.stringify({ messages: nextMessages, context: getCoachContext(userMsg) }),
       });
-      const data = await response.json();
+      let data: { content?: string; error?: { message?: string } };
+      try {
+        data = await response.json();
+      } catch {
+        throw new Error(`AI server returned an unreadable response (HTTP ${response.status}).`);
+      }
       setMessages((prev) => [
         ...prev,
         {
@@ -1401,16 +1408,31 @@ const useAiChat = () => {
         },
       ]);
     } catch (err: any) {
-      const timedOut = err?.name === 'AbortError';
+      const timedOut = controller?.signal.aborted === true || err?.name === 'AbortError';
+      const cancelled = /fetch request has been canceled|fetch.*cancelled|fetch.*canceled/i.test(
+        err?.message || ''
+      );
+      console.warn(
+        '[ai-coach] request failed:',
+        err?.name || 'Error',
+        err?.message || String(err),
+        `clientTimeout=${controller?.signal.aborted === true}`
+      );
       setMessages((prev) => [
         ...prev,
         {
           role: 'assistant',
-          content: timedOut ? 'The AI Coach took too long to respond. Please try again.' : 'Connection error. Please try again.',
+          content: timedOut
+            ? 'The AI Coach did not respond within 90 seconds. Check the API server terminal to see whether Gemini is still processing the request.'
+            : cancelled
+              ? 'The AI Coach request was cancelled before a reply arrived. Check your network and API server, then try again.'
+            : err?.message?.startsWith('AI server returned an unreadable response')
+              ? err.message
+              : 'Could not connect to the AI Coach server. Check your connection and make sure the server URL is reachable from this device.',
         },
       ]);
     } finally {
-      clearTimeout(timer);
+      if (timer) clearTimeout(timer);
       setIsLoading(false);
     }
   };

@@ -258,6 +258,27 @@ describe('AI chat membership gate', () => {
     act(() => tree.unmount());
   });
 
+  it('reports a native fetch cancellation separately from a connection failure', async () => {
+    jest.spyOn(Alert, 'alert').mockImplementation((_title, _message, buttons) => {
+      buttons?.find((button) => button.text === 'Agree and continue')?.onPress?.();
+    });
+    global.fetch = jest.fn(() =>
+      Promise.reject(new Error('fetch failed: Fetch request has been canceled.'))
+    ) as any;
+    localDb.setUser(makeUser(true));
+    localDb.addConsent({
+      id: 'ai-coach-consent',
+      userId: 'u1',
+      type: 'data_processing',
+      documentVersion: 'ai-coach-gemini-1.0',
+      acceptedAt: new Date().toISOString(),
+    });
+    const tree = mount(<AiChatScreen onBack={() => {}} />);
+    await sendMessage(tree, 'best chest workout?');
+    expect(JSON.stringify(tree.toJSON())).toContain('request was cancelled before a reply arrived');
+    act(() => tree.unmount());
+  });
+
   it('does not send data when the user declines AI data sharing', async () => {
     jest.spyOn(Alert, 'alert').mockImplementation((_title, message, buttons) => {
       expect(message).toContain('Google Gemini');

@@ -53,6 +53,11 @@ Point the app at it with `EXPO_PUBLIC_API_URL` (e.g. your machine's LAN IP on a
 physical device, `http://localhost:3000` on a simulator). Everything except the
 Coach works fully offline with this unset.
 
+For an EAS preview APK, the API must be deployed at a public HTTPS URL; a
+localhost or private LAN URL only works while the device can reach that
+computer. Set `EXPO_PUBLIC_API_URL` in the EAS `preview` environment to that
+URL before building with `eas build --platform android --profile preview`.
+
 ### Splash screen testing notes
 
 - The production splash is configured dark (`backgroundColor: #000000`,
@@ -88,4 +93,3 @@ server.ts       AI Coach proxy (holds GEMINI_API_KEY)
 supabase/       Postgres schema for the sync ledger (run in SQL Editor)
 docs/           Architecture, sync protocol, compliance, runbook
 ```
-

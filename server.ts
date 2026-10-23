@@ -102,6 +102,8 @@ function startServer() {
   // --- AI Coach ---
 
   app.post('/v1/chat', async (req: Request, res: Response): Promise<void> => {
+    const requestStartedAt = Date.now();
+    console.info('[chat] request received');
     const fail = (status: number, code: string, message: string): void => {
       res.status(status).json({ error: { code, message } });
     };
@@ -171,6 +173,7 @@ function startServer() {
 
       const result = await chat.sendMessage(lastUserTurn.content);
       const text = result.response.text();
+      console.info(`[chat] Gemini response received in ${Date.now() - requestStartedAt}ms`);
 
       if (!text) {
         fail(502, 'EMPTY_RESPONSE', 'The AI Coach returned an empty response. Try rephrasing.');
@@ -179,7 +182,7 @@ function startServer() {
       res.json({ content: text });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      console.error('[chat] generation failed:', message);
+      console.error(`[chat] generation failed after ${Date.now() - requestStartedAt}ms:`, message);
       res.status(502).json({
         error: { code: 'CHAT_FAILED', message: 'The AI Coach could not respond. Please try again.' },
       });
