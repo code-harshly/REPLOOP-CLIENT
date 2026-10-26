@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { View, Text, ScrollView, StyleSheet, Pressable, TextInput } from 'react-native';
+import { View, Text, ScrollView, StyleSheet, Pressable, TextInput, Animated, type StyleProp, type ViewStyle } from 'react-native';
 import { useTheme } from '../../theme/tokens';
 import { BottomSheet, Dialog } from '../../components/ui/Modals';
 import {
@@ -55,6 +55,57 @@ const SET_TYPE_OPTIONS: { value: SetType; label: string }[] = [
 const SET_TYPE_FIXED_COLORS: Partial<Record<SetType, string>> = {
   warmup: '#EAB308',
   dropset: '#3B82F6',
+};
+
+const SetCompletionControl: React.FC<{
+  completed: boolean;
+  disabled: boolean;
+  onPress: () => void;
+  style: StyleProp<ViewStyle>;
+  backgroundColor: string;
+  borderColor: string;
+  successColor: string;
+  disabledOpacity: number;
+}> = ({ completed, disabled, onPress, style, backgroundColor, borderColor, successColor, disabledOpacity }) => {
+  const checkScale = React.useRef(new Animated.Value(1)).current;
+  const wasCompleted = React.useRef(completed);
+
+  useEffect(() => {
+    if (completed && !wasCompleted.current) {
+      checkScale.setValue(0.65);
+      Animated.spring(checkScale, {
+        toValue: 1,
+        useNativeDriver: true,
+        speed: 24,
+        bounciness: 12,
+      }).start();
+    } else if (!completed) {
+      checkScale.setValue(1);
+    }
+    wasCompleted.current = completed;
+  }, [completed, checkScale]);
+
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={disabled}
+      accessibilityState={{ disabled, selected: completed }}
+      style={[
+        style,
+        {
+          backgroundColor: completed ? successColor : backgroundColor,
+          borderColor: completed ? successColor : borderColor,
+          opacity: completed || !disabled ? 1 : disabledOpacity,
+        },
+      ]}
+    >
+      {completed ? (
+        <Animated.View style={{ transform: [{ scale: checkScale }] }}>
+          <Check size={16} color="#FFFFFF" />
+        </Animated.View>
+      ) : null}
+    </Pressable>
+  );
 };
 
 /**
@@ -671,21 +722,16 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                         />
 
                         <View style={styles.checkColumn}>
-                          <Pressable
-                            onPress={() => handleToggleSetComplete(st, exId)}
+                          <SetCompletionControl
+                            completed={isCompleted}
                             disabled={!isCompleted && !canComplete}
-                            accessibilityState={{ disabled: !isCompleted && !canComplete, selected: isCompleted }}
-                            style={[
-                              styles.setCheck,
-                              {
-                                backgroundColor: isCompleted ? tokens.success : tokens.surface,
-                                borderColor: isCompleted ? tokens.success : ACTION_BLUE,
-                                opacity: isCompleted || canComplete ? 1 : 0.35,
-                              }
-                            ]}
-                          >
-                            {isCompleted && <Check size={16} color="#FFFFFF" />}
-                          </Pressable>
+                            onPress={() => handleToggleSetComplete(st, exId)}
+                            style={styles.setCheck}
+                            backgroundColor={tokens.surface}
+                            borderColor={ACTION_BLUE}
+                            successColor={tokens.success}
+                            disabledOpacity={0.35}
+                          />
                         </View>
                       </View>
                     );

@@ -1,13 +1,12 @@
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, Pressable } from 'react-native';
 import { useTheme } from '../../theme/tokens';
-import { SPACING, BORDER_RADIUS } from '../../theme/spacing';
-import { Button, Card } from '../../components/ui/BasicComponents';
+import { SPACING } from '../../theme/spacing';
+import { Button } from '../../components/ui/BasicComponents';
 import { BottomSheet } from '../../components/ui/Modals';
 import { localDb } from '../../db/localDb';
-import { Crown, Check, Dumbbell, UtensilsCrossed, Quote, Infinity as InfinityIcon } from 'lucide-react-native';
+import { Crown, Check, Dumbbell, Quote, Infinity as InfinityIcon, Sparkles, Zap } from 'lucide-react-native';
 import {
-  FREE_TEMPLATE_LIMIT,
   PREMIUM_PLANS,
   expiryForPlan,
   premiumStatus,
@@ -62,87 +61,111 @@ export const PremiumSheet: React.FC<PremiumSheetProps> = ({ isOpen, onClose }) =
       isOpen={isOpen}
       onClose={onClose}
       title="Go Premium"
-      size="md"
+      size="lg"
+      sideMargin={12}
     >
       <View style={styles.content}>
         {status.state === 'expired' ? (
           <View style={[styles.expiredBanner, { backgroundColor: tokens.surfaceElevated, borderColor: tokens.destructive }]}>
+            <View style={[styles.expiredIcon, { backgroundColor: `${tokens.destructive}18` }]}>
+              <Crown size={16} color={tokens.destructive} />
+            </View>
             <Text style={[styles.expiredText, { color: tokens.destructive }]}>
               Your {status.planLabel} plan expired — pick a plan below to renew.
             </Text>
           </View>
         ) : null}
-        <View style={[styles.hero, { backgroundColor: tokens.surfaceElevated, borderColor: tokens.border }]}>
-          <View style={[styles.crownWrap, { backgroundColor: `${tokens.premium ?? tokens.accent}1A`, borderColor: `${tokens.premium ?? tokens.accent}44` }]}>
-            <Crown size={28} color={tokens.premium ?? tokens.accent} />
+        <View style={styles.hero}>
+          <View style={styles.heroArtOne} />
+          <View style={styles.heroArtTwo} />
+          <View style={styles.heroTopline}>
+            <View style={styles.brandPill}>
+              <Zap size={11} color="#151515" fill="#151515" />
+              <Text style={styles.brandText}>PREMIUM MODE</Text>
+            </View>
+            <View style={styles.crownWrap}>
+              <Crown size={23} color="#D7FF3F" />
+            </View>
           </View>
-          <Text style={[styles.heroTitle, { color: tokens.textPrimary }]}>
-            {active ? 'Premium active' : 'Unlock the full Explore shelf'}
+          <Text style={styles.heroTitle}>
+            {active ? 'YOU’RE IN.' : 'GO BEYOND\nTHE BASIC.'}
           </Text>
-          <Text style={[styles.heroSubtitle, { color: tokens.textSecondary }]}>
+          <Text style={styles.heroSubtitle}>
             {active && statusLine
               ? statusLine
               : active
-                ? 'Unlimited templates, all premium workouts and meals.'
-                : `Free holds ${FREE_TEMPLATE_LIMIT} templates. Premium unlocks Golden Era, Pro meals, quote library packs + unlimited saves.`}
+                ? 'Your premium toolkit is ready whenever you are.'
+                : 'Big goals deserve the full toolkit.'}
           </Text>
-          {!active && (
-            <View style={styles.benefits}>
-              {[
-                { icon: <Dumbbell size={13} color={tokens.premium ?? tokens.accent} />, label: 'Golden Era Arnold Split + all future packs' },
-                { icon: <UtensilsCrossed size={13} color={tokens.premium ?? tokens.accent} />, label: 'Premium programs: workout bundles + full-day meal plans' },
-                { icon: <Quote size={13} color={tokens.premium ?? tokens.accent} />, label: 'Quote library: Gita, Bible + Stoic packs in your rotation' },
-                { icon: <InfinityIcon size={13} color={tokens.premium ?? tokens.accent} />, label: 'Unlimited templates & meal saves' },
-              ].map((b) => (
-                <View key={b.label} style={styles.benefitRow}>
-                  {b.icon}
-                  <Text style={[styles.benefitText, { color: tokens.textPrimary }]}>{b.label}</Text>
-                </View>
-              ))}
-            </View>
-          )}
         </View>
 
+        {!active && (
+          <View style={styles.benefitStrip}>
+            {[
+              { icon: <Dumbbell size={15} color="#D7FF3F" />, label: 'PRO\nPROGRAMS' },
+              { icon: <Quote size={15} color="#D7FF3F" />, label: 'FRESH\nINSPIRATION' },
+              { icon: <InfinityIcon size={17} color="#D7FF3F" />, label: 'NO SAVE\nLIMITS' },
+            ].map((b) => (
+              <View key={b.label} style={[styles.benefitTile, { backgroundColor: tokens.surfaceElevated, borderColor: tokens.border }]}>
+                {b.icon}
+                <Text style={[styles.benefitText, { color: tokens.textPrimary }]}>{b.label}</Text>
+              </View>
+            ))}
+          </View>
+        )}
+        <View style={styles.sectionHeading}>
+          <Text style={[styles.sectionTitle, { color: tokens.textPrimary }]}>PICK YOUR POWER-UP</Text>
+          <Text style={[styles.sectionHint, { color: tokens.textSecondary }]}>One tap to unlock</Text>
+        </View>
         {PREMIUM_PLANS.map((plan) => {
           const isCurrent = user?.premiumPlan === plan.id && active;
           const popular = plan.id === 'yearly' && !active;
           return (
             <View key={plan.id} style={{ gap: 0 }}>
               {popular && (
-                <View style={[styles.popularTag, { backgroundColor: tokens.premium ?? tokens.accent }]}>
-                  <Text style={styles.popularText}>MOST POPULAR</Text>
+                <View style={styles.popularTag}>
+                  <Sparkles size={10} color="#151515" />
+                  <Text style={styles.popularText}>BEST VALUE · SAVE 17%</Text>
                 </View>
               )}
-              <Card style={[styles.planCard, popular ? { borderColor: tokens.premium ?? tokens.accent, borderWidth: 1.5 } : null]}>
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.planLabel, { color: tokens.textPrimary }]}>
-                    {plan.label}
-                  </Text>
-                  <Text style={[styles.planDetail, { color: tokens.textSecondary }]}>
-                    {plan.detail}
-                  </Text>
+              <View
+                style={[
+                  styles.planCard,
+                  {
+                    backgroundColor: popular ? '#D7FF3F' : tokens.surfaceElevated,
+                    borderColor: popular ? '#D7FF3F' : tokens.border,
+                  },
+                  isCurrent && { borderColor: tokens.success, backgroundColor: tokens.surfaceElevated },
+                ]}
+              >
+                <View style={styles.planInfo}>
+                  <Text style={[styles.planLabel, { color: popular ? '#151515' : tokens.textPrimary }]}>{plan.label}</Text>
+                  <Text style={[styles.planDetail, { color: popular ? '#424A20' : tokens.textSecondary }]}>{plan.detail}</Text>
                 </View>
-                <Text style={[styles.planPrice, { color: tokens.textPrimary }]}>
-                  {plan.price}
-                </Text>
+                <Text style={[styles.planPrice, { color: popular ? '#151515' : tokens.textPrimary }]}>{plan.price}</Text>
                 <Button
                   size="sm"
                   variant={isCurrent ? 'secondary' : 'primary'}
+                  style={popular && !isCurrent ? styles.featuredButton : undefined}
+                  textColor={popular && !isCurrent ? '#D7FF3F' : undefined}
                   disabled={!!busyId || isCurrent}
                   onPress={() => handleChoose(plan.id)}
                   icon={isCurrent ? <Check size={14} color={tokens.textPrimary} /> : undefined}
                 >
-                  {isCurrent ? 'Active' : busyId === plan.id ? '…' : 'Choose'}
+                  {isCurrent ? 'Active' : busyId === plan.id ? '…' : 'UNLOCK'}
                 </Button>
-              </Card>
+              </View>
             </View>
           );
         })}
 
         <Pressable onPress={onClose} accessibilityLabel="Close premium">
-          <Text style={[styles.testNote, { color: tokens.textSecondary }]}>
-            Test mode — choosing a plan activates it instantly. Real billing coming soon.
-          </Text>
+          <View style={[styles.testNote, { backgroundColor: tokens.surfaceElevated, borderColor: tokens.border }]}>
+            <Text style={[styles.testNoteTitle, { color: tokens.textPrimary }]}>Preview pricing</Text>
+            <Text style={[styles.testNoteText, { color: tokens.textSecondary }]}>
+              Test mode — choosing a plan activates it instantly. Real billing coming soon.
+            </Text>
+          </View>
         </Pressable>
       </View>
     </BottomSheet>
@@ -151,98 +174,208 @@ export const PremiumSheet: React.FC<PremiumSheetProps> = ({ isOpen, onClose }) =
 
 const styles = StyleSheet.create({
   content: {
-    gap: SPACING.md,
-    paddingBottom: SPACING.xl,
+    gap: 11,
+    paddingHorizontal: 4,
+    paddingBottom: SPACING.md,
   },
   hero: {
-    alignItems: 'center',
-    padding: SPACING.xl,
-    borderRadius: BORDER_RADIUS.lg,
+    backgroundColor: '#101114',
+    padding: 18,
+    minHeight: 188,
+    borderRadius: 24,
     borderWidth: 1,
-    gap: SPACING.sm,
-  },
-  crownWrap: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  benefits: {
+    borderColor: '#34363A',
     gap: 8,
-    marginTop: 4,
-    alignSelf: 'stretch',
+    overflow: 'hidden',
+    position: 'relative',
   },
-  benefitRow: {
+  heroArtOne: {
+    position: 'absolute',
+    width: 156,
+    height: 156,
+    borderRadius: 78,
+    right: -42,
+    top: 48,
+    borderWidth: 1,
+    borderColor: '#D7FF3F55',
+    backgroundColor: '#D7FF3F12',
+  },
+  heroArtTwo: {
+    position: 'absolute',
+    width: 106,
+    height: 106,
+    borderRadius: 53,
+    right: -16,
+    top: 73,
+    borderWidth: 1,
+    borderColor: '#D7FF3F88',
+    backgroundColor: '#D7FF3F0A',
+  },
+  heroTopline: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 2,
+  },
+  brandPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 999,
+    backgroundColor: '#D7FF3F',
+  },
+  brandText: {
+    fontSize: 9,
+    fontWeight: '900',
+    letterSpacing: 1.2,
+    color: '#151515',
+  },
+  crownWrap: {
+    width: 46,
+    height: 46,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#D7FF3F1A',
+    borderWidth: 1,
+    borderColor: '#D7FF3F66',
+  },
+  benefitStrip: {
+    flexDirection: 'row',
     gap: 8,
   },
-  benefitText: {
-    fontSize: 12,
-    fontWeight: '600',
+  benefitTile: {
     flex: 1,
+    minHeight: 70,
+    paddingVertical: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    borderRadius: 14,
+    borderWidth: 1,
+  },
+  benefitText: {
+    fontSize: 8,
+    fontWeight: '900',
+    letterSpacing: 0.7,
+    textAlign: 'center',
+    lineHeight: 11,
+  },
+  sectionHeading: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+    marginTop: 3,
+  },
+  sectionTitle: {
+    fontSize: 11,
+    fontWeight: '900',
+    letterSpacing: 1,
+  },
+  sectionHint: {
+    fontSize: 10,
   },
   popularTag: {
     alignSelf: 'flex-start',
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderTopLeftRadius: 8,
-    borderTopRightRadius: 8,
-    marginLeft: 8,
-    marginBottom: -2,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderTopLeftRadius: 10,
+    borderTopRightRadius: 10,
+    marginLeft: 14,
+    marginBottom: -1,
+    backgroundColor: '#D7FF3F',
   },
   popularText: {
     fontSize: 9,
     fontWeight: '800',
-    letterSpacing: 0.8,
-    color: '#000000',
+    letterSpacing: 0.9,
+    color: '#151515',
   },
   heroTitle: {
-    fontSize: 17,
-    fontWeight: '800',
-    textAlign: 'center',
+    fontSize: 31,
+    fontWeight: '900',
+    letterSpacing: -0.9,
+    lineHeight: 32,
+    maxWidth: '78%',
+    color: '#F7F7F5',
   },
   heroSubtitle: {
     fontSize: 12,
-    textAlign: 'center',
     lineHeight: 18,
+    color: '#B8BAC0',
+    maxWidth: '75%',
+    marginTop: 2,
   },
   planCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: SPACING.md,
+    gap: 10,
+    padding: 12,
+    borderRadius: 16,
+    borderWidth: 1,
+    minHeight: 68,
+  },
+  featuredButton: {
+    backgroundColor: '#151515',
+    borderColor: '#151515',
+  },
+  planInfo: {
+    flex: 1,
   },
   planLabel: {
     fontSize: 14,
-    fontWeight: '700',
+    fontWeight: '900',
   },
   planDetail: {
-    fontSize: 11,
-    marginTop: 2,
+    fontSize: 10,
+    marginTop: 4,
   },
   planPrice: {
     fontSize: 15,
-    fontWeight: '800',
+    fontWeight: '900',
     fontVariant: ['tabular-nums'],
   },
   testNote: {
-    fontSize: 11,
-    fontStyle: 'italic',
-    textAlign: 'center',
-    paddingVertical: SPACING.sm,
-  },
-  expiredBanner: {
+    borderWidth: 1,
+    borderRadius: 14,
     paddingHorizontal: 12,
     paddingVertical: 10,
-    borderRadius: 10,
+    textAlign: 'center',
+  },
+  testNoteTitle: {
+    fontSize: 11,
+    fontWeight: '800',
+    marginBottom: 3,
+  },
+  testNoteText: {
+    fontSize: 10,
+    lineHeight: 15,
+  },
+  expiredBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 14,
     borderWidth: 1,
+  },
+  expiredIcon: {
+    width: 30,
+    height: 30,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   expiredText: {
     fontSize: 12,
     fontWeight: '700',
     lineHeight: 17,
-    textAlign: 'center',
+    flex: 1,
   },
 });

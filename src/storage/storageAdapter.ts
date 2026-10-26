@@ -30,6 +30,14 @@ class SafeStorage {
       // fallback to memoryMap
     }
   }
+
+  public async getAllKeys(): Promise<string[]> {
+    try {
+      return [...await AsyncStorage.getAllKeys()];
+    } catch {
+      return [...this.memoryMap.keys()];
+    }
+  }
 }
 
 export const safeStorage = new SafeStorage();

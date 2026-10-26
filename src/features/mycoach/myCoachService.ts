@@ -49,6 +49,44 @@ function toMessage(row: any): ChatMessage {
   };
 }
 
+function matchesOptimisticMessage(optimistic: ChatMessage, saved: ChatMessage): boolean {
+  if (!optimistic.id.startsWith('temp_')) return false;
+  if (optimistic.senderId !== saved.senderId || optimistic.body !== saved.body || optimistic.kind !== saved.kind) {
+    return false;
+  }
+  const optimisticAt = Date.parse(optimistic.createdAt);
+  const savedAt = Date.parse(saved.createdAt);
+  return Number.isFinite(optimisticAt) && Number.isFinite(savedAt) &&
+    Math.abs(optimisticAt - savedAt) <= 2 * 60 * 1000;
+}
+
+/** Replace an optimistic message with its server row, or append a new message. */
+export function upsertThreadMessage(messages: ChatMessage[], incoming: ChatMessage): ChatMessage[] {
+  const existingIndex = messages.findIndex((message) => message.id === incoming.id);
+  if (existingIndex >= 0) {
+    return messages.map((message, index) => index === existingIndex ? incoming : message);
+  }
+  const optimisticIndex = messages.findIndex((message) => matchesOptimisticMessage(message, incoming));
+  if (optimisticIndex >= 0) {
+    return messages.map((message, index) => index === optimisticIndex ? incoming : message);
+  }
+  return [...messages, incoming];
+}
+
+/** Keep in-flight optimistic sends while applying an authoritative server refresh. */
+export function mergeThreadMessages(
+  current: ChatMessage[],
+  fetched: ChatMessage[]
+): ChatMessage[] {
+  let merged = fetched;
+  for (const message of current) {
+    if (!message.id.startsWith('temp_')) continue;
+    if (merged.some((saved) => matchesOptimisticMessage(message, saved))) continue;
+    merged = upsertThreadMessage(merged, message);
+  }
+  return merged;
+}
+
 /** All pairings I (the client) belong to. */
 export async function fetchMyLinks(): Promise<CoachClientLink[]> {
   const ctx = await ensureSupabaseSession();
@@ -255,7 +293,7 @@ export async function fetchCoachDirectory(): Promise<CoachCard[]> {
   if (!ctx) throw new Error('NO_SESSION');
   const { data, error } = await (ctx.client as any)
     .from('coach_profiles')
-    .select('id,name,gym,specialties,bio,description,invite_code')
+    .select('id,name,avatar_url,gym,specialties,bio,description,invite_code')
     .order('name', { ascending: true });
   if (error) throw new Error(error.message);
   return (data || []).map(toCoachCard);
@@ -513,8 +551,17 @@ export async function hydrateThreadSnapshot(coachId: string): Promise<ThreadSnap
   }
 }
 
-export function clearThreadSnapshots(): void {
+export async function clearThreadSnapshots(userId?: string): Promise<void> {
   threadSnapshots.clear();
+  if (!userId) return;
+  const prefix = `reploop_client_chat:${userId}:`;
+  const outboxKey = `reploop_chat_outbox:${userId}`;
+  const keys = await safeStorage.getAllKeys();
+  await Promise.all(
+    keys
+      .filter((key) => key.startsWith(prefix) || key === outboxKey)
+      .map((key) => safeStorage.removeItem(key))
+  );
 }
 
 // ── Client-side chat (I am the client; coach is the counterpart) ───

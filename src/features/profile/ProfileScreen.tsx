@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { View, Text, ScrollView, Pressable, Modal } from 'react-native';
+import { Alert, View, Text, ScrollView, Pressable, Modal } from 'react-native';
 import { Image as ExpoImage } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '../../theme/tokens';
@@ -198,31 +198,35 @@ const ProfileOverview: React.FC<{
   const handleDeleteAccount = async () => {
     if (deleteConfirmText.toLowerCase() !== 'delete') return;
     setIsDeleting(true);
-    // Erase cloud data first (RLS scopes it to the signed-in athlete), then
-    // wipe the device. Both are best-effort so a flaky connection can never
-    // strand the local copy.
+    // Do not wipe local data or sign out unless the server confirms the
+    // authenticated account and its cloud records were deleted.
     try {
       const { deleteCloudAccount } = await import('../../sync/supabaseBackend');
-      await deleteCloudAccount();
-    } catch { /* ignore — local wipe below still signs the user out */ }
-    try {
+      const result = await deleteCloudAccount();
+      if (!result.ok) {
+        Alert.alert('Account not deleted', result.message);
+        return;
+      }
       const { signOut } = await import('../auth/authService');
       await signOut();
-    } catch { /* ignore */ }
-    await localDb.wipe();
-    try {
+      await localDb.wipe();
       const { resetOnboardingForNewUser } = await import('../onboarding/onboardingService');
       if (user?.id) await resetOnboardingForNewUser(user.id);
-    } catch { /* ignore */ }
-    try {
       const { clearDirectorySnapshot, clearMyCoachSnapshot, clearThreadSnapshots } = await import(
         '../mycoach/myCoachService'
       );
       clearDirectorySnapshot();
       clearMyCoachSnapshot();
-      clearThreadSnapshots();
-    } catch { /* ignore */ }
-    setIsDeleting(false);
+      await clearThreadSnapshots(user?.id);
+    } catch (error) {
+      Alert.alert(
+        'Account deletion incomplete',
+        error instanceof Error ? error.message : 'Please retry account deletion.'
+      );
+      return;
+    } finally {
+      setIsDeleting(false);
+    }
     setShowDeleteModal(false);
     setDeleteConfirmText('');
   };

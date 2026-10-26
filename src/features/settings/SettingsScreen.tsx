@@ -16,6 +16,7 @@ import {
 import { SPACING, BORDER_RADIUS } from '../../theme/spacing';
 import { BottomSheet } from '../../components/ui/Modals';
 import { PremiumSheet } from '../explore/PremiumSheet';
+import { ReportProblemCard } from './ReportProblemCard';
 import { FREE_TEMPLATE_LIMIT, premiumStatus } from '../../lib/premium';
 import {
   RefreshCw,
@@ -388,6 +389,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             <ExternalLink size={14} color={tokens.textSecondary} />
           </Pressable>
         </Card>
+
+        <ReportProblemCard appName="REPLOOP" />
 
         {/* Sign out */}
         <Card style={{ gap: SPACING.elementGap }}>

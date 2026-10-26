@@ -10,13 +10,18 @@ Loaded from `.env` at startup (see `.env.example`).
 | Variable | Required | Notes |
 |---|---|---|
 | `GEMINI_API_KEY` | for the Coach | never exposed to the app bundle |
-| `GEMINI_MODEL` | no | defaults to `gemini-3.8-flash` |
+| `GEMINI_MODEL` | no | defaults to `gemini-3.5-flash-lite` (low-latency model) |
 | `SUPABASE_URL` or `EXPO_PUBLIC_SUPABASE_URL` | for the Coach | validates the signed-in user's access token |
 | `SUPABASE_ANON_KEY` or `EXPO_PUBLIC_SUPABASE_ANON_KEY` | for the Coach | public project key; never use a service-role key |
 | `PORT` | no | defaults to `3000` |
 
 `GET /v1/health/ready` reports whether the Gemini key and Supabase auth
 configuration are present, so a misconfigured deploy is visible in monitoring.
+
+Chat server logs include a request ID and stage timings. If the app times out,
+check whether the last log is `verifying Supabase session` or `sending to
+Gemini`; the latter also reports the history-turn count and context size, never
+the user's prompt or personal data.
 
 ## 2. Health endpoints
 

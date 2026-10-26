@@ -1,5 +1,5 @@
 import React, { useState, useRef, useMemo, useEffect, useCallback } from 'react';
-import { Alert, View, Text, ScrollView, Pressable, TextInput, Dimensions, RefreshControl, Animated, type ScrollViewInstance } from 'react-native';
+import { Alert, AppState, View, Text, ScrollView, Pressable, TextInput, Dimensions, RefreshControl, Animated, type ScrollViewInstance } from 'react-native';
 import { Image as ExpoImage } from 'expo-image';
 import { localDb, generateId } from '../../db/localDb';
 import { toLocalDateKey } from '../../lib/dates';
@@ -1291,7 +1291,20 @@ type AiConversation = {
 type AiChatStore = {
   conversations: AiConversation[];
   activeChatId: string;
+  activeChatDay: string;
 };
+
+function aiChatDay(date = new Date()): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function aiChatDayFromTimestamp(value: string): string | null {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : aiChatDay(date);
+}
 
 function createAiConversation(): AiConversation {
   return {
@@ -1331,7 +1344,11 @@ async function loadAiChatStore(userId: string | null | undefined): Promise<AiCha
       const conversation = createAiConversation();
       conversation.messages = messages;
       conversation.title = titleForMessages(messages);
-      return { conversations: [conversation], activeChatId: conversation.id };
+      return {
+        conversations: [conversation],
+        activeChatId: conversation.id,
+        activeChatDay: aiChatDayFromTimestamp(conversation.updatedAt) ?? aiChatDay(),
+      };
     }
     if (!parsed || typeof parsed !== 'object') return null;
     const stored = parsed as Partial<AiChatStore>;
@@ -1356,7 +1373,14 @@ async function loadAiChatStore(userId: string | null | undefined): Promise<AiCha
     const activeChatId = conversations.some((conversation) => conversation.id === stored.activeChatId)
       ? stored.activeChatId!
       : conversations[0].id;
-    return { conversations, activeChatId };
+    const activeConversation = conversations.find((conversation) => conversation.id === activeChatId)!;
+    return {
+      conversations,
+      activeChatId,
+      activeChatDay: typeof stored.activeChatDay === 'string'
+        ? stored.activeChatDay
+        : aiChatDayFromTimestamp(activeConversation.updatedAt) ?? '',
+    };
   } catch {
     return null;
   }
@@ -1396,7 +1420,11 @@ const TypingDots: React.FC<{ color: string }> = ({ color }) => {
 const useAiChat = () => {
   const [chatStore, setChatStore] = useState<AiChatStore>(() => {
     const conversation = createAiConversation();
-    return { conversations: [conversation], activeChatId: conversation.id };
+    return {
+      conversations: [conversation],
+      activeChatId: conversation.id,
+      activeChatDay: aiChatDay(),
+    };
   });
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -1427,17 +1455,45 @@ const useAiChat = () => {
     }));
   };
 
-  // Restore history (including the first exchange) across close/reopen and
-  // app restarts. Fresh accounts keep just the greeting.
+  // Keep the current day's thread across close/reopen, but start a fresh one
+  // on the first open of a new local calendar day.
   useEffect(() => {
     let cancelled = false;
     void loadAiChatStore(localDb.getUser()?.id).then((saved) => {
       if (cancelled) return;
-      if (saved) setChatStore(saved);
+      const today = aiChatDay();
+      if (saved && saved.activeChatDay === today) {
+        setChatStore(saved);
+      } else if (saved) {
+        const conversation = createAiConversation();
+        setChatStore({
+          conversations: [conversation, ...saved.conversations].slice(0, AI_CHAT_MAX_CONVERSATIONS),
+          activeChatId: conversation.id,
+          activeChatDay: today,
+        });
+      }
       setHydrated(true);
     });
     return () => { cancelled = true; };
   }, []);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') return;
+      const today = aiChatDay();
+      setChatStore((current) => {
+        if (current.activeChatDay === today) return current;
+        const conversation = createAiConversation();
+        return {
+          conversations: [conversation, ...current.conversations].slice(0, AI_CHAT_MAX_CONVERSATIONS),
+          activeChatId: conversation.id,
+          activeChatDay: today,
+        };
+      });
+    });
+    return () => subscription.remove();
+  }, [hydrated]);
 
   // Persist every change (capped) so nothing is lost on refresh.
   useEffect(() => {
@@ -1459,6 +1515,7 @@ const useAiChat = () => {
     setChatStore((current) => ({
       conversations: [conversation, ...current.conversations].slice(0, AI_CHAT_MAX_CONVERSATIONS),
       activeChatId: conversation.id,
+      activeChatDay: aiChatDay(),
     }));
     setInput('');
     setHistoryOpen(false);
@@ -1588,7 +1645,7 @@ const useAiChat = () => {
         {
           role: 'assistant',
           content: timedOut
-            ? 'The AI Coach did not respond within 90 seconds. Check the API server terminal to see whether Gemini is still processing the request.'
+            ? 'The AI Coach request timed out after 90 seconds. Check the API server terminal: it logs whether Supabase verification finished and whether the request was sent to Gemini.'
             : cancelled
               ? 'The AI Coach request was cancelled before a reply arrived. Check your network and API server, then try again.'
             : err?.message?.startsWith('AI server returned an unreadable response')
@@ -1619,21 +1676,73 @@ const useAiChat = () => {
     setHistoryOpen,
     startNewChat,
     openConversation,
+    hydrated,
   };
 };
 
-const AI_SUGGESTIONS = ['Plan a push day', 'Fix my bench stall', 'What should I eat today?'];
+type AiReplyLine = { kind: 'heading' | 'bullet' | 'ordered' | 'paragraph'; text: string };
+
+export function parseAiReply(content: string): AiReplyLine[] {
+  const lines: AiReplyLine[] = [];
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const heading = line.match(/^#{1,3}\s+(.+?)\s*#*$/) ??
+      line.match(/^\*\*(.+?)\*\*$/);
+    if (heading) {
+      lines.push({ kind: 'heading', text: heading[1].trim() });
+      continue;
+    }
+    const ordered = line.match(/^(\d+[.)])\s+(.+)$/);
+    if (ordered) {
+      lines.push({ kind: 'ordered', text: `${ordered[1]} ${ordered[2].trim()}` });
+      continue;
+    }
+    const bullet = line.match(/^(?:[-*•])\s+(.+)$/);
+    if (bullet) {
+      lines.push({ kind: 'bullet', text: bullet[1].trim() });
+      continue;
+    }
+    lines.push({ kind: 'paragraph', text: line });
+  }
+  return lines;
+}
+
+const AiReplyBody: React.FC<{ content: string; color: string }> = ({ content, color }) => (
+  <View style={{ gap: 5 }}>
+    {parseAiReply(content).map((line, index) => (
+      <Text
+        key={`${index}-${line.text}`}
+        style={{
+          color,
+          fontSize: line.kind === 'heading' ? 14 : 13,
+          lineHeight: 18,
+          fontWeight: line.kind === 'heading' ? '800' : '400',
+          marginTop: line.kind === 'heading' && index > 0 ? 5 : 0,
+          paddingLeft: line.kind === 'bullet' ? 2 : line.kind === 'ordered' ? 4 : 0,
+        }}
+      >
+        {line.kind === 'bullet' ? '• ' : null}
+        {line.text.split(/(\*\*[^*]+\*\*)/g).map((part, partIndex) => (
+          part.startsWith('**') && part.endsWith('**')
+            ? <Text key={`${partIndex}-${part}`} style={{ fontWeight: '800' }}>{part.slice(2, -2)}</Text>
+            : part
+        ))}
+      </Text>
+    ))}
+  </View>
+);
 
 const AiChatThread: React.FC<ReturnType<typeof useAiChat> & {
   onGetMembership: () => void;
   showChatActions?: boolean;
+  chatVisible?: boolean;
 }> = ({
   messages,
   input,
   setInput,
   isLoading,
   handleSend,
-  sendPreset,
   onGetMembership,
   conversations,
   activeChatId,
@@ -1641,12 +1750,19 @@ const AiChatThread: React.FC<ReturnType<typeof useAiChat> & {
   setHistoryOpen,
   startNewChat,
   openConversation,
+  hydrated,
   showChatActions = true,
+  chatVisible = true,
 }) => {
   const { tokens } = useTheme();
   const scrollRef = useRef<ScrollViewInstance>(null);
-  const scrollToEnd = () => scrollRef.current?.scrollToEnd({ animated: true });
-  const showSuggestions = messages.length <= 1 && !isLoading;
+  const scrollToEnd = (animated = true) => scrollRef.current?.scrollToEnd({ animated });
+
+  useEffect(() => {
+    if (!hydrated || !chatVisible || historyOpen) return;
+    const frame = requestAnimationFrame(() => scrollToEnd(false));
+    return () => cancelAnimationFrame(frame);
+  }, [chatVisible, hydrated, historyOpen, messages]);
 
   return (
     <View style={{ flex: 1 }}>
@@ -1686,7 +1802,7 @@ const AiChatThread: React.FC<ReturnType<typeof useAiChat> & {
       </View> : null}
       <ScrollView
         ref={scrollRef}
-        onContentSizeChange={scrollToEnd}
+        onContentSizeChange={() => scrollToEnd(false)}
         style={{ flex: 1 }}
         contentContainerStyle={{ paddingVertical: 4, flexGrow: 1 }}
         showsVerticalScrollIndicator={false}
@@ -1752,9 +1868,7 @@ const AiChatThread: React.FC<ReturnType<typeof useAiChat> & {
                   borderColor: tokens.border,
                 }}
               >
-                <Text style={{ color: tokens.textPrimary, fontSize: 14, lineHeight: 20 }}>
-                  {m.content}
-                </Text>
+                <AiReplyBody content={m.content} color={tokens.textPrimary} />
                 {m.paywall ? (
                   <Pressable
                     onPress={onGetMembership}
@@ -1783,21 +1897,6 @@ const AiChatThread: React.FC<ReturnType<typeof useAiChat> & {
         )}
       </ScrollView>
 
-      {!historyOpen && showSuggestions ? (
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingVertical: 10 }}>
-          {AI_SUGGESTIONS.map((s) => (
-            <Pressable
-              key={s}
-              onPress={() => void sendPreset(s)}
-              accessibilityLabel={`Ask: ${s}`}
-              style={{ paddingHorizontal: 14, paddingVertical: 9, borderRadius: 999, borderWidth: 1, borderColor: tokens.border, backgroundColor: tokens.surfaceElevated }}
-            >
-              <Text style={{ fontSize: 12, fontWeight: '700', color: tokens.textPrimary }}>{s}</Text>
-            </Pressable>
-          ))}
-        </View>
-      ) : null}
-
       {!historyOpen ? <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8, paddingTop: 10, borderTopWidth: 1, borderColor: tokens.border }}>
         <View
           style={{
@@ -1816,7 +1915,7 @@ const AiChatThread: React.FC<ReturnType<typeof useAiChat> & {
           <TextInput
             value={input}
             onChangeText={setInput}
-            onFocus={scrollToEnd}
+            onFocus={() => scrollToEnd()}
             onSubmitEditing={handleSend}
             placeholder="Ask anything..."
             placeholderTextColor={tokens.textDisabled}
@@ -1852,7 +1951,7 @@ export const AiChatModal: React.FC<{
     <>
       <BottomSheet isOpen={isOpen} onClose={onClose} title="AI Coach Assistant" scroll={false}>
         <View style={{ flex: 1 }}>
-          <AiChatThread {...chat} onGetMembership={() => setShowPremium(true)} />
+          <AiChatThread {...chat} chatVisible={isOpen} onGetMembership={() => setShowPremium(true)} />
         </View>
       </BottomSheet>
       <PremiumSheet isOpen={showPremium} onClose={() => setShowPremium(false)} />

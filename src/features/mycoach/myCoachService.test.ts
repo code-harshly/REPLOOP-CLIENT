@@ -1,4 +1,9 @@
-import { describeCloudError, readDirectorySnapshot, writeDirectorySnapshot, clearDirectorySnapshot, readMyCoachSnapshot, writeMyCoachSnapshot, clearMyCoachSnapshot, readThreadSnapshot, writeThreadSnapshot, hydrateThreadSnapshot, clearThreadSnapshots, fetchCoachUnreadCount, fetchHasUnreadCoachMessages, buildPairingPayload, validatePairingFields } from './myCoachService';
+jest.mock('../auth/authService', () => ({
+  ensureSupabaseSession: jest.fn(() => Promise.resolve(null)),
+}));
+
+import { describeCloudError, readDirectorySnapshot, writeDirectorySnapshot, clearDirectorySnapshot, readMyCoachSnapshot, writeMyCoachSnapshot, clearMyCoachSnapshot, readThreadSnapshot, writeThreadSnapshot, hydrateThreadSnapshot, clearThreadSnapshots, fetchCoachUnreadCount, fetchHasUnreadCoachMessages, fetchCoachDirectory, buildPairingPayload, validatePairingFields, mergeThreadMessages, upsertThreadMessage } from './myCoachService';
+import { ensureSupabaseSession } from '../auth/authService';
 import { localDb } from '../../db/localDb';
 import { safeStorage } from '../../storage/storageAdapter';
 import type { User, ChatMessage } from '../../types';
@@ -46,6 +51,41 @@ describe('describeCloudError', () => {
   it('falls back to the raw message for unknown errors', () => {
     expect(describeCloudError(new Error('weird-thing'), 'Loading coaches'))
       .toBe('Loading coaches failed (weird-thing). Retry when online.');
+  });
+});
+
+describe('fetchCoachDirectory', () => {
+  it('selects and maps public coach avatar URLs', async () => {
+    const query = {
+      select: jest.fn(),
+      order: jest.fn(),
+    };
+    query.select.mockReturnValue(query);
+    query.order.mockResolvedValue({
+      data: [{
+        id: 'coach-1',
+        name: 'Alex Morgan',
+        avatar_url: 'https://example.com/coach-avatar.jpg',
+        gym: 'Iron Works',
+        specialties: ['Strength'],
+        bio: '',
+        description: '',
+        invite_code: 'ABC123',
+      }],
+      error: null,
+    });
+    jest.mocked(ensureSupabaseSession).mockResolvedValueOnce({
+      client: { from: jest.fn(() => query) } as never,
+      userId: 'client-1',
+      accessToken: 'test-token',
+    });
+
+    const coaches = await fetchCoachDirectory();
+
+    expect(query.select).toHaveBeenCalledWith(
+      'id,name,avatar_url,gym,specialties,bio,description,invite_code'
+    );
+    expect(coaches[0].avatarUrl).toBe('https://example.com/coach-avatar.jpg');
   });
 });
 
@@ -128,6 +168,39 @@ describe('threadSnapshot', () => {
     writeThreadSnapshot('coach_Y', many, 'u9');
     expect(readThreadSnapshot('coach_Y')?.messages).toHaveLength(200);
     expect(readThreadSnapshot('coach_Y')?.messages[0].id).toBe('m50');
+  });
+});
+
+describe('thread message reconciliation', () => {
+  const optimistic = (id: string, body: string, createdAt: string): ChatMessage => ({
+    id,
+    coachId: 'coach_A',
+    clientId: 'u1',
+    senderId: 'u1',
+    body,
+    createdAt,
+    readAt: null,
+    kind: 'text',
+    meta: null,
+  });
+
+  it('replaces the optimistic bubble when realtime supplies its saved row', () => {
+    const pending = optimistic('temp_1', 'hello', '2026-09-27T10:00:00.000Z');
+    const saved = optimistic('server_1', 'hello', '2026-09-27T10:00:01.000Z');
+    expect(upsertThreadMessage([pending], saved)).toEqual([saved]);
+  });
+
+  it('keeps an in-flight optimistic message through a stale refresh and reconciles later', () => {
+    const pending = optimistic('temp_1', 'hello', '2026-09-27T10:00:00.000Z');
+    const fetched = optimistic('server_1', 'hello', '2026-09-27T10:00:01.000Z');
+    expect(mergeThreadMessages([pending], [])).toEqual([pending]);
+    expect(mergeThreadMessages([pending], [fetched])).toEqual([fetched]);
+  });
+
+  it('does not collapse a different message with the same sender', () => {
+    const pending = optimistic('temp_1', 'hello', '2026-09-27T10:00:00.000Z');
+    const other = optimistic('server_1', 'hello again', '2026-09-27T10:00:01.000Z');
+    expect(upsertThreadMessage([pending], other)).toHaveLength(2);
   });
 });
 

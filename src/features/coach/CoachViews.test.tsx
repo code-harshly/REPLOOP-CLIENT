@@ -3,7 +3,7 @@ import { create, act } from 'react-test-renderer';
 import { Alert, Keyboard, Text, TextInput } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ThemeProvider } from '../../theme/tokens';
-import { CoachScreen, AiChatScreen, AiChatModal, AI_MEMBERSHIP_PROMPT, filterDirectory, ratingLabel, formatSuccessRate } from './CoachViews';
+import { CoachScreen, AiChatScreen, AiChatModal, AI_MEMBERSHIP_PROMPT, filterDirectory, ratingLabel, formatSuccessRate, parseAiReply } from './CoachViews';
 import { PremiumSheet } from '../explore/PremiumSheet';
 import { safeStorage } from '../../storage/storageAdapter';
 import { isLinkLive, programDaysLeft } from '../../types';
@@ -319,6 +319,14 @@ describe('AI chat membership gate', () => {
     jest.restoreAllMocks();
   });
 
+  it('formats headings, numbered steps, and bullets in AI replies', () => {
+    expect(parseAiReply('## Workout plan\n1. Start light\n- **Add weight** next week')).toEqual([
+      { kind: 'heading', text: 'Workout plan' },
+      { kind: 'ordered', text: '1. Start light' },
+      { kind: 'bullet', text: '**Add weight** next week' },
+    ]);
+  });
+
   it('replies with the membership prompt and never calls the API for non-members', async () => {
     localDb.setUser(makeUser(false));
     const tree = mount(<AiChatScreen onBack={() => {}} />);
@@ -356,6 +364,28 @@ describe('AI chat membership gate', () => {
     expect(localDb.getConsents()).toEqual(expect.arrayContaining([
       expect.objectContaining({ userId: 'u1', type: 'data_processing', documentVersion: 'ai-coach-gemini-1.0' }),
     ]));
+    act(() => tree.unmount());
+  });
+
+  it('does not show suggested messages after an AI answer', async () => {
+    jest.spyOn(Alert, 'alert').mockImplementation((_title, _message, buttons) => {
+      buttons?.find((button) => button.text === 'Agree and continue')?.onPress?.();
+    });
+    localDb.setUser(makeUser(true));
+    localDb.addConsent({
+      id: 'ai-coach-consent',
+      userId: 'u1',
+      type: 'data_processing',
+      documentVersion: 'ai-coach-gemini-1.0',
+      acceptedAt: new Date().toISOString(),
+    });
+    const tree = mount(<AiChatScreen onBack={() => {}} />);
+    await sendMessage(tree, 'How can I improve my bench press?');
+    const rendered = JSON.stringify(tree.toJSON());
+    expect(rendered).not.toContain('KEEP GOING');
+    expect(rendered).not.toContain('How should I progress next week?');
+    expect(rendered).not.toContain('Make this a 3-day plan');
+    expect(rendered).toContain('AI says hi');
     act(() => tree.unmount());
   });
 
@@ -421,6 +451,43 @@ describe('AI chat membership gate', () => {
     act(() => second.unmount());
   });
 
+  it('starts a new chat on a new day and keeps the previous chat in history', async () => {
+    localDb.setUser(makeUser(false));
+    const yesterday = new Date();
+    yesterday.setDate(yesterday.getDate() - 1);
+    const yesterdayKey = [
+      yesterday.getFullYear(),
+      String(yesterday.getMonth() + 1).padStart(2, '0'),
+      String(yesterday.getDate()).padStart(2, '0'),
+    ].join('-');
+    const oldConversation = {
+      id: 'yesterday-chat',
+      title: "Yesterday's workout plan",
+      updatedAt: yesterday.toISOString(),
+      messages: [
+        { role: 'assistant', content: 'Hello! I am your REPLOOP AI Coach. How can I help you today?' },
+        { role: 'user', content: "Yesterday's workout plan" },
+      ],
+    };
+    await safeStorage.setItem('reploop_ai_chat_v1:u1', JSON.stringify({
+      conversations: [oldConversation],
+      activeChatId: oldConversation.id,
+      activeChatDay: yesterdayKey,
+    }));
+
+    const tree = mount(<AiChatScreen onBack={() => {}} />);
+    await act(async () => {});
+    expect(JSON.stringify(tree.toJSON())).toContain('Hello! I am your REPLOOP AI Coach');
+    expect(JSON.stringify(tree.toJSON())).not.toContain("Yesterday's workout plan");
+
+    act(() => tree.root.findByProps({ accessibilityLabel: 'Chat history' }).props.onPress());
+    expect(JSON.stringify(tree.toJSON())).toContain("Yesterday's workout plan");
+    const persisted = JSON.parse((await safeStorage.getItem('reploop_ai_chat_v1:u1')) || '{}');
+    expect(persisted.conversations).toHaveLength(2);
+    expect(persisted.activeChatId).not.toBe(oldConversation.id);
+    act(() => tree.unmount());
+  });
+
   it('starts a separate chat and restores previous conversations from history', async () => {
     localDb.setUser(makeUser(false));
     const tree = mount(<AiChatScreen onBack={() => {}} />);
@@ -436,7 +503,7 @@ describe('AI chat membership gate', () => {
       accessibilityLabel: 'Open chat: First conversation topic',
     });
     await act(async () => {
-      firstChat.props.onPress();
+      await firstChat.props.onPress();
     });
     expect(JSON.stringify(tree.toJSON())).toContain('First conversation topic');
     expect(JSON.stringify(tree.toJSON())).toContain(AI_MEMBERSHIP_PROMPT);
@@ -476,7 +543,7 @@ describe('AI chat membership gate', () => {
     act(() => tree.unmount());
   });
 
-  it('a suggestion chip sends its prompt', async () => {
+  it('does not show suggested prompt chips on a new chat', async () => {
     localDb.setUser(makeUser(true));
     localDb.addConsent({
       id: 'ai-coach-consent',
@@ -486,12 +553,10 @@ describe('AI chat membership gate', () => {
       acceptedAt: new Date().toISOString(),
     });
     const tree = mount(<AiChatScreen onBack={() => {}} />);
-    const chip = tree.root.findByProps({ accessibilityLabel: 'Ask: Plan a push day' });
-    await act(async () => {
-      await chip.props.onPress();
-    });
-    expect(global.fetch).toHaveBeenCalledTimes(1);
-    expect(JSON.stringify(tree.toJSON())).toContain('Plan a push day');
+    const rendered = JSON.stringify(tree.toJSON());
+    expect(rendered).not.toContain('ASK YOUR AI COACH');
+    expect(rendered).not.toContain('Plan a push day');
+    expect(rendered).not.toContain('Fix my bench stall');
     act(() => tree.unmount());
   });
 

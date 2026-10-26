@@ -53,6 +53,12 @@ Point the app at it with `EXPO_PUBLIC_API_URL` (e.g. your machine's LAN IP on a
 physical device, `http://localhost:3000` on a simulator). Everything except the
 Coach works fully offline with this unset.
 
+The API also handles permanent account deletion. Configure
+`SUPABASE_SERVICE_ROLE_KEY` only in the hosted API server's private environment
+(never in an Expo/mobile environment); the app calls the API with the signed-in
+user's session. The API readiness response reports whether deletion is
+configured.
+
 For an EAS preview APK, the API must be deployed at a public HTTPS URL; a
 localhost or private LAN URL only works while the device can reach that
 computer. Set `EXPO_PUBLIC_API_URL` in the EAS `preview` environment to that

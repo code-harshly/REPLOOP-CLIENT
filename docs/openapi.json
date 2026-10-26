@@ -49,7 +49,7 @@
                     "status": { "type": "string", "example": "ready" },
                     "gemini": { "type": "string", "enum": ["configured", "missing"] },
                     "supabaseAuth": { "type": "string", "enum": ["configured", "missing"] },
-                    "model": { "type": "string", "example": "gemini-3.8-flash" },
+                    "model": { "type": "string", "example": "gemini-3.5-flash-lite" },
                     "rss": { "type": "integer", "description": "Resident set size in bytes" }
                   }
                 }

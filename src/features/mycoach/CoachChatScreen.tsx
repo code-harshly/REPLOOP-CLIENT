@@ -24,6 +24,8 @@ import {
   readThreadSnapshot,
   writeThreadSnapshot,
   hydrateThreadSnapshot,
+  mergeThreadMessages,
+  upsertThreadMessage,
   type PendingChatMessage,
 } from './myCoachService';
 import type { ChatMessage } from '../../types';
@@ -167,7 +169,7 @@ export const CoachChatScreen: React.FC<CoachChatScreenProps> = ({ coachId, coach
   const reload = async () => {
     try {
       const res = await fetchCoachThread(coachId);
-      setMessages(res.messages);
+      setMessages((prev) => mergeThreadMessages(prev, res.messages));
       setMyId(res.myId);
       setPending((await getPendingCoachMessages()).filter((p) => p.coachId === coachId));
       await markCoachThreadRead(coachId).catch(() => {});
@@ -181,14 +183,14 @@ export const CoachChatScreen: React.FC<CoachChatScreenProps> = ({ coachId, coach
     // Cold start: disk snapshot fills what memory doesn't have yet.
     void hydrateThreadSnapshot(coachId).then((snap) => {
       if (!cancelled && snap && snap.messages.length > 0) {
-        setMessages(snap.messages);
+        setMessages((prev) => mergeThreadMessages(prev, snap.messages));
         setMyId(snap.myId);
       }
     });
     void reload();
     void flushChatOutbox().then(() => void reload());
     const unsub = subscribeCoachThread(coachId, (msg) => {
-      setMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
+      setMessages((prev) => upsertThreadMessage(prev, msg));
       setMyId(msg.clientId);
       void markCoachThreadRead(coachId).catch(() => {});
     });
@@ -228,10 +230,19 @@ export const CoachChatScreen: React.FC<CoachChatScreenProps> = ({ coachId, coach
     const tempId = `temp_${Date.now()}`;
     const sender = myId || localDb.getUser()?.id || '';
     const now = new Date().toISOString();
-    setMessages((prev) => [
-      ...prev,
-      { id: tempId, coachId, clientId: sender, senderId: sender, body: text, createdAt: now, readAt: null, kind: 'text' as const, meta: null },
-    ]);
+    const optimisticMessage: ChatMessage = {
+      id: tempId,
+      coachId,
+      clientId: sender,
+      senderId: sender,
+      body: text,
+      createdAt: now,
+      readAt: null,
+      kind: 'text',
+      meta: null,
+    };
+    setMyId(sender);
+    setMessages((prev) => upsertThreadMessage(prev, optimisticMessage));
     scrollToEnd();
     try {
       const result = await sendCoachMessage(coachId, text);
@@ -240,8 +251,6 @@ export const CoachChatScreen: React.FC<CoachChatScreenProps> = ({ coachId, coach
         setPending((await getPendingCoachMessages()).filter((p) => p.coachId === coachId));
       } else {
         await reload();
-        // reload() paints server rows; drop the temp twin so it never dupes.
-        setMessages((prev) => prev.filter((m) => m.id !== tempId));
       }
     } catch {
       setMessages((prev) => prev.filter((m) => m.id !== tempId));
