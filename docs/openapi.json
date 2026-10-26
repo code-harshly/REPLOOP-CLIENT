@@ -118,9 +118,6 @@
                   "invalidMessages": {
                     "value": { "error": { "code": "INVALID_MESSAGES", "message": "Expected a non-empty messages array." } }
                   },
-                  "tooManyMessages": {
-                    "value": { "error": { "code": "TOO_MANY_MESSAGES", "message": "Conversation is too long. Start a new chat." } }
-                  },
                   "noUserMessage": {
                     "value": { "error": { "code": "NO_USER_MESSAGE", "message": "No user message found." } }
                   }
@@ -198,9 +195,9 @@
                   "AUTH_UNAVAILABLE",
                   "UNAUTHORIZED",
                   "INVALID_MESSAGES",
-                  "TOO_MANY_MESSAGES",
                   "NO_USER_MESSAGE",
                   "EMPTY_RESPONSE",
+                  "GEMINI_UNAVAILABLE",
                   "CHAT_FAILED"
                 ]
               },

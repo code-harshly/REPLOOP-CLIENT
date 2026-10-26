@@ -16,6 +16,183 @@ alter table public.profiles enable row level security;
 create policy "Users manage own profile"
   on public.profiles for all using (auth.uid() = id) with check (auth.uid() = id);
 
+alter table public.profiles
+  add column if not exists leaderboard_cohort text
+    check (leaderboard_cohort in ('gym', 'home')),
+  add column if not exists leaderboard_gym_id uuid,
+  add column if not exists leaderboard_opt_in boolean not null default false;
+
+create table if not exists public.leaderboard_gyms (
+  id uuid primary key default gen_random_uuid(),
+  name text not null check (char_length(name) between 2 and 100),
+  city text not null check (char_length(city) between 2 and 100),
+  created_by uuid not null references auth.users(id) on delete cascade,
+  created_at timestamptz not null default now()
+);
+create unique index if not exists leaderboard_gyms_normalized_name_city
+  on public.leaderboard_gyms (lower(name), lower(city));
+alter table public.leaderboard_gyms enable row level security;
+
+alter table public.profiles
+  drop constraint if exists profiles_leaderboard_gym_id_fkey;
+alter table public.profiles
+  add constraint profiles_leaderboard_gym_id_fkey
+    foreign key (leaderboard_gym_id) references public.leaderboard_gyms(id)
+    on delete set null;
+
+create or replace function public.search_leaderboard_gyms(search_query text)
+returns table (id uuid, name text, city text)
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $$
+begin
+  if auth.uid() is null then
+    raise exception 'Authentication required';
+  end if;
+  if char_length(trim(coalesce(search_query, ''))) < 2 then
+    return;
+  end if;
+
+  return query
+    select g.id, g.name, g.city
+    from public.leaderboard_gyms g
+    where g.name ilike '%' || trim(search_query) || '%'
+       or g.city ilike '%' || trim(search_query) || '%'
+    order by g.name, g.city
+    limit 20;
+end;
+$$;
+
+create or replace function public.create_leaderboard_gym(gym_name text, gym_city text)
+returns table (id uuid, name text, city text)
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $$
+declare
+  normalized_name text := trim(coalesce(gym_name, ''));
+  normalized_city text := trim(coalesce(gym_city, ''));
+  gym_id uuid;
+begin
+  if auth.uid() is null then
+    raise exception 'Authentication required';
+  end if;
+  if char_length(normalized_name) not between 2 and 100
+     or char_length(normalized_city) not between 2 and 100 then
+    raise exception 'Gym name and city must be between 2 and 100 characters';
+  end if;
+
+  insert into public.leaderboard_gyms (name, city, created_by)
+  values (normalized_name, normalized_city, auth.uid())
+  on conflict (lower(name), lower(city)) do nothing
+  returning leaderboard_gyms.id into gym_id;
+
+  if gym_id is null then
+    select g.id into gym_id
+    from public.leaderboard_gyms g
+    where lower(g.name) = lower(normalized_name)
+      and lower(g.city) = lower(normalized_city);
+  end if;
+
+  return query
+    select g.id, g.name, g.city
+    from public.leaderboard_gyms g
+    where g.id = gym_id;
+end;
+$$;
+
+create or replace function public.get_leaderboard_settings()
+returns table (cohort text, gym_id uuid, gym_name text, gym_city text, opt_in boolean)
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $$
+declare
+  caller_id uuid := auth.uid();
+begin
+  if caller_id is null then
+    raise exception 'Authentication required';
+  end if;
+
+  return query
+    select p.leaderboard_cohort,
+           p.leaderboard_gym_id,
+           g.name,
+           g.city,
+           p.leaderboard_opt_in
+    from public.profiles p
+    left join public.leaderboard_gyms g on g.id = p.leaderboard_gym_id
+    where p.id = caller_id;
+end;
+$$;
+
+create or replace function public.get_weekly_workout_leaderboard(requested_cohort text)
+returns table (rank bigint, display_name text, workouts bigint, is_current_user boolean)
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $$
+declare
+  caller_id uuid := auth.uid();
+  caller_gym_id uuid;
+  caller_opted_in boolean;
+begin
+  if caller_id is null then
+    raise exception 'Authentication required';
+  end if;
+  if requested_cohort not in ('gym', 'home') then
+    raise exception 'Invalid leaderboard cohort';
+  end if;
+
+  select p.leaderboard_gym_id, p.leaderboard_opt_in
+    into caller_gym_id, caller_opted_in
+  from public.profiles p
+  where p.id = caller_id;
+
+  if not coalesce(caller_opted_in, false) then
+    raise exception 'LEADERBOARD_OPT_IN_REQUIRED';
+  end if;
+  if requested_cohort = 'gym' and caller_gym_id is null then
+    raise exception 'GYM_NOT_SELECTED';
+  end if;
+
+  return query
+    with participants as (
+      select p.id, coalesce(nullif(trim(p.name), ''), 'Athlete') as display_name
+      from public.profiles p
+      where p.leaderboard_opt_in
+        and case
+          when requested_cohort = 'home' then p.leaderboard_cohort = 'home'
+          else p.leaderboard_cohort = 'gym' and p.leaderboard_gym_id = caller_gym_id
+        end
+    ), weekly_counts as (
+      select s.user_id, count(*)::bigint as workouts
+      from public.sync_records s
+      where s.entity = 'session'
+        and s.deleted_at is null
+        and s.data->>'deletedAt' is null
+        and s.data->>'status' = 'completed'
+        and coalesce((s.data->>'endedAt')::timestamptz, (s.data->>'startedAt')::timestamptz)
+          >= (date_trunc('week', now() at time zone 'UTC') at time zone 'UTC')
+        and coalesce((s.data->>'endedAt')::timestamptz, (s.data->>'startedAt')::timestamptz)
+          < (date_trunc('week', now() at time zone 'UTC') at time zone 'UTC') + interval '7 days'
+      group by s.user_id
+    ), ranked as (
+      select p.id,
+             p.display_name,
+             coalesce(w.workouts, 0)::bigint as workouts,
+             rank() over (order by coalesce(w.workouts, 0) desc) as rank
+      from participants p
+      left join weekly_counts w on w.user_id = p.id
+    )
+    select r.rank, r.display_name, r.workouts, r.id = caller_id
+    from ranked r
+    where r.rank <= 100 or r.id = caller_id
+    order by r.rank, r.display_name;
+end;
+$$;
+
 -- Generic sync ledger: one row per entity version, per user.
 create table if not exists public.sync_records (
   user_id uuid not null references auth.users(id) on delete cascade,
@@ -32,6 +209,13 @@ create policy "Users sync own records"
   on public.sync_records for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
 create index if not exists sync_records_user_seq
   on public.sync_records (user_id, server_seq);
+create index if not exists sync_records_completed_session_completion_at
+  on public.sync_records (user_id, (coalesce((data->>'endedAt')::timestamptz, (data->>'startedAt')::timestamptz)))
+  where entity = 'session'
+    and deleted_at is null
+    and data->>'deletedAt' is null
+    and data->>'status' = 'completed'
+    and coalesce(data->>'endedAt', data->>'startedAt') is not null;
 
 create table if not exists public.processed_mutations (
   user_id uuid not null references auth.users(id) on delete cascade,

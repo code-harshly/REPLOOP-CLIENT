@@ -1,6 +1,6 @@
 import React from 'react';
 import { create, act } from 'react-test-renderer';
-import { Alert, Keyboard, TextInput } from 'react-native';
+import { Alert, Keyboard, Text, TextInput } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ThemeProvider } from '../../theme/tokens';
 import { CoachScreen, AiChatScreen, AiChatModal, AI_MEMBERSHIP_PROMPT, filterDirectory, ratingLabel, formatSuccessRate } from './CoachViews';
@@ -62,6 +62,7 @@ jest.mock('../auth/authService', () => ({
 }));
 import { ensureSupabaseSession } from '../auth/authService';
 import { localDb } from '../../db/localDb';
+import { fetchCoachDirectory, fetchMyFollows, followCoach } from '../mycoach/myCoachService';
 
 /**
  * Mount smoke test for the coach screens.
@@ -167,6 +168,106 @@ describe('directory helpers', () => {
     const past = new Date(Date.now() - 1000).toISOString();
     expect(programDaysLeft({ expiresAt: future })).toBe(3);
     expect(programDaysLeft({ expiresAt: past })).toBe(0);
+  });
+});
+
+describe('trainer following', () => {
+  it('explains when a user tries to follow their own coach account', async () => {
+    jest.clearAllMocks();
+    const now = new Date().toISOString();
+    localDb.setUser({
+      id: 'coach_1',
+      email: 'coach@example.com',
+      name: 'Alex Morgan',
+      dob: '1995-04-01',
+      sex: 'male',
+      heightCm: 180,
+      weightKg: 80,
+      unitPrefs: { weight: 'kg', height: 'cm', water: 'ml' },
+      createdAt: now,
+      updatedAt: now,
+    });
+    (fetchCoachDirectory as jest.Mock).mockResolvedValue([card()]);
+    (fetchMyFollows as jest.Mock).mockResolvedValue([]);
+
+    const tree = mount(<CoachScreen onManageCoach={() => {}} onOpenChat={() => {}} />);
+    await act(async () => {
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 0);
+      });
+    });
+
+    const trainersLabel = tree.root.findAllByType(Text).find((node) => node.props.children === 'Trainers');
+    expect(trainersLabel).toBeTruthy();
+    let trainersButton = trainersLabel!.parent;
+    while (trainersButton && typeof trainersButton.props.onPress !== 'function') {
+      trainersButton = trainersButton.parent;
+    }
+    if (!trainersButton) throw new Error('Trainers tab button not found.');
+    act(() => trainersButton.props.onPress());
+
+    const followLabel = tree.root.findAllByType(Text).find((node) => node.props.children === 'Follow');
+    expect(followLabel).toBeTruthy();
+    let followButton = followLabel!.parent;
+    while (followButton && typeof followButton.props.onPress !== 'function') {
+      followButton = followButton.parent;
+    }
+    if (!followButton) throw new Error('Follow button not found.');
+    act(() => followButton.props.onPress());
+
+    expect(followCoach).not.toHaveBeenCalled();
+    expect(tree.root.findAllByType(Text).some((node) =>
+      node.props.children === "You can't follow your own coach account."
+    )).toBe(true);
+    act(() => tree.unmount());
+    localDb.setUser(null);
+  });
+
+  it('keeps the optimistic follow when refreshing follow state fails', async () => {
+    jest.clearAllMocks();
+    localDb.setUser(null);
+    (fetchCoachDirectory as jest.Mock).mockResolvedValue([card()]);
+    (fetchMyFollows as jest.Mock)
+      .mockResolvedValueOnce([])
+      .mockRejectedValueOnce(new Error('Network request failed'));
+    (followCoach as jest.Mock).mockResolvedValue(undefined);
+
+    const tree = mount(<CoachScreen onManageCoach={() => {}} onOpenChat={() => {}} />);
+    await act(async () => {
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 0);
+      });
+    });
+
+    const trainersLabel = tree.root.findAllByType(Text).find((node) => node.props.children === 'Trainers');
+    expect(trainersLabel).toBeTruthy();
+    let trainersButton = trainersLabel!.parent;
+    while (trainersButton && typeof trainersButton.props.onPress !== 'function') {
+      trainersButton = trainersButton.parent;
+    }
+    if (!trainersButton) throw new Error('Trainers tab button not found.');
+    act(() => trainersButton.props.onPress());
+
+    const followLabel = tree.root.findAllByType(Text).find((node) => node.props.children === 'Follow');
+    expect(followLabel).toBeTruthy();
+    let followButton = followLabel!.parent;
+    while (followButton && typeof followButton.props.onPress !== 'function') {
+      followButton = followButton.parent;
+    }
+    if (!followButton) throw new Error('Follow button not found.');
+    await act(async () => {
+      followButton.props.onPress();
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 0);
+      });
+    });
+
+    expect(followCoach).toHaveBeenCalledWith('coach_1');
+    expect(tree.root.findAllByType(Text).some((node) => node.props.children === 'Following')).toBe(true);
+    expect(tree.root.findAllByType(Text).some((node) =>
+      typeof node.props.children === 'string' && node.props.children.includes('Your follow may have been saved')
+    )).toBe(true);
+    act(() => tree.unmount());
   });
 });
 
@@ -320,6 +421,51 @@ describe('AI chat membership gate', () => {
     act(() => second.unmount());
   });
 
+  it('starts a separate chat and restores previous conversations from history', async () => {
+    localDb.setUser(makeUser(false));
+    const tree = mount(<AiChatScreen onBack={() => {}} />);
+    await sendMessage(tree, 'First conversation topic');
+    expect(JSON.stringify(tree.toJSON())).toContain('First conversation topic');
+
+    act(() => tree.root.findByProps({ accessibilityLabel: 'New chat' }).props.onPress());
+    expect(JSON.stringify(tree.toJSON())).toContain('Hello! I am your REPLOOP AI Coach');
+    expect(JSON.stringify(tree.toJSON())).not.toContain('First conversation topic');
+
+    act(() => tree.root.findByProps({ accessibilityLabel: 'Chat history' }).props.onPress());
+    const firstChat = tree.root.findByProps({
+      accessibilityLabel: 'Open chat: First conversation topic',
+    });
+    await act(async () => {
+      firstChat.props.onPress();
+    });
+    expect(JSON.stringify(tree.toJSON())).toContain('First conversation topic');
+    expect(JSON.stringify(tree.toJSON())).toContain(AI_MEMBERSHIP_PROMPT);
+
+    const persisted = JSON.parse((await safeStorage.getItem('reploop_ai_chat_v1:u1')) || '{}');
+    expect(persisted.conversations).toHaveLength(2);
+    expect(persisted.conversations.some((conversation: { title: string }) =>
+      conversation.title === 'First conversation topic'
+    )).toBe(true);
+    act(() => tree.unmount());
+  });
+
+  it('migrates the existing single-chat history into chat history', async () => {
+    localDb.setUser(makeUser(false));
+    await safeStorage.setItem('reploop_ai_chat_v1:u1', JSON.stringify([
+      { role: 'assistant', content: 'Hello! I am your REPLOOP AI Coach. How can I help you today?' },
+      { role: 'user', content: 'Keep my old conversation' },
+    ]));
+
+    const tree = mount(<AiChatScreen onBack={() => {}} />);
+    await act(async () => {});
+    expect(JSON.stringify(tree.toJSON())).toContain('Keep my old conversation');
+
+    const persisted = JSON.parse((await safeStorage.getItem('reploop_ai_chat_v1:u1')) || '{}');
+    expect(persisted.conversations).toHaveLength(1);
+    expect(persisted.conversations[0].title).toBe('Keep my old conversation');
+    act(() => tree.unmount());
+  });
+
   it('shows just the greeting with no stored history', async () => {
     localDb.setUser(makeUser(false));
     const tree = mount(<AiChatScreen onBack={() => {}} />);
@@ -358,6 +504,19 @@ describe('AI chat membership gate', () => {
     act(() => tree.unmount());
   });
 
+  it('shows chat actions in the top navbar without the assistant tagline', () => {
+    const tree = mount(<AiChatScreen onBack={() => {}} />);
+    const header = tree.root.findByProps({ testID: 'ai-chat-header' });
+    const historyButton = tree.root.findByProps({ testID: 'ai-chat-header-history' });
+    const newChatButton = tree.root.findByProps({ testID: 'ai-chat-header-new' });
+
+    expect(header.findAll((node) => node === historyButton || node === newChatButton)).toHaveLength(2);
+    expect(JSON.stringify(tree.toJSON())).not.toContain('Your personal training assistant');
+    expect(historyButton.props.accessibilityLabel).toBe('Chat history');
+    expect(newChatButton.props.accessibilityLabel).toBe('New chat');
+    act(() => tree.unmount());
+  });
+
   it('lifts the chat body by the measured keyboard height', () => {
     // Multiple components subscribe (the hidden PremiumSheet too) — fan out
     // to every subscriber like the native emitter would.
@@ -375,8 +534,8 @@ describe('AI chat membership gate', () => {
       act(() => {
         for (const cb of handlers[showEvent]) cb({ endCoordinates: { height: 300 } });
       });
-      // Fully above the keyboard (height + gap), not half behind it.
-      expect(body().props.style.paddingBottom).toBe(308);
+      // Move the composer above the keyboard on both platforms.
+      expect(body().props.style.paddingBottom).toBe(330);
       act(() => {
         for (const cb of handlers[hideEvent]) cb();
       });

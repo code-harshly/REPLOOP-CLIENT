@@ -4,7 +4,6 @@ import { BlurView } from 'expo-blur';
 import { useTheme } from '../../theme/tokens';
 import { Card } from '../../components/ui/BasicComponents';
 import { CardArtHeader } from '../../components/ui/CardArtHeader';
-import { ExerciseThumbnail } from '../workout/ExerciseThumbnail';
 import {
   programTemplates,
   workoutProgramTotals,
@@ -43,17 +42,9 @@ export const WorkoutProgramCard: React.FC<{
       <Card elevated style={[styles.card, styles.artCard]}>
         <CardArtHeader
           color={color}
+          backgroundImagePath={firstEx?.images?.main ?? firstEx?.images?.start ?? firstEx?.images?.peak}
           height={artHeight}
           radius={0}
-          pictogram={
-            <View style={styles.artThumb}>
-              {firstEx ? (
-                <ExerciseThumbnail name={firstEx.name} size={hero ? 56 : 48} />
-              ) : (
-                <Dumbbell size={hero ? 40 : 32} color="#FFFFFF" />
-              )}
-            </View>
-          }
           topLeft={
             <View style={styles.artPill}>
               <Text style={styles.artPillText}>PROGRAM</Text>

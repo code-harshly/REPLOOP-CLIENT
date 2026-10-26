@@ -41,6 +41,7 @@ interface Props {
   onEdit: (step: 1 | 2) => void;
   onBack: () => void;
   onComplete: () => void;
+  continueLabel?: string;
   submitting?: boolean;
   submitError?: string | null;
 }
@@ -56,6 +57,7 @@ export const ReviewScreen: React.FC<Props> = ({
   onEdit,
   onBack,
   onComplete,
+  continueLabel = 'Complete Profile',
   submitting = false,
   submitError = null,
 }) => {
@@ -174,7 +176,7 @@ export const ReviewScreen: React.FC<Props> = ({
               </Text>
             )}
             <Button fullWidth size="lg" disabled={submitting} onPress={onComplete}>
-              {submitting ? 'Saving…' : 'Complete Profile'}
+              {submitting ? 'Saving…' : continueLabel}
             </Button>
             {!submitError && (
               <View style={styles.doneHint}>

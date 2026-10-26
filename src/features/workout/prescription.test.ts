@@ -1,4 +1,10 @@
-import { buildPlannedSets, countTemplateSets, estimateTemplateVolume, formatPrescription } from './prescription';
+import {
+  buildPlannedSets,
+  carryWeightToFollowingSets,
+  countTemplateSets,
+  estimateTemplateVolume,
+  formatPrescription,
+} from './prescription';
 import type { LoggedSet, TemplateExercise, WorkoutTemplate } from '../../types';
 
 const te = (over: Partial<TemplateExercise> = {}): TemplateExercise => ({
@@ -150,5 +156,54 @@ describe('buildPlannedSets', () => {
     const fresh = sets.filter((s) => s.exerciseId === 'ex_b');
     expect(fresh).toHaveLength(2);
     expect(fresh[0]).toMatchObject({ weightKg: 40, reps: 10 });
+  });
+});
+
+describe('carryWeightToFollowingSets', () => {
+  const makeSet = (
+    id: string,
+    exerciseId: string,
+    setIndex: number,
+    weightKg: number,
+    completed = false
+  ): LoggedSet => ({
+    id,
+    userId: 'u1',
+    sessionId: 's1',
+    exerciseId,
+    setIndex,
+    weightKg,
+    reps: 8,
+    type: 'working',
+    completed,
+    performedAt: '2026-10-25T10:00:00.000Z',
+    createdAt: '2026-10-25T10:00:00.000Z',
+    updatedAt: '2026-10-25T10:00:00.000Z',
+  });
+
+  it('fills following empty sets for the same exercise', () => {
+    const sets = [
+      makeSet('set-3', 'ex-a', 3, 0),
+      makeSet('other-set', 'ex-b', 2, 0),
+      makeSet('set-1', 'ex-a', 1, 0),
+      makeSet('set-2', 'ex-a', 2, 0),
+    ];
+
+    expect(carryWeightToFollowingSets(sets, 'set-1', 50, 'updated')).toEqual([
+      { ...sets[3], weightKg: 50, updatedAt: 'updated' },
+      { ...sets[0], weightKg: 50, updatedAt: 'updated' },
+    ]);
+  });
+
+  it('does not overwrite a set with an entered weight or a completed set', () => {
+    const sets = [
+      makeSet('set-1', 'ex-a', 1, 0),
+      makeSet('set-2', 'ex-a', 2, 35),
+      makeSet('set-3', 'ex-a', 3, 0),
+    ];
+    expect(carryWeightToFollowingSets(sets, 'set-1', 50, 'updated')).toEqual([]);
+
+    const completed = [sets[0], makeSet('set-2', 'ex-a', 2, 0, true), sets[2]];
+    expect(carryWeightToFollowingSets(completed, 'set-1', 50, 'updated')).toEqual([]);
   });
 });

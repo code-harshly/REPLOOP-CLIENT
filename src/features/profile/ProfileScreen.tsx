@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
-import { View, Text, ScrollView, Pressable } from 'react-native';
+import { View, Text, ScrollView, Pressable, Modal } from 'react-native';
+import { Image as ExpoImage } from 'expo-image';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '../../theme/tokens';
 import { User, Sex, FitnessGoal, ActivityLevel } from '../../types';
 import { localDb } from '../../db/localDb';
@@ -22,6 +24,14 @@ import { ChevronLeft, ChevronRight, CheckCircle2, Pencil, AlertCircle, Trash2, C
 import { Dialog } from '../../components/ui/Modals';
 import { premiumStatus } from '../../lib/premium';
 import { PremiumSheet } from '../explore/PremiumSheet';
+import { LeaderboardSetupScreen, type LeaderboardSetup } from '../leaderboard/LeaderboardSetupScreen';
+import { saveLeaderboardSetup } from '../leaderboard/leaderboardService';
+import {
+  pickProfilePicture,
+  uploadProfilePicture,
+  saveProfilePictureUrl,
+  removeProfilePicture,
+} from './profilePictureService';
 
 interface ProfileScreenProps {
   onBack: () => void;
@@ -130,7 +140,60 @@ const ProfileOverview: React.FC<{
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
   const [isDeleting, setIsDeleting] = useState(false);
   const [showPremium, setShowPremium] = useState(false);
+  const [showLeaderboardSetup, setShowLeaderboardSetup] = useState(false);
+  const [savingLeaderboardSetup, setSavingLeaderboardSetup] = useState(false);
+  const [leaderboardSetupError, setLeaderboardSetupError] = useState<string | null>(null);
+  const [pictureBusy, setPictureBusy] = useState(false);
+  const [pictureError, setPictureError] = useState<string | null>(null);
   const premium = premiumStatus(user);
+
+  const saveGymSettings = async (setup: LeaderboardSetup) => {
+    if (savingLeaderboardSetup) return;
+    setSavingLeaderboardSetup(true);
+    setLeaderboardSetupError(null);
+    try {
+      await saveLeaderboardSetup(setup);
+      setShowLeaderboardSetup(false);
+    } catch (e) {
+      setLeaderboardSetupError(
+        e instanceof Error ? e.message : 'Could not save leaderboard settings.'
+      );
+    } finally {
+      setSavingLeaderboardSetup(false);
+    }
+  };
+
+  const handleChangePicture = async () => {
+    if (pictureBusy) return;
+    setPictureBusy(true);
+    setPictureError(null);
+    try {
+      const asset = await pickProfilePicture();
+      if (!asset) return;
+      const avatarUrl = await uploadProfilePicture(asset);
+      await saveProfilePictureUrl(avatarUrl);
+      persist({ ...user, avatarUrl, updatedAt: new Date().toISOString() }, 'profile_picture');
+    } catch (e) {
+      setPictureError(e instanceof Error ? e.message : 'Could not update your profile picture.');
+    } finally {
+      setPictureBusy(false);
+    }
+  };
+
+  const handleRemovePicture = async () => {
+    if (pictureBusy) return;
+    setPictureBusy(true);
+    setPictureError(null);
+    try {
+      await saveProfilePictureUrl(null);
+      persist({ ...user, avatarUrl: null, updatedAt: new Date().toISOString() }, 'profile_picture_remove');
+      await removeProfilePicture();
+    } catch (e) {
+      setPictureError(e instanceof Error ? e.message : 'Could not remove your profile picture.');
+    } finally {
+      setPictureBusy(false);
+    }
+  };
 
   const handleDeleteAccount = async () => {
     if (deleteConfirmText.toLowerCase() !== 'delete') return;
@@ -225,7 +288,11 @@ const ProfileOverview: React.FC<{
 
         {/* Identity hero */}
         <Card style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
-          <View
+          <Pressable
+            onPress={() => void handleChangePicture()}
+            disabled={pictureBusy}
+            accessibilityRole="button"
+            accessibilityLabel={user.avatarUrl ? 'Change profile picture' : 'Add profile picture'}
             style={{
               width: 72,
               height: 72,
@@ -235,12 +302,17 @@ const ProfileOverview: React.FC<{
               backgroundColor: tokens.accent,
               borderWidth: 2,
               borderColor: tokens.border,
+              overflow: 'hidden',
             }}
           >
-            <Text style={{ fontWeight: '800', fontSize: 22, color: tokens.onAccent }}>
-              {initialsOf(user.name)}
-            </Text>
-          </View>
+            {user.avatarUrl ? (
+              <ExpoImage source={{ uri: user.avatarUrl }} style={{ width: '100%', height: '100%' }} contentFit="cover" />
+            ) : (
+              <Text style={{ fontWeight: '800', fontSize: 22, color: tokens.onAccent }}>
+                {initialsOf(user.name)}
+              </Text>
+            )}
+          </Pressable>
           <View style={{ flex: 1 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
               <Text style={{ fontSize: 20, fontWeight: '800', letterSpacing: -0.3, color: tokens.textPrimary }}>
@@ -280,6 +352,18 @@ const ProfileOverview: React.FC<{
             <Text style={{ fontSize: 12, marginTop: 2, color: tokens.textSecondary }} numberOfLines={1}>
               {user.email}
             </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 8 }}>
+              <Pressable onPress={() => void handleChangePicture()} disabled={pictureBusy}>
+                <Text style={{ fontSize: 12, fontWeight: '700', color: tokens.accent }}>
+                  {pictureBusy ? 'Saving photo…' : user.avatarUrl ? 'Change photo' : 'Add photo'}
+                </Text>
+              </Pressable>
+              {user.avatarUrl ? (
+                <Pressable onPress={() => void handleRemovePicture()} disabled={pictureBusy}>
+                  <Text style={{ fontSize: 12, fontWeight: '700', color: tokens.destructive }}>Remove</Text>
+                </Pressable>
+              ) : null}
+            </View>
             <View
               style={{
                 alignSelf: 'flex-start',
@@ -298,6 +382,11 @@ const ProfileOverview: React.FC<{
             </View>
           </View>
         </Card>
+        {pictureError ? (
+          <Text accessibilityRole="alert" style={{ fontSize: 12, color: tokens.destructive }}>
+            {pictureError}
+          </Text>
+        ) : null}
 
         {/* Display name */}
         <Card style={{ gap: SPACING.elementGap }}>
@@ -450,6 +539,30 @@ const ProfileOverview: React.FC<{
           />
         </Card>
 
+        {/* Leaderboard gym */}
+        <Card style={{ gap: SPACING.elementGap }}>
+          <SectionHeader
+            title="Leaderboard Gym"
+            subtitle="Choose the gym group used for your leaderboard ranking."
+          />
+          <Text style={{ fontSize: 14, fontWeight: '700', color: user.leaderboardGymId ? tokens.textPrimary : tokens.textDisabled }}>
+            {user.leaderboardGymId
+              ? `${user.leaderboardGymName || 'Selected gym'}${user.leaderboardGymCity ? ` · ${user.leaderboardGymCity}` : ''}`
+              : 'No gym selected'}
+          </Text>
+          <Button
+            size="sm"
+            variant="secondary"
+            fullWidth
+            onPress={() => {
+              setLeaderboardSetupError(null);
+              setShowLeaderboardSetup(true);
+            }}
+          >
+            {user.leaderboardGymId ? 'Change gym' : 'Choose a gym'}
+          </Button>
+        </Card>
+
         {/* Weight unit */}
         <Card style={{ gap: SPACING.elementGap }}>
           <SectionHeader title="Weight Display Unit" subtitle="Applies to every analysis screen" />
@@ -509,6 +622,31 @@ const ProfileOverview: React.FC<{
       </Dialog>
 
       <PremiumSheet isOpen={showPremium} onClose={() => setShowPremium(false)} />
+      <Modal
+        visible={showLeaderboardSetup}
+        animationType="slide"
+        onRequestClose={() => {
+          if (!savingLeaderboardSetup) setShowLeaderboardSetup(false);
+        }}
+      >
+        <SafeAreaView style={{ flex: 1, backgroundColor: tokens.bg }} edges={['top', 'bottom', 'left', 'right']}>
+          <LeaderboardSetupScreen
+            initialSetup={{
+              cohort: 'gym',
+              gymId: user.leaderboardGymId ?? null,
+              gymName: user.leaderboardGymName ?? '',
+              gymCity: user.leaderboardGymCity ?? '',
+              optIn: user.leaderboardOptIn ?? false,
+            }}
+            submitError={leaderboardSetupError}
+            isSaving={savingLeaderboardSetup}
+            onBack={() => {
+              if (!savingLeaderboardSetup) setShowLeaderboardSetup(false);
+            }}
+            onComplete={(setup) => void saveGymSettings(setup)}
+          />
+        </SafeAreaView>
+      </Modal>
     </Screen>
   );
 };

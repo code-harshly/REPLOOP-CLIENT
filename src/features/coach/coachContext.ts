@@ -1,4 +1,5 @@
 import { EXERCISE_LIBRARY } from '../../data/exercises';
+import { calculateAge } from '../../lib/calc';
 import type {
   BodyMeasurement,
   DietProfile,
@@ -24,7 +25,6 @@ type ContextFocus = 'nutrition' | 'workout' | 'all';
 
 const NUTRITION_QUESTION = /\b(food|meal|eat|eaten|diet|calorie|calories|kcal|snack|nutrition|weight|gain|lose|loss)\b/i;
 const WORKOUT_QUESTION = /\b(workout|exercise|lift|bench|squat|deadlift|press|reps?|sets?|strength|training|routine|program)\b/i;
-const DAY_MS = 24 * 60 * 60 * 1000;
 const SNACK_ENTRY_LIMIT_PER_DAY = 4;
 
 function getFocus(question: string): ContextFocus {
@@ -41,9 +41,10 @@ function getFocus(question: string): ContextFocus {
 }
 
 function daysBefore(date: string, days: number): string {
-  const value = new Date(`${date}T00:00:00.000Z`);
-  value.setUTCDate(value.getUTCDate() - days);
-  return value.toISOString().slice(0, 10);
+  const [year, month, day] = date.split('-').map(Number);
+  const value = new Date(year, (month || 1) - 1, day || 1);
+  value.setDate(value.getDate() - days);
+  return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}`;
 }
 
 function round(value: number, places = 0): number {
@@ -212,7 +213,7 @@ export function buildCoachContext(
           heightCm: user.heightCm,
           weightKg: user.weightKg,
           sex: user.sex,
-          ...(user.dob ? { age: Math.floor((Date.now() - new Date(user.dob).getTime()) / (365.25 * DAY_MS)) } : {}),
+          ...(user.dob ? { age: calculateAge(user.dob) } : {}),
           ...(user.fitnessGoal ? { fitnessGoal: user.fitnessGoal } : {}),
           ...(user.fitnessLevel ? { fitnessLevel: user.fitnessLevel } : {}),
         }

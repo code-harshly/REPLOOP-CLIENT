@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { View, Text, ScrollView, Pressable, TextInput, Dimensions } from 'react-native';
+import { View, Text, ScrollView, Pressable, TextInput, Dimensions, StyleSheet } from 'react-native';
 import { useTheme } from '../../theme/tokens';
 import { Button } from '../../components/ui/BasicComponents';
 import { BottomSheet } from '../../components/ui/Modals';
@@ -14,6 +14,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Shuffle,
 } from 'lucide-react-native';
 
 interface MotivationQuotesModalProps {
@@ -81,68 +82,88 @@ export const MotivationQuotesModal: React.FC<MotivationQuotesModalProps> = ({
   };
 
   return (
-    <BottomSheet isOpen={isOpen} onClose={onClose} title="Motivational Quotes" size="lg" scroll={false}>
-          <ScrollView className="flex-1" showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+    <BottomSheet
+      isOpen={isOpen}
+      onClose={onClose}
+      title="Motivational Quotes"
+      subtitle="Your daily mindset, in one place"
+      size="lg"
+      scroll={false}
+    >
+          <ScrollView
+            style={styles.scroll}
+            contentContainerStyle={styles.scrollContent}
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+          >
             {/* Current Preview — tap anywhere to shuffle */}
             {/* Array style, not style={({ pressed }) => ...}: NativeWind drops
                 a function-form style on any element that also has a className,
                 which would strip both the fill and the className padding. */}
             <Pressable
               onPress={onNextQuote}
-              className="p-4 rounded-2xl border mb-6"
-              onPressIn={() => setIsPressed(true)}
-              onPressOut={() => setIsPressed(false)}
               style={[
+                styles.quoteHero,
                 { backgroundColor: tokens.surfaceElevated, borderColor: tokens.border },
                 { opacity: isPressed ? 0.75 : 1 },
               ]}
+              onPressIn={() => setIsPressed(true)}
+              onPressOut={() => setIsPressed(false)}
             >
-              <View className="flex-row items-center gap-1.5 mb-2">
-                <Quote size={12} color={tokens.accent} />
-                <Text className="text-[10px] font-bold uppercase tracking-wider" style={{ color: tokens.accent }}>Live Preview</Text>
+              <View style={styles.heroTopRow}>
+                <View style={[styles.heroIcon, { backgroundColor: tokens.accent }]}>
+                  <Quote size={16} color={tokens.onAccent} fill={tokens.onAccent} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.eyebrow, { color: tokens.textSecondary }]}>TODAY&apos;S MOTIVATION</Text>
+                  <Text style={[styles.heroHint, { color: tokens.textDisabled }]}>Tap the card for another thought</Text>
+                </View>
+                <View style={[styles.shuffleChip, { borderColor: tokens.border, backgroundColor: tokens.surface }]}>
+                  <Shuffle size={13} color={tokens.textPrimary} />
+                </View>
               </View>
-              <Text className="text-sm font-medium italic" style={{ color: tokens.textPrimary }}>"{preview.text}"</Text>
+              <Text style={[styles.heroQuote, { color: tokens.textPrimary }]}>"{preview.text}"</Text>
               {preview.author ? (
-                <Text className="text-[11px] mt-1 text-right" style={{ color: tokens.textSecondary }}>— {preview.author}</Text>
+                <Text style={[styles.heroAuthor, { color: tokens.textSecondary }]}>— {preview.author}</Text>
               ) : null}
-              <Text className="text-[10px] mt-2 text-center" style={{ color: tokens.textDisabled }}>Tap to shuffle</Text>
             </Pressable>
 
             {/* Custom Quotes List */}
-            <View className="gap-4 mb-6">
-              <Text className="text-[10px] font-bold uppercase tracking-wider" style={{ color: tokens.textSecondary }}>Custom Library</Text>
+            <View style={styles.section}>
+              <View style={styles.sectionHeader}>
+                <Text style={[styles.eyebrow, { color: tokens.textSecondary }]}>CUSTOM LIBRARY</Text>
+                <Text style={[styles.sectionMeta, { color: tokens.textDisabled }]}>{customQuotes.length} saved</Text>
+              </View>
 
-              <View className="flex-row gap-2">
+              <View style={styles.quoteInputRow}>
                 <TextInput
-                  className="flex-1 h-10 px-4 rounded-xl border text-xs"
+                  style={[styles.quoteInput, { backgroundColor: tokens.surfaceElevated, borderColor: tokens.border, color: tokens.textPrimary }]}
                   placeholder="New quote..."
                   placeholderTextColor={tokens.textDisabled}
                   value={newQuoteInput}
                   onChangeText={setNewQuoteInput}
-                  style={{ backgroundColor: tokens.surfaceElevated, borderColor: tokens.border, color: tokens.textPrimary }}
                 />
                 <Pressable
                   onPress={handleAddQuote}
                   disabled={!newQuoteInput.trim()}
-                  className="h-10 px-4 rounded-xl items-center justify-center"
-                  style={{ backgroundColor: tokens.accent, opacity: newQuoteInput.trim() ? 1 : 0.5 }}
+                  accessibilityLabel="Add custom quote"
+                  style={[styles.addQuoteButton, { backgroundColor: tokens.accent, opacity: newQuoteInput.trim() ? 1 : 0.5 }]}
                 >
-                  <Plus size={18} color="white" />
+                  <Plus size={18} color={tokens.onAccent} />
                 </Pressable>
               </View>
 
-              <View className="gap-2 pb-2">
+              <View style={styles.customQuoteList}>
                 {customQuotes.map((q, idx) => {
                   const isCurrent = currentQuote === q;
                   return (
                     <View
                       key={idx}
-                      className="p-3.5 rounded-xl border flex-row items-center justify-between gap-3"
-                      style={{
+                      style={[styles.customQuoteRow, {
                         backgroundColor: isCurrent ? tokens.surface : tokens.surfaceElevated,
                         borderColor: isCurrent ? tokens.accent : tokens.border,
                         borderWidth: isCurrent ? 1.5 : 1,
-                      }}
+                      }]}
                     >
                       <Pressable onPress={() => onSelectCustomQuote(q)} className="flex-1 flex-row gap-2">
                         <Quote size={12} color={isCurrent ? tokens.accent : tokens.textDisabled} />
@@ -159,9 +180,9 @@ export const MotivationQuotesModal: React.FC<MotivationQuotesModalProps> = ({
 
             {/* Quote Library — premium packs as swipeable cards (left/right).
                 Each pack is one card = a bundle of many quotes. */}
-            <View className="gap-3 mb-2">
-              <View className="flex-row items-center justify-between">
-                <Text className="text-[10px] font-bold uppercase tracking-wider" style={{ color: tokens.textSecondary }}>
+            <View style={[styles.section, styles.librarySection]}>
+              <View style={styles.sectionHeader}>
+                <Text style={[styles.eyebrow, { color: tokens.textSecondary }]}>
                   Quote Library
                 </Text>
                 {isPremium ? (
@@ -183,7 +204,7 @@ export const MotivationQuotesModal: React.FC<MotivationQuotesModalProps> = ({
                   </View>
                 )}
               </View>
-              <Text className="text-[11px]" style={{ color: tokens.textDisabled }}>
+              <Text style={[styles.libraryHint, { color: tokens.textDisabled }]}>
                 Swipe left or right to browse the packs.
               </Text>
 
@@ -193,7 +214,7 @@ export const MotivationQuotesModal: React.FC<MotivationQuotesModalProps> = ({
                 decelerationRate="fast"
                 snapToInterval={CARD_WIDTH + CARD_GAP}
                 snapToAlignment="start"
-                contentContainerStyle={{ gap: CARD_GAP, paddingRight: 4 }}
+                contentContainerStyle={{ gap: CARD_GAP, paddingRight: 8 }}
                 onMomentumScrollEnd={(e) => {
                   const x = e.nativeEvent.contentOffset.x;
                   setPackPage(Math.round(x / (CARD_WIDTH + CARD_GAP)));
@@ -266,7 +287,8 @@ export const MotivationQuotesModal: React.FC<MotivationQuotesModalProps> = ({
                               ((quoteIndexByPack[pack.id] ?? 0) % pack.quotes.length +
                                 pack.quotes.length) %
                               pack.quotes.length;
-                            const q = pack.quotes[qi];
+                            const q = pack.quotes[qi] ?? pack.quotes[0];
+                            if (!q) return null;
                             const isCurrent = currentQuote === q.text;
                             const step = (dir: 1 | -1) =>
                               setQuoteIndexByPack((prev) => ({
@@ -277,7 +299,7 @@ export const MotivationQuotesModal: React.FC<MotivationQuotesModalProps> = ({
                                   pack.quotes.length,
                               }));
                             return (
-                              <>
+                              <View style={styles.packQuoteBody}>
                                 <Pressable
                                   onPress={() => onFeaturePackQuote(q.text)}
                                   accessibilityLabel={`Feature quote ${qi + 1} of ${pack.quotes.length} from ${pack.name}`}
@@ -330,7 +352,7 @@ export const MotivationQuotesModal: React.FC<MotivationQuotesModalProps> = ({
                                     Pack is off — toggle it on to include these quotes in your rotation.
                                   </Text>
                                 )}
-                              </>
+                              </View>
                             );
                           })()}
                         </View>
@@ -390,9 +412,34 @@ export const MotivationQuotesModal: React.FC<MotivationQuotesModalProps> = ({
             </View>
           </ScrollView>
 
-          <View className="pt-4">
+          <View style={[styles.footer, { borderTopColor: tokens.border, backgroundColor: tokens.surface }]}>
             <Button onPress={onClose} fullWidth>Done</Button>
           </View>
      </BottomSheet>
   );
 };
+
+const styles = StyleSheet.create({
+  scroll: { flex: 1 },
+  scrollContent: { padding: 16, paddingBottom: 24 },
+  quoteHero: { padding: 18, borderRadius: 24, borderWidth: 1, marginBottom: 24 },
+  heroTopRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 18 },
+  heroIcon: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
+  eyebrow: { fontSize: 10, fontWeight: '800', letterSpacing: 1.15 },
+  heroHint: { fontSize: 11, marginTop: 2 },
+  shuffleChip: { width: 34, height: 34, borderRadius: 17, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  heroQuote: { fontSize: 18, lineHeight: 27, fontWeight: '600', fontStyle: 'italic' },
+  heroAuthor: { fontSize: 12, marginTop: 10, textAlign: 'right', fontWeight: '600' },
+  section: { marginBottom: 26 },
+  sectionHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 },
+  sectionMeta: { fontSize: 11, fontWeight: '600' },
+  quoteInputRow: { flexDirection: 'row', gap: 8 },
+  quoteInput: { flex: 1, height: 44, paddingHorizontal: 14, borderRadius: 14, borderWidth: 1, fontSize: 13 },
+  addQuoteButton: { width: 44, height: 44, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
+  customQuoteList: { gap: 8, marginTop: 12 },
+  customQuoteRow: { padding: 14, borderRadius: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+  librarySection: { marginBottom: 4 },
+  libraryHint: { fontSize: 11, marginBottom: 12 },
+  packQuoteBody: { gap: 8 },
+  footer: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 16, borderTopWidth: 1 },
+});

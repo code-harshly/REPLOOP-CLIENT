@@ -1,16 +1,50 @@
 import React from 'react';
-import { View, StyleSheet } from 'react-native';
+import { Image } from 'expo-image';
+import { View, StyleSheet, ImageStyle, StyleProp, ViewStyle } from 'react-native';
 import Svg, { Line, Rect, Circle, Path } from 'react-native-svg';
 import { useTheme } from '../../theme/tokens';
+import type { Exercise } from '../../types';
 
 interface ExerciseThumbnailProps {
   name: string;
+  images?: Exercise['images'];
   size?: number;
+  style?: StyleProp<ViewStyle>;
+  imageStyle?: StyleProp<ImageStyle>;
 }
 
-/** The pictogram is chosen from the exercise name; `category` is not needed. */
-export const ExerciseThumbnail = React.memo(({ name, size = 40 }: ExerciseThumbnailProps) => {
+const REPDB_IMAGE_BASE = 'https://exercise-dataset.com/';
+
+/** Uses the RepDB illustration when available, with the pictogram as fallback. */
+export const ExerciseThumbnail = React.memo(({ name, images, size = 40, style, imageStyle }: ExerciseThumbnailProps) => {
   const { tokens } = useTheme();
+  const [imageFailed, setImageFailed] = React.useState(false);
+  const imagePath = images?.main ?? images?.start ?? images?.peak;
+  const imageUri = imagePath
+    ? `${REPDB_IMAGE_BASE}${imagePath.replace(/^\/+/, '')}`
+    : null;
+
+  React.useEffect(() => {
+    setImageFailed(false);
+  }, [imageUri]);
+
+  if (imageUri && !imageFailed) {
+    return (
+      <Image
+        source={{ uri: imageUri }}
+        cachePolicy="disk"
+        contentFit="contain"
+        style={[
+          styles.image,
+          { width: size, height: size },
+          imageStyle,
+        ]}
+        onError={() => setImageFailed(true)}
+        accessibilityLabel={`${name} exercise illustration`}
+      />
+    );
+  }
+
   const lower = name.toLowerCase();
 
   const containerStyle = [
@@ -20,6 +54,7 @@ export const ExerciseThumbnail = React.memo(({ name, size = 40 }: ExerciseThumbn
       height: size,
       backgroundColor: tokens.surfaceElevated,
     },
+    style,
   ];
 
   const iconColor = tokens.textPrimary;
@@ -133,6 +168,10 @@ export const ExerciseThumbnail = React.memo(({ name, size = 40 }: ExerciseThumbn
 });
 
 const styles = StyleSheet.create({
+  image: {
+    borderRadius: 12,
+    backgroundColor: '#FFFFFF',
+  },
   container: {
     alignItems: 'center',
     justifyContent: 'center',

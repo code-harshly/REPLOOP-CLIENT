@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, ScrollView } from 'react-native';
+import { Alert, Linking, Pressable, View, Text, ScrollView } from 'react-native';
 import { useTheme } from '../../theme/tokens';
 import { ThemeMode } from '../../types';
 import { localDb } from '../../db/localDb';
@@ -31,6 +31,7 @@ import {
   ShieldAlert,
   ScrollText,
   AlertTriangle,
+  ExternalLink,
 } from 'lucide-react-native';
 
 interface SettingsScreenProps {
@@ -364,6 +365,28 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             onPress={() => setShowLegalModal('terms')}
             borderBottom={false}
           />
+          <Pressable
+            accessibilityRole="link"
+            accessibilityLabel="Exercise data by RepDB, opens repdb.co"
+            onPress={() => {
+              void Linking.openURL('https://repdb.co').catch(() => {
+                Alert.alert('Could not open link', 'Visit https://repdb.co to learn about RepDB exercise data.');
+              });
+            }}
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              paddingVertical: 12,
+              borderTopWidth: 1,
+              borderTopColor: tokens.border,
+            }}
+          >
+            <Text style={{ color: tokens.textSecondary, fontSize: 12 }}>
+              Exercise data by RepDB (repdb.co)
+            </Text>
+            <ExternalLink size={14} color={tokens.textSecondary} />
+          </Pressable>
         </Card>
 
         {/* Sign out */}

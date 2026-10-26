@@ -1,6 +1,7 @@
 import { Exercise } from '../types';
+import REPDB_EXERCISES from './repdbExercises.json';
 
-export const EXERCISE_LIBRARY: Exercise[] = [
+const EXISTING_EXERCISE_LIBRARY: Exercise[] = [
   // CHEST
   { id: 'ex_bb_bench', slug: 'barbell-bench-press', name: 'Bench Press (Barbell)', primaryMuscle: 'Chest', secondaryMuscles: ['Triceps', 'Front Delts'], equipment: 'Barbell', category: 'barbell', libraryVersion: 1 },
   { id: 'ex_db_bench', slug: 'dumbbell-bench-press', name: 'Dumbbell Bench Press', primaryMuscle: 'Chest', secondaryMuscles: ['Triceps', 'Front Delts'], equipment: 'Dumbbell', category: 'dumbbell', libraryVersion: 1 },
@@ -166,3 +167,169 @@ export const EXERCISE_LIBRARY: Exercise[] = [
   { id: 'ex_dead_bug', slug: 'dead-bug', name: 'Dead Bug', primaryMuscle: 'Core', secondaryMuscles: [], equipment: 'Bodyweight', category: 'bodyweight', libraryVersion: 1 },
   { id: 'ex_side_plank', slug: 'side-plank', name: 'Side Plank', primaryMuscle: 'Core', secondaryMuscles: ['Obliques', 'Shoulders'], equipment: 'Bodyweight', category: 'bodyweight', libraryVersion: 1 },
 ];
+
+interface RepDBExerciseRecord {
+  sourceId: string;
+  legacyId: string | null;
+  name: string;
+  description: string;
+  bodyPart: string;
+  primaryMuscles: string[];
+  secondaryMuscles: string[];
+  equipment: string | null;
+  isBodyweight: boolean;
+  category: string;
+  difficulty: string;
+  instructions: string[];
+  tips: string[];
+  met: number | null;
+  imageMain?: string | null;
+  imageStart?: string | null;
+  imagePeak?: string | null;
+}
+
+const repdbRecords = REPDB_EXERCISES as RepDBExerciseRecord[];
+
+const legacyRepdbAliases: Record<string, string> = {
+  'bench-press': 'ex_bb_bench',
+  'incline-db-press': 'ex_incline_db_bench',
+  'machine-chest-fly': 'ex_pec_deck',
+  'barbell-row': 'ex_bb_bent_row',
+  'back-extension': 'ex_hyperextensions',
+  'plate-loaded-lateral-raise': 'ex_machine_lateral_raise',
+  'rear-delt-fly': 'ex_db_rear_delt_fly',
+  'front-squat': 'ex_front_squat',
+  'hack-squat': 'ex_hack_squat',
+  'walking-lunge': 'ex_walking_lunges',
+  'leg-extension': 'ex_leg_extension',
+  'leg-curl': 'ex_lying_leg_curl',
+  'seated-leg-curl': 'ex_seated_leg_curl',
+  'skull-crusher': 'ex_skull_crushers',
+  'cable-overhead-tricep-extension': 'ex_overhead_cable_tricep_ext',
+  'barbell-curl': 'ex_bb_bicep_curl',
+  'ez-bar-curl': 'ex_ez_bar_curl',
+  'preacher-curl': 'ex_preacher_curl',
+  'cable-curl': 'ex_cable_bicep_curl',
+  plank: 'ex_plank',
+  'cable-crunch': 'ex_cable_crunch',
+  'cable-pallof-press': 'ex_pallof_press',
+  'hip-abduction': 'ex_hip_abduction_machine',
+  'reverse-curl': 'ex_reverse_curl',
+};
+
+const exercisesWithLegacyMatches = repdbRecords.map((record) => ({
+  ...record,
+  legacyId: record.legacyId ?? legacyRepdbAliases[record.sourceId] ?? null,
+}));
+
+const muscleLabels: Record<string, string> = {
+  pectoralis_major: 'Chest',
+  pectoralis_minor: 'Chest',
+  latissimus_dorsi: 'Back',
+  trapezius: 'Back',
+  erector_spinae: 'Back',
+  deltoid_anterior: 'Shoulders',
+  deltoid_lateral: 'Shoulders',
+  deltoid_posterior: 'Shoulders',
+  biceps_brachii: 'Biceps',
+  brachialis: 'Biceps',
+  triceps_brachii: 'Triceps',
+  quadriceps: 'Quads',
+  rectus_femoris: 'Quads',
+  vastus_lateralis: 'Quads',
+  vastus_medialis: 'Quads',
+  hamstrings: 'Hamstrings',
+  biceps_femoris: 'Hamstrings',
+  semitendinosus: 'Hamstrings',
+  semimembranosus: 'Hamstrings',
+  gluteus_maximus: 'Glutes',
+  gluteus_medius: 'Glutes',
+  gluteus_minimus: 'Glutes',
+  gastrocnemius: 'Calves',
+  soleus: 'Calves',
+  rectus_abdominis: 'Core',
+  obliques: 'Core',
+  transverse_abdominis: 'Core',
+  hip_flexors: 'Core',
+  forearms: 'Forearms',
+  brachioradialis: 'Forearms',
+};
+
+function toMuscleLabel(muscle: string): string {
+  const normalized = muscle.toLowerCase().replace(/-/g, '_').trim();
+  return muscleLabels[normalized] ??
+    normalized.split('_').map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
+}
+
+function toEquipmentLabel(equipment: string | null, isBodyweight: boolean): string {
+  if (!equipment) return isBodyweight ? 'Bodyweight' : 'Other';
+  return equipment
+    .replace(/[-_]/g, ' ')
+    .split(' ')
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(' ');
+}
+
+function toExerciseCategory(equipment: string): Exercise['category'] {
+  const normalized = equipment.toLowerCase();
+  if (normalized === 'barbell') return 'barbell';
+  if (normalized === 'dumbbell') return 'dumbbell';
+  if (normalized === 'machine') return 'machine';
+  if (normalized === 'cable') return 'cable';
+  if (normalized === 'bodyweight') return 'bodyweight';
+  return 'other';
+}
+
+function repdbDetails(record: RepDBExerciseRecord): Pick<
+  Exercise,
+  'repdbId' | 'description' | 'difficulty' | 'instructions' | 'tips' | 'met' | 'images'
+> {
+  return {
+    repdbId: record.sourceId,
+    description: record.description,
+    difficulty: record.difficulty,
+    instructions: record.instructions,
+    tips: record.tips,
+    met: record.met,
+    images: {
+      ...(record.imageMain ? { main: record.imageMain } : {}),
+      ...(record.imageStart ? { start: record.imageStart } : {}),
+      ...(record.imagePeak ? { peak: record.imagePeak } : {}),
+    },
+  };
+}
+
+const detailsByLegacyId = new Map(
+  exercisesWithLegacyMatches
+    .filter((record) => record.legacyId)
+    .map((record) => [record.legacyId!, repdbDetails(record)])
+);
+
+const legacyExercises = EXISTING_EXERCISE_LIBRARY.map((exercise) => ({
+  ...exercise,
+  ...(detailsByLegacyId.get(exercise.id) ?? {}),
+}));
+
+const repdbExercises: Exercise[] = exercisesWithLegacyMatches
+  .filter((record) => !record.legacyId)
+  .map((record) => {
+    const equipment = toEquipmentLabel(record.equipment, record.isBodyweight);
+    const primaryMuscle = record.primaryMuscles[0]
+      ? toMuscleLabel(record.primaryMuscles[0])
+      : toMuscleLabel(record.bodyPart);
+    return {
+      id: `repdb_${record.sourceId}`,
+      slug: record.sourceId,
+      name: record.name,
+      primaryMuscle,
+      secondaryMuscles: record.secondaryMuscles
+        .map(toMuscleLabel)
+        .filter((muscle) => muscle !== primaryMuscle),
+      equipment,
+      category: toExerciseCategory(equipment),
+      libraryVersion: 2,
+      ...repdbDetails(record),
+    };
+  });
+
+export const EXERCISE_LIBRARY: Exercise[] = [...legacyExercises, ...repdbExercises];

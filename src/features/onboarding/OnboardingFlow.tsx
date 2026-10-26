@@ -6,6 +6,7 @@ import { calculateAge, calculateDietTargets } from '../../lib/calc';
 import { FitnessLevelScreen } from './FitnessLevelScreen';
 import { BodyMetricsScreen, type BodyMetricsResult } from './BodyMetricsScreen';
 import { ReviewScreen, type ReviewSummary } from './ReviewScreen';
+import { LeaderboardSetupScreen, type LeaderboardSetup } from '../leaderboard/LeaderboardSetupScreen';
 import {
   loadOnboardingDraft,
   saveOnboardingDraft,
@@ -23,7 +24,7 @@ interface Props {
   onDone: () => void;
 }
 
-const STEP_COUNT = 3;
+const STEP_COUNT = 4;
 
 const cmToFtIn = (cm: number): string => {
   const totalIn = Math.round(cm / 2.54);
@@ -43,13 +44,13 @@ const STARTER_PLAN: Record<FitnessLevel, string> = {
 };
 
 /**
- * One-time post-signup flow: Screen 1 (fitness level) → Screen 2
- * (metrics + goal + activity) → Screen 3 (plan review + submit).
+ * One-time post-signup flow: fitness level → metrics → plan review →
+ * leaderboard cohort and privacy preferences.
  * Bundles and submits via onboardingService — same payload as before.
  */
 export const OnboardingFlow: React.FC<Props> = ({ isOpen, onDone }) => {
   const { tokens } = useTheme();
-  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const [fitnessLevel, setFitnessLevel] = useState<FitnessLevel | null>(null);
   const [metrics, setMetrics] = useState<BodyMetricsResult | null>(null);
   const [metricsTouched, setMetricsTouched] = useState({ height: false, weight: false });
@@ -64,7 +65,15 @@ export const OnboardingFlow: React.FC<Props> = ({ isOpen, onDone }) => {
   const slide = useRef(new Animated.Value(0)).current;
   const fade = useRef(new Animated.Value(1)).current;
 
-  const goToStep = (next: 1 | 2 | 3) => {
+  const [leaderboardSetup, setLeaderboardSetup] = useState<LeaderboardSetup>({
+    cohort: 'home',
+    gymId: null,
+    gymName: '',
+    gymCity: '',
+    optIn: false,
+  });
+
+  const goToStep = (next: 1 | 2 | 3 | 4) => {
     setStep(next);
     Animated.timing(progress, { toValue: next / STEP_COUNT, duration: 300, useNativeDriver: false }).start();
     slide.setValue(24);
@@ -82,6 +91,13 @@ export const OnboardingFlow: React.FC<Props> = ({ isOpen, onDone }) => {
       setMetricsTouched({ height: false, weight: false });
       setSubmitting(false);
       setSubmitError(null);
+      setLeaderboardSetup({
+        cohort: 'home',
+        gymId: null,
+        gymName: '',
+        gymCity: '',
+        optIn: false,
+      });
       progress.setValue(1 / STEP_COUNT);
       const uid = localDb.getUser()?.id ?? null;
       void loadOnboardingDraft(uid).then((d) => {
@@ -90,6 +106,13 @@ export const OnboardingFlow: React.FC<Props> = ({ isOpen, onDone }) => {
         } else if (user?.fitnessLevel) {
           setFitnessLevel(user.fitnessLevel);
         }
+        setLeaderboardSetup({
+          cohort: d.leaderboardCohort ?? 'home',
+          gymId: d.leaderboardGymId ?? null,
+          gymName: d.leaderboardGymName ?? '',
+          gymCity: d.leaderboardGymCity ?? '',
+          optIn: d.leaderboardOptIn ?? false,
+        });
         if (
           d.heightCm != null &&
           d.weightKg != null &&
@@ -130,10 +153,31 @@ export const OnboardingFlow: React.FC<Props> = ({ isOpen, onDone }) => {
     goToStep(3);
   };
 
-  const handleSubmit = async () => {
+  const handleSubmit = () => {
+    if (!fitnessLevel || !metrics) return;
+    goToStep(4);
+  };
+
+  const handleCompleteSetup = async (setup: LeaderboardSetup) => {
     if (!fitnessLevel || !metrics || submitting) return;
     setSubmitting(true);
     setSubmitError(null);
+    setLeaderboardSetup(setup);
+    void saveOnboardingDraft({
+      fitnessLevel,
+      heightCm: metrics.heightCm,
+      weightKg: metrics.weightKg,
+      heightUnit: metrics.heightUnit,
+      weightUnit: metrics.weightUnit,
+      primaryGoal: metrics.primaryGoal,
+      activityLevel: metrics.activityLevel,
+      age,
+      leaderboardCohort: setup.cohort,
+      leaderboardGymId: setup.gymId,
+      leaderboardGymName: setup.gymName,
+      leaderboardGymCity: setup.gymCity,
+      leaderboardOptIn: setup.optIn,
+    }, localDb.getUser()?.id ?? null);
     try {
       await submitOnboarding({
         fitnessLevel,
@@ -144,6 +188,11 @@ export const OnboardingFlow: React.FC<Props> = ({ isOpen, onDone }) => {
         primaryGoal: metrics.primaryGoal,
         activityLevel: metrics.activityLevel,
         age,
+        leaderboardCohort: setup.cohort,
+        leaderboardGymId: setup.gymId,
+        leaderboardGymName: setup.gymName,
+        leaderboardGymCity: setup.gymCity,
+        leaderboardOptIn: setup.optIn,
       });
     } catch (e) {
       setSubmitError(e instanceof Error && e.message ? e.message : 'Could not save your profile. Check your connection and try again.');
@@ -246,17 +295,46 @@ export const OnboardingFlow: React.FC<Props> = ({ isOpen, onDone }) => {
                 onTouchChange={setMetricsTouched}
               />
             )
-          ) : (
+          ) : step === 3 ? (
             summary && (
               <ReviewScreen
                 summary={summary}
                 onEdit={goToStep}
                 onBack={() => goToStep(2)}
                 onComplete={handleSubmit}
+                continueLabel="Continue"
                 submitting={submitting}
                 submitError={submitError}
               />
             )
+          ) : (
+            <LeaderboardSetupScreen
+              initialSetup={leaderboardSetup}
+              submitError={submitError}
+              isSaving={submitting}
+              onSetupChange={(setup) => {
+                setLeaderboardSetup(setup);
+                if (fitnessLevel && metrics) {
+                  void saveOnboardingDraft({
+                    fitnessLevel,
+                    heightCm: metrics.heightCm,
+                    weightKg: metrics.weightKg,
+                    heightUnit: metrics.heightUnit,
+                    weightUnit: metrics.weightUnit,
+                    primaryGoal: metrics.primaryGoal,
+                    activityLevel: metrics.activityLevel,
+                    age,
+                    leaderboardCohort: setup.cohort,
+                    leaderboardGymId: setup.gymId,
+                    leaderboardGymName: setup.gymName,
+                    leaderboardGymCity: setup.gymCity,
+                    leaderboardOptIn: setup.optIn,
+                  }, localDb.getUser()?.id ?? null);
+                }
+              }}
+              onBack={() => goToStep(3)}
+              onComplete={(setup) => void handleCompleteSetup(setup)}
+            />
           )}
         </Animated.View>
       </View>

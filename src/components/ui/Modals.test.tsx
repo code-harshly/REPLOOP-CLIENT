@@ -5,7 +5,7 @@ import { safeStorage } from '../../storage/storageAdapter';
 import { ThemeProvider, DARK_THEME, LIGHT_THEME } from '../../theme/tokens';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { Dimensions, Keyboard } from 'react-native';
+import { Dimensions, KeyboardAvoidingView, Platform, ScrollView, Text } from 'react-native';
 import { AnchoredMenu, BottomSheet, Dialog } from './Modals';
 
 /**
@@ -212,21 +212,6 @@ describe('backdrop style definition', () => {
 });
 
 describe('BottomSheet keyboard avoidance', () => {
-  const listeners: Record<string, (event?: unknown) => void> = {};
-  let spy: jest.SpyInstance;
-
-  beforeEach(() => {
-    for (const k of Object.keys(listeners)) delete listeners[k];
-    spy = jest.spyOn(Keyboard, 'addListener').mockImplementation(((event: string, cb: (event?: unknown) => void) => {
-      listeners[event] = cb;
-      return { remove: jest.fn() };
-    }) as any);
-  });
-
-  afterEach(() => {
-    spy.mockRestore();
-  });
-
   const sheetHeightOf = (tree: any): number => {
     const container = hostNodes(tree.toJSON()).find(
       (n) => flat(n.props?.style).borderTopLeftRadius === 24
@@ -234,56 +219,42 @@ describe('BottomSheet keyboard avoidance', () => {
     return flat(container.props.style).height;
   };
 
-  const fireKeyboard = (height: number) => {
-    const showKey = Object.keys(listeners).find((k) => k.toLowerCase().includes('show'));
-    const hideKey = Object.keys(listeners).find((k) => k.toLowerCase().includes('hide'));
-    expect(showKey).toBeTruthy();
-    expect(hideKey).toBeTruthy();
-    act(() => {
-      if (height > 0) listeners[showKey!]({ endCoordinates: { height } });
-      else listeners[hideKey!]();
-    });
+  const sheetBottomOffsetOf = (tree: any): number => {
+    const container = hostNodes(tree.toJSON()).find(
+      (n) => flat(n.props?.style).borderTopLeftRadius === 24
+    );
+    return flat(container.props.style).marginBottom;
   };
 
-  it('shrinks the sheet while the keyboard is open so inputs stay visible', async () => {
+  it('uses platform keyboard avoidance and keeps the header fixed above its scroll body', async () => {
     const tree = await render(
       <BottomSheet isOpen onClose={() => {}} title="Search">
-        <></>
+        <Text>Scrollable content</Text>
       </BottomSheet>
     );
-    const full = sheetHeightOf(tree);
-    expect(full).toBeGreaterThan(320);
-
-    fireKeyboard(300);
-    expect(sheetHeightOf(tree)).toBe(full - 300);
-
+    const avoidingView = tree.root.findByType(KeyboardAvoidingView);
+    expect(avoidingView.props.behavior).toBe(Platform.OS === 'ios' ? 'padding' : 'height');
+    expect(tree.root.findByProps({ testID: 'bottom-sheet-keyboard-host' })).toBeTruthy();
+    expect(tree.root.findByType(ScrollView).props.automaticallyAdjustKeyboardInsets).toBe(true);
+    expect(tree.root.findByType(ScrollView).props.keyboardShouldPersistTaps).toBe('handled');
+    expect(tree.root.findAllByProps({ accessibilityLabel: 'Close' })).not.toHaveLength(0);
     act(() => tree.unmount());
   });
 
-  it('restores full height when the keyboard closes', async () => {
+  it('shrinks the sheet to the available area without moving its header off-screen', async () => {
     const tree = await render(
-      <BottomSheet isOpen onClose={() => {}} title="Search">
+      <BottomSheet isOpen onClose={() => {}} title="Connect">
         <></>
       </BottomSheet>
     );
-    const full = sheetHeightOf(tree);
-    fireKeyboard(300);
-    expect(sheetHeightOf(tree)).toBeLessThan(full);
-    fireKeyboard(0);
-    expect(sheetHeightOf(tree)).toBe(full);
+    const host = tree.root.findByProps({ testID: 'bottom-sheet-keyboard-host' });
+    act(() => {
+      host.props.onLayout({ nativeEvent: { layout: { height: 360 } } });
+    });
 
-    act(() => tree.unmount());
-  });
-
-  it('never shrinks below a usable minimum', async () => {
-    const tree = await render(
-      <BottomSheet isOpen onClose={() => {}} title="Search">
-        <></>
-      </BottomSheet>
-    );
-    fireKeyboard(5000);
-    expect(sheetHeightOf(tree)).toBe(320);
-
+    expect(sheetHeightOf(tree)).toBe(360);
+    expect(sheetBottomOffsetOf(tree)).toBe(0);
+    expect(tree.root.findAllByProps({ accessibilityLabel: 'Close' })).not.toHaveLength(0);
     act(() => tree.unmount());
   });
 });

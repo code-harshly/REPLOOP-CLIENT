@@ -5,20 +5,17 @@ import {
   Text,
   Pressable,
   ScrollView,
+  KeyboardAvoidingView,
   StyleSheet,
-  Dimensions,
-  useWindowDimensions,
   DimensionValue,
   Animated,
   PanResponder,
-  Keyboard,
   Platform,
+  useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../theme/tokens';
 import { X } from 'lucide-react-native';
-
-const { height: SCREEN_HEIGHT } = Dimensions.get('window');
 
 const ENTRY_SPRING = { damping: 28, stiffness: 260, useNativeDriver: true };
 const EXIT_DURATION = 220;
@@ -51,38 +48,19 @@ export const BottomSheet: React.FC<{
 }> = ({ isOpen, onClose, title, subtitle, header, children, size = 'md', maxHeight, compact = false, scroll = true, sideMargin = 0 }) => {
   const { tokens } = useTheme();
   const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
 
   // Height mapping for calibrated sizes
   const heightMap: Record<'sm' | 'md' | 'lg', number> = {
-    sm: Math.round(SCREEN_HEIGHT * 0.45), // Small modals (quick actions, 45%)
-    md: Math.round(SCREEN_HEIGHT * 0.70), // Medium modals (standard, most common, 70%)
-    lg: Math.round(SCREEN_HEIGHT * 0.85), // Large modals (long lists, detailed forms, 85%)
+    sm: Math.round(windowHeight * 0.45), // Small modals (quick actions, 45%)
+    md: Math.round(windowHeight * 0.70), // Medium modals (standard, most common, 70%)
+    lg: Math.round(windowHeight * 0.85), // Large modals (long lists, detailed forms, 85%)
   };
 
   const targetHeight = (maxHeight ?? (compact ? heightMap.sm : heightMap[size])) as number;
-
-  // Keyboard avoidance: a fixed-height sheet would sit behind the keyboard
-  // (search box pushed off-screen, footer covered). Shrink the sheet by the
-  // keyboard height instead — the sheet is bottom-anchored, so content stays
-  // visible above the keyboard on both platforms. Manual shrink (not
-  // KeyboardAvoidingView) avoids double-offsetting.
-  const [keyboardHeight, setKeyboardHeight] = useState(0);
-  useEffect(() => {
-    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
-    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
-    const showSub = Keyboard.addListener(showEvent, (e) => {
-      setKeyboardHeight(e.endCoordinates?.height ?? 0);
-    });
-    const hideSub = Keyboard.addListener(hideEvent, () => setKeyboardHeight(0));
-    return () => {
-      showSub.remove();
-      hideSub.remove();
-    };
-  }, []);
-
-  const MIN_SHEET_HEIGHT = 320;
-  const sheetHeight =
-    keyboardHeight > 0 ? Math.max(MIN_SHEET_HEIGHT, targetHeight - keyboardHeight) : targetHeight;
+  const [availableHeight, setAvailableHeight] = useState(windowHeight);
+  const sheetHeight = Math.max(1, Math.min(targetHeight, availableHeight));
+  const sheetBottomOffset = sideMargin > 0 ? Math.max(insets.bottom, 12) : 0;
 
   // Internal mount state so the exit animation can play before unmounting.
   const [rendered, setRendered] = useState(isOpen);
@@ -178,7 +156,10 @@ export const BottomSheet: React.FC<{
       animationType="none"
       onRequestClose={requestClose}
     >
-      <View style={styles.overlay}>
+      <KeyboardAvoidingView
+        style={styles.overlay}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      >
         <Animated.View
           style={[styles.backdrop, { backgroundColor: tokens.scrim, opacity: backdropOpacity }]}
         >
@@ -188,7 +169,15 @@ export const BottomSheet: React.FC<{
             accessibilityLabel="Close"
           />
         </Animated.View>
-        <Animated.View
+        <View
+          testID="bottom-sheet-keyboard-host"
+          style={styles.keyboardSheetHost}
+          onLayout={(event) => {
+            const height = event.nativeEvent.layout.height;
+            setAvailableHeight((previous) => (previous === height ? previous : height));
+          }}
+        >
+          <Animated.View
             style={[
               styles.bottomSheetContainer,
               {
@@ -196,84 +185,79 @@ export const BottomSheet: React.FC<{
                 borderColor: tokens.border,
                 height: sheetHeight,
                 maxHeight: sheetHeight,
+                marginBottom: sheetBottomOffset,
                 transform: [{ translateY }],
               },
               sideMargin > 0 && {
                 marginHorizontal: sideMargin,
-                marginBottom: Math.max(insets.bottom, 12),
                 borderRadius: 24,
                 borderWidth: 1,
               },
             ]}
-        >
-          <View {...panResponder.panHandlers}>
-            {/* Drag Handle */}
-            <View style={[styles.dragHandle, { backgroundColor: tokens.textDisabled }]} />
-
-            {/* Header */}
-            {header ?? (
-              <View
-                style={[
-                  styles.modalHeader,
-                  { borderBottomColor: tokens.border, borderColor: tokens.border },
-                ]}
-              >
-                <View style={{ flex: 1, paddingRight: 12 }}>
-                  <Text
-                    style={[
-                      styles.modalTitle,
-                      { color: tokens.textPrimary },
-                    ]}
-                    numberOfLines={1}
-                  >
-                    {title || ''}
-                  </Text>
-                  {subtitle ? (
-                    <Text
-                      style={[styles.modalSubtitle, { color: tokens.textSecondary }]}
-                      numberOfLines={1}
-                    >
-                      {subtitle}
-                    </Text>
-                  ) : null}
-                </View>
-                <Pressable
-                  onPress={requestClose}
-                  accessibilityLabel="Close"
-                  style={({ pressed }) => [
-                    styles.closeButton,
-                    {
-                      backgroundColor: tokens.surfaceElevated,
-                      borderColor: tokens.border,
-                      opacity: pressed ? 0.7 : 1,
-                    },
+          >
+            <View {...panResponder.panHandlers}>
+              <View style={[styles.dragHandle, { backgroundColor: tokens.textDisabled }]} />
+              {header ?? (
+                <View
+                  style={[
+                    styles.modalHeader,
+                    { borderBottomColor: tokens.border, borderColor: tokens.border },
                   ]}
                 >
-                  <X size={16} color={tokens.textSecondary} />
-                </Pressable>
+                  <View style={{ flex: 1, paddingRight: 12 }}>
+                    <Text
+                      style={[styles.modalTitle, { color: tokens.textPrimary }]}
+                      numberOfLines={1}
+                    >
+                      {title || ''}
+                    </Text>
+                    {subtitle ? (
+                      <Text
+                        style={[styles.modalSubtitle, { color: tokens.textSecondary }]}
+                        numberOfLines={1}
+                      >
+                        {subtitle}
+                      </Text>
+                    ) : null}
+                  </View>
+                  <Pressable
+                    onPress={requestClose}
+                    accessibilityLabel="Close"
+                    style={({ pressed }) => [
+                      styles.closeButton,
+                      {
+                        backgroundColor: tokens.surfaceElevated,
+                        borderColor: tokens.border,
+                        opacity: pressed ? 0.7 : 1,
+                      },
+                    ]}
+                  >
+                    <X size={16} color={tokens.textSecondary} />
+                  </Pressable>
+                </View>
+              )}
+            </View>
+            {scroll ? (
+              <ScrollView
+                style={styles.modalContent}
+                contentContainerStyle={[
+                  styles.modalContentInner,
+                  { paddingBottom: insets.bottom + 16 },
+                ]}
+                automaticallyAdjustKeyboardInsets
+                keyboardShouldPersistTaps="handled"
+                showsVerticalScrollIndicator={false}
+              >
+                {children}
+              </ScrollView>
+            ) : (
+              <View style={[styles.modalContentPlain, { paddingBottom: insets.bottom }]}>
+                {children}
               </View>
             )}
-          </View>
-
-          {/* Content */}
-          {scroll ? (
-            <ScrollView
-              style={styles.modalContent}
-              contentContainerStyle={[
-                styles.modalContentInner,
-                { paddingBottom: insets.bottom + 16 },
-              ]}
-              showsVerticalScrollIndicator={false}
-            >
-              {children}
-            </ScrollView>
-          ) : (
-            <View style={[styles.modalContentPlain, { paddingBottom: insets.bottom }]}>
-              {children}
-            </View>
-          )}
-        </Animated.View>
-      </View>
+          </Animated.View>
+        </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 };
@@ -543,6 +527,10 @@ export const AnchoredMenu: React.FC<{
 
 const styles = StyleSheet.create({
   overlay: {
+    flex: 1,
+    justifyContent: 'flex-end',
+  },
+  keyboardSheetHost: {
     flex: 1,
     justifyContent: 'flex-end',
   },

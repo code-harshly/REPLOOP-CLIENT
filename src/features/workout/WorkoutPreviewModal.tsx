@@ -4,8 +4,8 @@ import { useTheme } from '../../theme/tokens';
 import { BottomSheet } from '../../components/ui/Modals';
 import { WorkoutTemplate, Exercise } from '../../types';
 import { EXERCISE_LIBRARY } from '../../data/exercises';
-import { MuscleAnatomyIcon } from './MuscleAnatomyIcon';
-import { ExercisePickerModal } from './ExercisePickerModal';
+import { ExercisePickerScreen } from './ExercisePickerScreen';
+import { ExerciseThumbnail } from './ExerciseThumbnail';
 import {
   Play,
   Clock,
@@ -33,6 +33,7 @@ interface MuscleVolumeStatus {
   addedSets: number;
   currentSets: number;
   optimalSets: number;
+  exercise?: Exercise;
 }
 
 const WEEKDAYS = [
@@ -102,24 +103,34 @@ export const WorkoutPreviewModal: React.FC<WorkoutPreviewModalProps> = ({
       ];
     }
 
-    const muscleSetsMap: Record<string, number> = {};
+    const muscleSetsMap: Record<string, { sets: number; exercise: Exercise }> = {};
 
     activeTemplate.exercises.forEach((te) => {
       const ex = EXERCISE_LIBRARY.find((e) => e.id === te.exerciseId);
       if (!ex) return;
       const primary = ex.primaryMuscle;
       const sets = te.plannedSets || 3;
-      muscleSetsMap[primary] = (muscleSetsMap[primary] || 0) + sets;
+      const primaryEntry = muscleSetsMap[primary];
+      muscleSetsMap[primary] = {
+        sets: (primaryEntry?.sets || 0) + sets,
+        // Keep the first planned movement as the card artwork so the preview
+        // represents the actual workout, rather than a generic muscle SVG.
+        exercise: primaryEntry?.exercise || ex,
+      };
 
       ex.secondaryMuscles.forEach((sm: string) => {
-        muscleSetsMap[sm] = (muscleSetsMap[sm] || 0) + Math.ceil(sets * 0.5);
+        const secondaryEntry = muscleSetsMap[sm];
+        muscleSetsMap[sm] = {
+          sets: (secondaryEntry?.sets || 0) + Math.ceil(sets * 0.5),
+          exercise: secondaryEntry?.exercise || ex,
+        };
       });
     });
 
     const results: MuscleVolumeStatus[] = [];
-    const entries = Object.entries(muscleSetsMap).sort((a, b) => b[1] - a[1]);
+    const entries = Object.entries(muscleSetsMap).sort((a, b) => b[1].sets - a[1].sets);
 
-    entries.slice(0, 4).forEach(([muscle, sets]) => {
+    entries.slice(0, 4).forEach(([muscle, entry]) => {
       let displayName = muscle;
       if (muscle.toLowerCase() === 'shoulders') {
         displayName = 'Front delts';
@@ -127,9 +138,10 @@ export const WorkoutPreviewModal: React.FC<WorkoutPreviewModalProps> = ({
       results.push({
         muscle: displayName,
         name: displayName,
-        addedSets: sets,
+        addedSets: entry.sets,
         currentSets: 4,
         optimalSets: 18,
+        exercise: entry.exercise,
       });
     });
 
@@ -205,7 +217,7 @@ export const WorkoutPreviewModal: React.FC<WorkoutPreviewModalProps> = ({
   return (
     <>
       <BottomSheet
-        isOpen={isOpen}
+        isOpen={isOpen && !isExercisePickerOpen}
         onClose={onClose}
         maxHeight={Math.round(SCREEN_HEIGHT * 0.92)}
         scroll={false}
@@ -278,20 +290,18 @@ export const WorkoutPreviewModal: React.FC<WorkoutPreviewModalProps> = ({
                     key={tm.muscle + idx}
                     style={[styles.muscleCard, { backgroundColor: tokens.surfaceElevated, borderColor: tokens.border }]}
                   >
-                    <View style={styles.anatomyContainer}>
-                      <View
-                        style={[
-                          styles.anatomyDisc,
-                          { backgroundColor: tokens.surface, borderColor: tokens.border },
-                        ]}
-                      >
-                        <MuscleAnatomyIcon
-                          muscle={tm.muscle}
-                          size={60}
-                          highlightColor={tokens.textPrimary}
-                          baseColor={tokens.border}
-                        />
-                      </View>
+                    <View
+                      style={[
+                        styles.exerciseArtwork,
+                        { backgroundColor: tokens.surface, borderColor: tokens.border },
+                      ]}
+                    >
+                      <ExerciseThumbnail
+                        name={tm.exercise?.name || tm.name}
+                        images={tm.exercise?.images}
+                        size={68}
+                        imageStyle={styles.exerciseArtworkImage}
+                      />
                     </View>
 
                     <Text style={[styles.muscleName, { color: tokens.textPrimary }]}>{tm.name}</Text>
@@ -349,6 +359,13 @@ export const WorkoutPreviewModal: React.FC<WorkoutPreviewModalProps> = ({
 
                   return (
                     <View key={te.id || index} style={[styles.exerciseItem, { backgroundColor: tokens.surfaceElevated, borderColor: tokens.border }]}>
+                      <ExerciseThumbnail
+                        name={ex?.name || 'Exercise'}
+                        images={ex?.images}
+                        size={48}
+                        style={styles.exerciseThumbnailFallback}
+                        imageStyle={styles.exerciseThumbnail}
+                      />
                       <View style={styles.exerciseItemLeft}>
                         <Text style={[styles.exerciseItemName, { color: tokens.textPrimary }]} numberOfLines={1}>
                           {ex?.name || 'Exercise'}
@@ -391,7 +408,7 @@ export const WorkoutPreviewModal: React.FC<WorkoutPreviewModalProps> = ({
           </View>
       </BottomSheet>
 
-        <ExercisePickerModal
+        <ExercisePickerScreen
           isOpen={isExercisePickerOpen}
           onClose={() => setIsExercisePickerOpen(false)}
           title="Add to Workout"
@@ -505,18 +522,20 @@ const styles = StyleSheet.create({
     padding: 16,
     marginRight: 12,
   },
-  anatomyContainer: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 8,
-  },
-  anatomyDisc: {
+  exerciseArtwork: {
     width: 76,
     height: 76,
-    borderRadius: 38,
+    borderRadius: 18,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    alignSelf: 'center',
+    overflow: 'hidden',
+    marginBottom: 8,
+  },
+  exerciseArtworkImage: {
+    width: 68,
+    height: 68,
   },
   muscleName: {
     fontSize: 14,
@@ -600,6 +619,15 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
+  },
+  exerciseThumbnailFallback: {
+    borderRadius: 12,
+    overflow: 'hidden',
+  },
+  exerciseThumbnail: {
+    width: 48,
+    height: 48,
+    borderRadius: 12,
   },
   exerciseItemName: {
     fontSize: 14,

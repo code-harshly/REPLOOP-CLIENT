@@ -2,6 +2,8 @@ import express, { type Request, type Response } from 'express';
 import { config as loadEnv } from 'dotenv';
 import { GoogleGenerativeAI, type Content } from '@google/generative-ai';
 import { createClient } from '@supabase/supabase-js';
+import { getRecentChatMessages } from './src/lib/chatHistory';
+import { isGeminiUnavailableError, sendWithGeminiRetry } from './src/lib/geminiRetry';
 
 // Load .env before reading any process.env below. Without this the GEMINI_API_KEY
 // in .env is silently ignored and the Coach reports itself unconfigured.
@@ -119,12 +121,9 @@ function startServer() {
       fail(400, 'INVALID_MESSAGES', 'Expected a non-empty messages array.');
       return;
     }
-    if (messages.length > 40) {
-      fail(400, 'TOO_MANY_MESSAGES', 'Conversation is too long. Start a new chat.');
-      return;
-    }
+    const recentMessages = getRecentChatMessages(messages);
 
-    const lastUserTurn = [...messages].reverse().find((m: ChatTurn) => m?.role === 'user');
+    const lastUserTurn = [...recentMessages].reverse().find((m: ChatTurn) => m?.role === 'user');
     if (!lastUserTurn) {
       fail(400, 'NO_USER_MESSAGE', 'No user message found.');
       return;
@@ -152,7 +151,7 @@ function startServer() {
       return;
     }
 
-    const history = toGeminiHistory(messages.slice(0, -1));
+    const history = toGeminiHistory(recentMessages.slice(0, -1));
 
     try {
       const genAI = new GoogleGenerativeAI(apiKey);
@@ -171,7 +170,13 @@ function startServer() {
         },
       });
 
-      const result = await chat.sendMessage(lastUserTurn.content);
+      const result = await sendWithGeminiRetry(
+        () => chat.sendMessage(lastUserTurn.content),
+        undefined,
+        (attempt, delay) => console.warn(
+          `[chat] Gemini temporarily unavailable; retrying attempt ${attempt} in ${delay}ms`
+        )
+      );
       const text = result.response.text();
       console.info(`[chat] Gemini response received in ${Date.now() - requestStartedAt}ms`);
 
@@ -183,6 +188,14 @@ function startServer() {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       console.error(`[chat] generation failed after ${Date.now() - requestStartedAt}ms:`, message);
+      if (isGeminiUnavailableError(error)) {
+        fail(
+          503,
+          'GEMINI_UNAVAILABLE',
+          'Gemini is temporarily overloaded. Please wait a moment, then try again.'
+        );
+        return;
+      }
       res.status(502).json({
         error: { code: 'CHAT_FAILED', message: 'The AI Coach could not respond. Please try again.' },
       });

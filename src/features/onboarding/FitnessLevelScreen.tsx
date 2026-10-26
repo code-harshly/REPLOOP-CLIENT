@@ -89,7 +89,7 @@ export const FitnessLevelScreen: React.FC<Props> = ({ initialLevel, onContinue }
                     <View style={styles.cardText}>
                       <Text style={[styles.title, { color: tokens.textPrimary }]}>{opt.title}</Text>
                       <Text style={[styles.subtitle, { color: tokens.textSecondary }]}>{opt.subtitle}</Text>
-                      <Text style={[styles.plan, { color: active ? tokens.accent : tokens.textDisabled }]}>
+                      <Text style={[styles.plan, { color: active ? tokens.accent : tokens.textSecondary }]}>
                         {opt.plan}
                       </Text>
                     </View>

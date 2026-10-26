@@ -38,6 +38,7 @@ export interface User {
   id: string;
   email: string;
   name: string;
+  avatarUrl?: string | null;
   dob: string; // ISO string YYYY-MM-DD
   sex: Sex;
   heightCm: number;
@@ -52,6 +53,12 @@ export interface User {
   fitnessLevel?: FitnessLevel;
   activityLevel?: ActivityLevel;
   profileCompleted?: boolean;
+  /** Leaderboard cohort; gymId is set only for the gym cohort. */
+  leaderboardCohort?: 'gym' | 'home';
+  leaderboardGymId?: string | null;
+  leaderboardGymName?: string;
+  leaderboardGymCity?: string;
+  leaderboardOptIn?: boolean;
   dobSet?: boolean;
   sexSet?: boolean;
   createdAt: string;
@@ -82,6 +89,17 @@ export interface Exercise {
   equipment: string;
   category: 'barbell' | 'dumbbell' | 'machine' | 'cable' | 'bodyweight' | 'other';
   libraryVersion: number;
+  repdbId?: string;
+  description?: string;
+  difficulty?: string;
+  instructions?: string[];
+  tips?: string[];
+  met?: number | null;
+  images?: {
+    main?: string;
+    start?: string;
+    peak?: string;
+  };
 }
 
 export interface WorkoutTemplate {
@@ -342,6 +360,7 @@ export interface CoachClientLink {
 export interface CoachCard {
   id: string;
   name: string;
+  avatarUrl?: string | null;
   gym: string;
   specialties: string[];
   bio: string;

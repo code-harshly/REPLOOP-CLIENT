@@ -1,4 +1,5 @@
-import { create, act } from 'react-test-renderer';
+import { create, act, ReactTestInstance } from 'react-test-renderer';
+import { Text } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ThemeProvider } from '../../theme/tokens';
 import { FloatingNav } from './FloatingNav';
@@ -55,6 +56,30 @@ describe('FloatingNav new-activity dot', () => {
   it('renders no dot when the flag is false', () => {
     const tree = render({ coach: false });
     expect(dotCount(tree)).toBe(0);
+    act(() => tree.unmount());
+  });
+});
+
+describe('FloatingNav tab feedback', () => {
+  it('updates the selected tab label immediately on press', () => {
+    const tree = render();
+    const labelStyle = (label: string) => {
+      const node = tree.root.findAll(
+        (item: ReactTestInstance) => item.type === Text && item.props.children === label
+      )[0];
+      return (node?.props.style as Array<{ fontWeight?: string }>).at(-1)?.fontWeight;
+    };
+    const tabButtons = tree.root
+      .findAll((button: ReactTestInstance) =>
+        typeof button.props.onPress === 'function' && typeof button.props.onLayout === 'function'
+      );
+
+    expect(labelStyle('Home')).toBe('700');
+    expect(labelStyle('Workout')).toBe('500');
+    act(() => tabButtons[1].props.onPress());
+    expect(labelStyle('Home')).toBe('500');
+    expect(labelStyle('Workout')).toBe('700');
+
     act(() => tree.unmount());
   });
 });

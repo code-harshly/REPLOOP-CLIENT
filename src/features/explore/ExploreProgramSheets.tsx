@@ -18,7 +18,7 @@ import {
 } from '../../data/explorePrograms';
 import { mealTotals } from '../../data/exploreMeals';
 import { totalSets } from './exploreHelpers';
-import { Crown, Lock, Dumbbell, UtensilsCrossed, Plus, Bookmark } from 'lucide-react-native';
+import { Crown, Lock, UtensilsCrossed, Plus, Bookmark } from 'lucide-react-native';
 
 function programGold(tokens: ReturnType<typeof useTheme>['tokens']): string {
   return tokens.premium ?? tokens.accent;
@@ -57,16 +57,8 @@ export const WorkoutProgramSheet: React.FC<{
           >
             <CardArtHeader
               color={color}
+              backgroundImagePath={firstEx?.images?.main ?? firstEx?.images?.start ?? firstEx?.images?.peak}
               height={120}
-              pictogram={
-                <View style={styles.sheetArtThumb}>
-                  {firstEx ? (
-                    <ExerciseThumbnail name={firstEx.name} size={52} />
-                  ) : (
-                    <Dumbbell size={36} color="#FFFFFF" />
-                  )}
-                </View>
-              }
               topLeft={
                 <View style={styles.sheetArtPill}>
                   <Text style={styles.sheetArtPillText}>PROGRAM</Text>
@@ -101,7 +93,7 @@ export const WorkoutProgramSheet: React.FC<{
                       { backgroundColor: tokens.surfaceElevated, borderColor: tokens.border },
                     ]}
                   >
-                    <ExerciseThumbnail name={ex?.name ?? 'Exercise'} size={38} />
+                    <ExerciseThumbnail name={ex?.name ?? 'Exercise'} images={ex?.images} size={38} />
                     <View style={{ flex: 1, marginHorizontal: 8 }}>
                       <Text style={[styles.detailName, { color: tokens.textPrimary }]} numberOfLines={1}>
                         {t.name}

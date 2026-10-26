@@ -37,6 +37,7 @@ import { safeStorage } from '../../storage/storageAdapter';
 import { isPremiumUser } from '../../lib/premium';
 import { PremiumSheet } from '../explore/PremiumSheet';
 import { apiUrl, authHeaders, isApiConfigured } from '../../lib/apiConfig';
+import { getRecentChatMessages } from '../../lib/chatHistory';
 import { ensureSupabaseSession } from '../auth/authService';
 import { useKeyboardHeight } from '../../lib/useKeyboardHeight';
 import { tap } from '../../lib/feedback';
@@ -104,6 +105,8 @@ import {
   Search,
   ChevronLeft,
   Settings,
+  Plus,
+  Clock3,
 } from 'lucide-react-native';
 import { useTheme } from '../../theme/tokens';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -324,22 +327,44 @@ export const CoachScreen: React.FC<{
   };
 
   const handleFollowToggle = async (entry: DirectoryEntry) => {
+    if (localDb.getUser()?.id === entry.coach.id) {
+      setError("You can't follow your own coach account.");
+      return;
+    }
     // Optimistic flip: the button and sort order update instantly, then the
     // server call reconciles. Roll back on failure.
     const wasFollowed = entry.followed;
+    const previousFollows = followedIds;
+    const optimisticFollows = wasFollowed
+      ? previousFollows.filter((id) => id !== entry.coach.id)
+      : [...previousFollows, entry.coach.id];
     tap();
     setBusyId(entry.coach.id);
-    setFollowedIds((prev) =>
-      wasFollowed ? prev.filter((id) => id !== entry.coach.id) : [...prev, entry.coach.id]
-    );
+    setFollowedIds(optimisticFollows);
     try {
       if (wasFollowed) await unfollowCoach(entry.coach.id);
       else await followCoach(entry.coach.id);
-      setFollowedIds(await fetchMyFollows().catch(() => followedIds));
+      let resolvedFollows = optimisticFollows;
+      try {
+        resolvedFollows = await fetchMyFollows();
+      } catch (e) {
+        setError(`${describeCloudError(e, 'Refreshing follow status')} Your follow may have been saved; pull to refresh.`);
+      }
+      setFollowedIds(resolvedFollows);
+      writeDirectorySnapshot({
+        directory,
+        links,
+        follows: resolvedFollows,
+        statsMap,
+      });
     } catch (e: any) {
-      setFollowedIds((prev) =>
-        wasFollowed ? [...prev, entry.coach.id] : prev.filter((id) => id !== entry.coach.id)
-      );
+      setFollowedIds(previousFollows);
+      writeDirectorySnapshot({
+        directory,
+        links,
+        follows: previousFollows,
+        statsMap,
+      });
       setError(describeCloudError(e, 'Follow'));
     } finally {
       setBusyId(null);
@@ -379,6 +404,15 @@ export const CoachScreen: React.FC<{
             onChange={setTab}
           />
         </View>
+        {error && (
+          <Text
+            accessibilityRole="alert"
+            className="text-xs mb-4"
+            style={{ color: tokens.destructive }}
+          >
+            {error}
+          </Text>
+        )}
 
         {loading ? (
           <View style={{ gap: 12 }} accessibilityLabel="Loading coaches">
@@ -547,11 +581,16 @@ const CoachCard: React.FC<{
           style={{
             width: 64, height: 64, borderRadius: 32,
             backgroundColor: tokens.accent,
+            overflow: 'hidden',
           }}
         >
-          <Text className="text-xl font-black" style={{ color: tokens.onAccent }}>
-            {initialsOf(coach.name)}
-          </Text>
+          {coach.avatarUrl ? (
+            <ExpoImage source={{ uri: coach.avatarUrl }} style={{ width: 64, height: 64 }} contentFit="cover" />
+          ) : (
+            <Text className="text-xl font-black" style={{ color: tokens.onAccent }}>
+              {initialsOf(coach.name)}
+            </Text>
+          )}
         </View>
         <View className="absolute top-3 right-3 bg-black/60 px-2 py-1 rounded-full flex-row items-center">
           {reviewCount > 0 ? (
@@ -685,11 +724,15 @@ const MyCoachSection: React.FC<{
             <View className="flex-row items-center">
               <View
                 className="items-center justify-center"
-                style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: tokens.accent }}
+                style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: tokens.accent, overflow: 'hidden' }}
               >
-                <Text className="font-black" style={{ color: tokens.onAccent }}>
-                  {initialsOf(entry.coach.name)}
-                </Text>
+                {entry.coach.avatarUrl ? (
+                  <ExpoImage source={{ uri: entry.coach.avatarUrl }} style={{ width: 48, height: 48 }} contentFit="cover" />
+                ) : (
+                  <Text className="font-black" style={{ color: tokens.onAccent }}>
+                    {initialsOf(entry.coach.name)}
+                  </Text>
+                )}
               </View>
               <View className="flex-1 ml-3">
                 <Text className="font-bold" style={{ color: tokens.textPrimary }} numberOfLines={1}>
@@ -786,11 +829,15 @@ const CoachDetailModal: React.FC<{
             <View className="flex-row mb-6">
               <View
                 className="items-center justify-center rounded-2xl"
-                style={{ width: 96, height: 128, backgroundColor: tokens.accent }}
+                style={{ width: 96, height: 128, backgroundColor: tokens.accent, overflow: 'hidden' }}
               >
-                <Text className="text-3xl font-black" style={{ color: tokens.onAccent }}>
-                  {initialsOf(coach.name)}
-                </Text>
+                {coach.avatarUrl ? (
+                  <ExpoImage source={{ uri: coach.avatarUrl }} style={{ width: 96, height: 128 }} contentFit="cover" />
+                ) : (
+                  <Text className="text-3xl font-black" style={{ color: tokens.onAccent }}>
+                    {initialsOf(coach.name)}
+                  </Text>
+                )}
               </View>
               <View className="flex-1 ml-4">
                 <View className="flex-row items-center mb-1">
@@ -958,7 +1005,6 @@ const ConnectSheet: React.FC<{
       isOpen
       onClose={onClose}
       maxHeight={Math.round(Dimensions.get('window').height * 0.85)}
-      scroll={false}
       header={
         <View className="px-5 py-4 flex-row items-center justify-between border-b" style={{ borderColor: tokens.border }}>
           <Text className="font-bold" style={{ color: tokens.textPrimary }}>
@@ -1232,20 +1278,85 @@ const AI_CHAT_GREETING: ChatMessage = {
 };
 /** Bound so reinstall-scale histories can't bloat the persisted blob. */
 const AI_CHAT_MAX_MESSAGES = 50;
+const AI_CHAT_MAX_CONVERSATIONS = 50;
 const chatKeyFor = (userId: string | null | undefined) => `reploop_ai_chat_v1:${userId || 'guest'}`;
 
-async function loadAiChat(userId: string | null | undefined): Promise<ChatMessage[] | null> {
+type AiConversation = {
+  id: string;
+  title: string;
+  updatedAt: string;
+  messages: ChatMessage[];
+};
+
+type AiChatStore = {
+  conversations: AiConversation[];
+  activeChatId: string;
+};
+
+function createAiConversation(): AiConversation {
+  return {
+    id: generateId(),
+    title: 'New chat',
+    updatedAt: new Date().toISOString(),
+    messages: [AI_CHAT_GREETING],
+  };
+}
+
+function cleanAiMessages(value: unknown): ChatMessage[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((m): m is { role: 'user' | 'assistant'; content: string; paywall?: boolean } =>
+      Boolean(m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
+    )
+    .map((m) => m.paywall === true
+      ? { role: m.role, content: m.content, paywall: true }
+      : { role: m.role, content: m.content })
+    .slice(-AI_CHAT_MAX_MESSAGES);
+}
+
+function titleForMessages(messages: ChatMessage[]): string {
+  const firstUserMessage = messages.find((message) => message.role === 'user')?.content.trim();
+  if (!firstUserMessage) return 'New chat';
+  return firstUserMessage.length > 42 ? `${firstUserMessage.slice(0, 39)}…` : firstUserMessage;
+}
+
+async function loadAiChatStore(userId: string | null | undefined): Promise<AiChatStore | null> {
   try {
     const raw = await safeStorage.getItem(chatKeyFor(userId));
     if (!raw) return null;
     const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return null;
-    const clean: ChatMessage[] = [];
-    for (const m of parsed) {
-      if (!m || (m.role !== 'user' && m.role !== 'assistant') || typeof m.content !== 'string') continue;
-      clean.push(m.paywall === true ? { role: m.role, content: m.content, paywall: true } : { role: m.role, content: m.content });
+    if (Array.isArray(parsed)) {
+      const messages = cleanAiMessages(parsed);
+      if (messages.length === 0) return null;
+      const conversation = createAiConversation();
+      conversation.messages = messages;
+      conversation.title = titleForMessages(messages);
+      return { conversations: [conversation], activeChatId: conversation.id };
     }
-    return clean.length > 0 ? clean.slice(-AI_CHAT_MAX_MESSAGES) : null;
+    if (!parsed || typeof parsed !== 'object') return null;
+    const stored = parsed as Partial<AiChatStore>;
+    if (!Array.isArray(stored.conversations)) return null;
+    const conversations = stored.conversations
+      .filter((conversation): conversation is AiConversation =>
+        Boolean(conversation && typeof conversation === 'object' && Array.isArray(conversation.messages))
+      )
+      .map((conversation) => {
+        const messages = cleanAiMessages(conversation.messages);
+        return {
+          id: typeof conversation.id === 'string' ? conversation.id : generateId(),
+          title: typeof conversation.title === 'string' ? conversation.title : titleForMessages(messages),
+          updatedAt: typeof conversation.updatedAt === 'string' ? conversation.updatedAt : new Date().toISOString(),
+          messages,
+        };
+      })
+      .filter((conversation) => conversation.messages.length > 0)
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .slice(0, AI_CHAT_MAX_CONVERSATIONS);
+    if (conversations.length === 0) return null;
+    const activeChatId = conversations.some((conversation) => conversation.id === stored.activeChatId)
+      ? stored.activeChatId!
+      : conversations[0].id;
+    return { conversations, activeChatId };
   } catch {
     return null;
   }
@@ -1283,21 +1394,46 @@ const TypingDots: React.FC<{ color: string }> = ({ color }) => {
 };
 
 const useAiChat = () => {
-  const [messages, setMessages] = useState<ChatMessage[]>([AI_CHAT_GREETING]);
+  const [chatStore, setChatStore] = useState<AiChatStore>(() => {
+    const conversation = createAiConversation();
+    return { conversations: [conversation], activeChatId: conversation.id };
+  });
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   // Hydration gate: the persist effect below must not run until the stored
   // history has loaded, or the greeting would overwrite it.
   const [hydrated, setHydrated] = useState(false);
   const chatKey = useRef(chatKeyFor(localDb.getUser()?.id));
+  const activeConversation = chatStore.conversations.find(
+    (conversation) => conversation.id === chatStore.activeChatId
+  ) ?? chatStore.conversations[0];
+  const messages = activeConversation?.messages ?? [AI_CHAT_GREETING];
+
+  const updateMessages = (update: ChatMessage[] | ((current: ChatMessage[]) => ChatMessage[])) => {
+    const targetId = chatStore.activeChatId;
+    setChatStore((current) => ({
+      ...current,
+      conversations: current.conversations.map((conversation) => {
+        if (conversation.id !== targetId) return conversation;
+        const nextMessages = typeof update === 'function' ? update(conversation.messages) : update;
+        return {
+          ...conversation,
+          messages: nextMessages.slice(-AI_CHAT_MAX_MESSAGES),
+          title: titleForMessages(nextMessages),
+          updatedAt: new Date().toISOString(),
+        };
+      }).sort((left, right) => right.updatedAt.localeCompare(left.updatedAt)),
+    }));
+  };
 
   // Restore history (including the first exchange) across close/reopen and
   // app restarts. Fresh accounts keep just the greeting.
   useEffect(() => {
     let cancelled = false;
-    void loadAiChat(localDb.getUser()?.id).then((saved) => {
+    void loadAiChatStore(localDb.getUser()?.id).then((saved) => {
       if (cancelled) return;
-      if (saved) setMessages(saved);
+      if (saved) setChatStore(saved);
       setHydrated(true);
     });
     return () => { cancelled = true; };
@@ -1306,20 +1442,46 @@ const useAiChat = () => {
   // Persist every change (capped) so nothing is lost on refresh.
   useEffect(() => {
     if (!hydrated) return;
-    void safeStorage.setItem(chatKey.current, JSON.stringify(messages.slice(-AI_CHAT_MAX_MESSAGES))).catch(() => {});
-  }, [messages, hydrated]);
+    const boundedStore = {
+      ...chatStore,
+      conversations: chatStore.conversations.slice(0, AI_CHAT_MAX_CONVERSATIONS)
+        .map((conversation) => ({
+          ...conversation,
+          messages: conversation.messages.slice(-AI_CHAT_MAX_MESSAGES),
+        })),
+    };
+    void safeStorage.setItem(chatKey.current, JSON.stringify(boundedStore)).catch(() => {});
+  }, [chatStore, hydrated]);
+
+  const startNewChat = () => {
+    if (isLoading) return;
+    const conversation = createAiConversation();
+    setChatStore((current) => ({
+      conversations: [conversation, ...current.conversations].slice(0, AI_CHAT_MAX_CONVERSATIONS),
+      activeChatId: conversation.id,
+    }));
+    setInput('');
+    setHistoryOpen(false);
+  };
+
+  const openConversation = (id: string) => {
+    if (isLoading) return;
+    setChatStore((current) => ({ ...current, activeChatId: id }));
+    setInput('');
+    setHistoryOpen(false);
+  };
 
   const sendText = async (raw: string) => {
     const userMsg = raw.trim();
     if (!userMsg || isLoading) return;
     const nextMessages: ChatMessage[] = [...messages, { role: 'user', content: userMsg }];
     setInput('');
-    setMessages(nextMessages);
+    updateMessages(nextMessages);
     // Membership gate: non-members get the paywall reply (with a button to
     // open the membership modal) instead of a network call — checked live on
     // every send so expiry mid-chat gates too.
     if (!isPremiumUser(localDb.getUser())) {
-      setMessages((prev) => [...prev, { role: 'assistant', content: AI_MEMBERSHIP_PROMPT, paywall: true }]);
+      updateMessages((prev) => [...prev, { role: 'assistant', content: AI_MEMBERSHIP_PROMPT, paywall: true }]);
       return;
     }
     setIsLoading(true);
@@ -1329,7 +1491,7 @@ const useAiChat = () => {
 
     try {
       if (!isApiConfigured()) {
-        setMessages((prev) => [
+        updateMessages((prev) => [
           ...prev,
           {
             role: 'assistant',
@@ -1341,7 +1503,7 @@ const useAiChat = () => {
       }
       const session = await ensureSupabaseSession();
       if (!session) {
-        setMessages((prev) => [
+        updateMessages((prev) => [
           ...prev,
           {
             role: 'assistant',
@@ -1364,7 +1526,7 @@ const useAiChat = () => {
             {
               text: 'Not now',
               style: 'cancel',
-              onPress: () => setMessages((prev) => [
+              onPress: () => updateMessages((prev) => [
                 ...prev,
                 { role: 'assistant', content: 'No data was sent. Agree to data sharing to use the AI Coach.' },
               ]),
@@ -1392,7 +1554,10 @@ const useAiChat = () => {
         method: 'POST',
         headers: authHeaders(),
         signal: controller.signal,
-        body: JSON.stringify({ messages: nextMessages, context: getCoachContext(userMsg) }),
+        body: JSON.stringify({
+          messages: getRecentChatMessages(nextMessages),
+          context: getCoachContext(userMsg),
+        }),
       });
       let data: { content?: string; error?: { message?: string } };
       try {
@@ -1400,7 +1565,7 @@ const useAiChat = () => {
       } catch {
         throw new Error(`AI server returned an unreadable response (HTTP ${response.status}).`);
       }
-      setMessages((prev) => [
+      updateMessages((prev) => [
         ...prev,
         {
           role: 'assistant',
@@ -1418,7 +1583,7 @@ const useAiChat = () => {
         err?.message || String(err),
         `clientTimeout=${controller?.signal.aborted === true}`
       );
-      setMessages((prev) => [
+      updateMessages((prev) => [
         ...prev,
         {
           role: 'assistant',
@@ -1441,12 +1606,28 @@ const useAiChat = () => {
     void sendText(input);
   };
 
-  return { messages, input, setInput, isLoading, handleSend, sendPreset: sendText };
+  return {
+    messages,
+    input,
+    setInput,
+    isLoading,
+    handleSend,
+    sendPreset: sendText,
+    conversations: chatStore.conversations,
+    activeChatId: chatStore.activeChatId,
+    historyOpen,
+    setHistoryOpen,
+    startNewChat,
+    openConversation,
+  };
 };
 
 const AI_SUGGESTIONS = ['Plan a push day', 'Fix my bench stall', 'What should I eat today?'];
 
-const AiChatThread: React.FC<ReturnType<typeof useAiChat> & { onGetMembership: () => void }> = ({
+const AiChatThread: React.FC<ReturnType<typeof useAiChat> & {
+  onGetMembership: () => void;
+  showChatActions?: boolean;
+}> = ({
   messages,
   input,
   setInput,
@@ -1454,6 +1635,13 @@ const AiChatThread: React.FC<ReturnType<typeof useAiChat> & { onGetMembership: (
   handleSend,
   sendPreset,
   onGetMembership,
+  conversations,
+  activeChatId,
+  historyOpen,
+  setHistoryOpen,
+  startNewChat,
+  openConversation,
+  showChatActions = true,
 }) => {
   const { tokens } = useTheme();
   const scrollRef = useRef<ScrollView>(null);
@@ -1462,6 +1650,40 @@ const AiChatThread: React.FC<ReturnType<typeof useAiChat> & { onGetMembership: (
 
   return (
     <View style={{ flex: 1 }}>
+      {showChatActions ? <View style={{ flexDirection: 'row', gap: 8, paddingBottom: 10 }}>
+        {historyOpen ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Back to chat"
+            onPress={() => setHistoryOpen(false)}
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 18, borderWidth: 1, borderColor: tokens.border, backgroundColor: tokens.surfaceElevated, paddingHorizontal: 12, paddingVertical: 8 }}
+          >
+            <ChevronLeft size={15} color={tokens.textPrimary} />
+            <Text style={{ color: tokens.textPrimary, fontSize: 12, fontWeight: '700' }}>Back to chat</Text>
+          </Pressable>
+        ) : (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Chat history"
+            onPress={() => setHistoryOpen(true)}
+            disabled={isLoading}
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 18, borderWidth: 1, borderColor: tokens.border, backgroundColor: tokens.surfaceElevated, paddingHorizontal: 12, paddingVertical: 8, opacity: isLoading ? 0.5 : 1 }}
+          >
+            <Clock3 size={14} color={tokens.textPrimary} />
+            <Text style={{ color: tokens.textPrimary, fontSize: 12, fontWeight: '700' }}>History</Text>
+          </Pressable>
+        )}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="New chat"
+          onPress={startNewChat}
+          disabled={isLoading}
+          style={{ flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 18, borderWidth: 1, borderColor: tokens.border, backgroundColor: tokens.surfaceElevated, paddingHorizontal: 12, paddingVertical: 8, opacity: isLoading ? 0.5 : 1 }}
+        >
+          <Plus size={14} color={tokens.textPrimary} />
+          <Text style={{ color: tokens.textPrimary, fontSize: 12, fontWeight: '700' }}>New chat</Text>
+        </Pressable>
+      </View> : null}
       <ScrollView
         ref={scrollRef}
         onContentSizeChange={scrollToEnd}
@@ -1470,7 +1692,26 @@ const AiChatThread: React.FC<ReturnType<typeof useAiChat> & { onGetMembership: (
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
       >
-        {messages.map((m, i) => {
+        {historyOpen ? (
+          conversations.length > 0 ? conversations.map((conversation) => (
+            <Pressable
+              key={conversation.id}
+              accessibilityRole="button"
+              accessibilityLabel={`Open chat: ${conversation.title}`}
+              onPress={() => openConversation(conversation.id)}
+              style={{ borderWidth: 1, borderColor: conversation.id === activeChatId ? tokens.accent : tokens.border, borderRadius: 14, backgroundColor: tokens.surfaceElevated, padding: 14, marginBottom: 10 }}
+            >
+              <Text numberOfLines={1} style={{ color: tokens.textPrimary, fontSize: 14, fontWeight: '700' }}>
+                {conversation.title}
+              </Text>
+              <Text numberOfLines={1} style={{ color: tokens.textSecondary, fontSize: 12, marginTop: 5 }}>
+                {conversation.messages.filter((message) => message.role === 'user').length} messages · {new Date(conversation.updatedAt).toLocaleDateString()}
+              </Text>
+            </Pressable>
+          )) : (
+            <Text style={{ color: tokens.textSecondary, padding: 16 }}>No chat history yet.</Text>
+          )
+        ) : messages.map((m, i) => {
           if (m.role === 'user') {
             return (
               <View key={i} style={{ flexDirection: 'row', justifyContent: 'flex-end', marginBottom: 12 }}>
@@ -1542,7 +1783,7 @@ const AiChatThread: React.FC<ReturnType<typeof useAiChat> & { onGetMembership: (
         )}
       </ScrollView>
 
-      {showSuggestions ? (
+      {!historyOpen && showSuggestions ? (
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingVertical: 10 }}>
           {AI_SUGGESTIONS.map((s) => (
             <Pressable
@@ -1557,7 +1798,7 @@ const AiChatThread: React.FC<ReturnType<typeof useAiChat> & { onGetMembership: (
         </View>
       ) : null}
 
-      <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8, paddingTop: 10, borderTopWidth: 1, borderColor: tokens.border }}>
+      {!historyOpen ? <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8, paddingTop: 10, borderTopWidth: 1, borderColor: tokens.border }}>
         <View
           style={{
             flex: 1,
@@ -1595,7 +1836,7 @@ const AiChatThread: React.FC<ReturnType<typeof useAiChat> & { onGetMembership: (
             />
           </Pressable>
         </View>
-      </View>
+      </View> : null}
     </View>
   );
 };
@@ -1609,8 +1850,8 @@ export const AiChatModal: React.FC<{
 
   return (
     <>
-      <BottomSheet isOpen={isOpen} onClose={onClose} title="AI Coach Assistant">
-        <View style={{ height: Dimensions.get('window').height * 0.6 }}>
+      <BottomSheet isOpen={isOpen} onClose={onClose} title="AI Coach Assistant" scroll={false}>
+        <View style={{ flex: 1 }}>
           <AiChatThread {...chat} onGetMembership={() => setShowPremium(true)} />
         </View>
       </BottomSheet>
@@ -1623,7 +1864,8 @@ const ChatBody: React.FC<{
   insetsBottom: number;
   chat: ReturnType<typeof useAiChat>;
   onGetMembership: () => void;
-}> = ({ insetsBottom, chat, onGetMembership }) => {
+  showChatActions?: boolean;
+}> = ({ insetsBottom, chat, onGetMembership, showChatActions = true }) => {
   const keyboardHeight = useKeyboardHeight();
   return (
     <View
@@ -1632,10 +1874,10 @@ const ChatBody: React.FC<{
         flex: 1,
         paddingHorizontal: 16,
         paddingTop: 16,
-        paddingBottom: keyboardHeight > 0 ? keyboardHeight + 8 : insetsBottom,
+        paddingBottom: keyboardHeight > 0 ? keyboardHeight + 30 : insetsBottom,
       }}
     >
-      <AiChatThread {...chat} onGetMembership={onGetMembership} />
+      <AiChatThread {...chat} onGetMembership={onGetMembership} showChatActions={showChatActions} />
     </View>
   );
 };
@@ -1652,6 +1894,7 @@ export const AiChatScreen: React.FC<{
     <View style={{ flex: 1, backgroundColor: tokens.bg }}>
       {/* Header */}
       <View
+        testID="ai-chat-header"
         style={{
           flexDirection: 'row',
           alignItems: 'center',
@@ -1661,7 +1904,7 @@ export const AiChatScreen: React.FC<{
           paddingBottom: 10,
           borderBottomWidth: 1,
           borderBottomColor: tokens.border,
-          gap: 12,
+          gap: 8,
         }}
       >
         <Pressable
@@ -1686,7 +1929,7 @@ export const AiChatScreen: React.FC<{
           contentFit="contain"
           accessibilityLabel="REPLOOP logo"
         />
-        <View style={{ flex: 1 }}>
+        <View style={{ flex: 1, minWidth: 0 }}>
           <Text style={{ fontSize: 17, fontWeight: '800', color: tokens.textPrimary }}>
             REPLOOP AI
           </Text>
@@ -1700,17 +1943,72 @@ export const AiChatScreen: React.FC<{
               }}
             />
             <Text style={{ fontSize: 12, color: tokens.textSecondary }}>
-              {chat.isLoading ? 'Thinking…' : 'Online • Your personal training assistant'}
+              {chat.isLoading ? 'Thinking…' : 'Online'}
             </Text>
           </View>
         </View>
+        <Pressable
+          testID="ai-chat-header-history"
+          onPress={() => chat.setHistoryOpen(!chat.historyOpen)}
+          disabled={chat.isLoading}
+          accessibilityRole="button"
+          accessibilityLabel={chat.historyOpen ? 'Back to chat' : 'Chat history'}
+          style={{
+            height: 38,
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 4,
+            borderRadius: 19,
+            paddingHorizontal: 9,
+            borderWidth: 1,
+            borderColor: tokens.border,
+            backgroundColor: tokens.surfaceElevated,
+            opacity: chat.isLoading ? 0.5 : 1,
+          }}
+        >
+          {chat.historyOpen
+            ? <ChevronLeft size={15} color={tokens.textPrimary} />
+            : <Clock3 size={14} color={tokens.textPrimary} />}
+          <Text style={{ color: tokens.textPrimary, fontSize: 11, fontWeight: '700' }}>
+            {chat.historyOpen ? 'Back' : 'History'}
+          </Text>
+        </Pressable>
+        <Pressable
+          testID="ai-chat-header-new"
+          onPress={chat.startNewChat}
+          disabled={chat.isLoading}
+          accessibilityRole="button"
+          accessibilityLabel="New chat"
+          style={{
+            height: 38,
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 4,
+            borderRadius: 19,
+            paddingHorizontal: 9,
+            borderWidth: 1,
+            borderColor: tokens.border,
+            backgroundColor: tokens.surfaceElevated,
+            opacity: chat.isLoading ? 0.5 : 1,
+          }}
+        >
+          <Plus size={14} color={tokens.textPrimary} />
+          <Text style={{ color: tokens.textPrimary, fontSize: 11, fontWeight: '700' }}>New</Text>
+        </Pressable>
       </View>
 
       {/* Chat — the container pads itself by the measured keyboard height so
           the composer always sits fully above it. The bottom-sheet modal
           intentionally shares no wrapper: BottomSheet already shrinks for
           the keyboard and a second offset would double-shift. */}
-      <ChatBody insetsBottom={Math.max(insets.bottom, 12) + 8} chat={chat} onGetMembership={() => setShowPremium(true)} />
+      <ChatBody
+        insetsBottom={Math.max(insets.bottom, 12) + 8}
+        chat={chat}
+        onGetMembership={() => setShowPremium(true)}
+        showChatActions={false}
+      />
       <PremiumSheet isOpen={showPremium} onClose={() => setShowPremium(false)} />
     </View>
   );

@@ -1,13 +1,38 @@
 import { DietGoal, ActivityLevel, Sex, ThemeTokens } from '../types';
 
 /**
- * Computes exact age in years from DOB string YYYY-MM-DD
+ * Parse a calendar-date string in local time without the UTC ambiguity of
+ * `new Date('YYYY-MM-DD')`.
  */
+function parseLocalDateOnly(value: string): Date | null {
+  const trimmed = value.trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    return null;
+  }
+
+  const [year, month, day] = trimmed.split('-').map(Number);
+  const birth = new Date(year, month - 1, day);
+  if (
+    birth.getFullYear() !== year ||
+    birth.getMonth() !== month - 1 ||
+    birth.getDate() !== day
+  ) {
+    return null;
+  }
+
+  return birth;
+}
+
+/**
+ * Computes exact age in years from DOB string YYYY-MM-DD while preserving the
+ * local calendar day. This avoids UTC rollover bugs around midnight. */
 export function calculateAge(dobString: string, referenceDate: Date = new Date()): number {
-  const birth = new Date(dobString);
+  const birth = parseLocalDateOnly(dobString);
+  if (!birth) return 0;
+
   let age = referenceDate.getFullYear() - birth.getFullYear();
-  const m = referenceDate.getMonth() - birth.getMonth();
-  if (m < 0 || (m === 0 && referenceDate.getDate() < birth.getDate())) {
+  const monthDiff = referenceDate.getMonth() - birth.getMonth();
+  if (monthDiff < 0 || (monthDiff === 0 && referenceDate.getDate() < birth.getDate())) {
     age--;
   }
   return age;
@@ -40,7 +65,7 @@ export function validateDob(
     return { ok: false, error: 'Please enter your date of birth.' };
   }
   if (!DOB_PATTERN.test(value)) {
-    return { ok: false, error: 'Please enter your date of birth as DD-MM-YYYY.' };
+    return { ok: false, error: 'Please enter your date of birth as YYYY-MM-DD.' };
   }
   const [y, m, d] = value.split('-').map(Number);
   const birth = new Date(y, m - 1, d);

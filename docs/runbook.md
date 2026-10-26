@@ -38,7 +38,9 @@ the token with Supabase before forwarding a prompt to Gemini. The client sends a
 compact, question-relevant snapshot from its local store: recent meal entries
 and totals for nutrition questions, dated working sets for workout questions,
 plus relevant profile, weight-history, and coach-plan data. The server does not
-persist prompts or context.
+persist prompts or context. For long chats, only the latest 40 messages are sent
+to Gemini; older messages remain visible in the app but are omitted from the
+model context.
 
 Errors return `{ error: { code, message } }` with a stable `code`:
 
@@ -48,13 +50,17 @@ Errors return `{ error: { code, message } }` with a stable `code`:
 | `UNAUTHORIZED` | 401 | missing, invalid, or expired Supabase access token |
 | `API_KEY_MISSING` | 503 | server has no `GEMINI_API_KEY` |
 | `INVALID_MESSAGES` | 400 | missing or empty `messages` |
-| `TOO_MANY_MESSAGES` | 400 | over 40 turns — start a new chat |
 | `NO_USER_MESSAGE` | 400 | no `role: "user"` turn |
 | `EMPTY_RESPONSE` | 502 | model returned nothing |
+| `GEMINI_UNAVAILABLE` | 503 | Gemini remained overloaded after automatic retries |
 | `CHAT_FAILED` | 502 | upstream Gemini call failed |
 
+Transient Gemini overload and rate-limit responses are retried up to twice with
+increasing delays. If Gemini is still unavailable, the API returns
+`GEMINI_UNAVAILABLE`; wait briefly and resend the message.
+
 The request body is capped at 256 KB and the injected user-data context is
-truncated at 6 KB, so a long conversation cannot run away with the token budget.
+truncated at 6 KB.
 
 ## 4. Privacy, cost and abuse
 

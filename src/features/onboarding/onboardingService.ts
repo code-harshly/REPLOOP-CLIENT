@@ -175,6 +175,11 @@ export async function submitOnboarding(payload: OnboardingPayload): Promise<User
     fitnessLevel: payload.fitnessLevel,
     fitnessGoal: PRIMARY_GOAL_TO_FITNESS_GOAL[payload.primaryGoal],
     activityLevel: payload.activityLevel,
+    leaderboardCohort: payload.leaderboardCohort,
+    leaderboardGymId: payload.leaderboardGymId,
+    leaderboardGymName: payload.leaderboardGymName ?? '',
+    leaderboardGymCity: payload.leaderboardGymCity ?? '',
+    leaderboardOptIn: payload.leaderboardOptIn,
     profileCompleted: true,
     updatedAt: now,
   };

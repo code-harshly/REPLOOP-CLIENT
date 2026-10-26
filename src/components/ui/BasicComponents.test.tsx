@@ -69,6 +69,14 @@ describe('Button', () => {
     }
   });
 
+  it('constrains full-width buttons to their parent box', () => {
+    const tree = render(<Button fullWidth>Go</Button>);
+    const style = flat(host(tree.toJSON())[0].props.style);
+    expect(style.width).toBe('100%');
+    expect(style.boxSizing).toBe('border-box');
+    act(() => tree.unmount());
+  });
+
   it('dims when disabled', () => {
     const tree = render(<Button disabled>Go</Button>);
     expect(flat(host(tree.toJSON())[0].props.style).opacity).toBe(0.4);

@@ -93,3 +93,11 @@ server.ts       AI Coach proxy (holds GEMINI_API_KEY)
 supabase/       Postgres schema for the sync ledger (run in SQL Editor)
 docs/           Architecture, sync protocol, compliance, runbook
 ```
+
+### Public profile pictures
+
+Apply the client schema and the coach schema migrations through
+`COACH/supabase/coach_schema_v7.sql`, then run
+`CLIENTS/supabase/profile_pictures.sql` in the same Supabase project's SQL
+Editor. The migration creates a public-read `profile-pictures` bucket; signed-in
+users can upload or remove files only in their own user-ID folder.

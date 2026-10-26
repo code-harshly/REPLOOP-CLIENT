@@ -136,8 +136,9 @@ describe('OnboardingFlow submit failure', () => {
     pressByText(tree.root, 'Moderately Active');
     pressByText(tree.root, 'Review my plan');
 
-    // Step 3 → submit from the review screen.
-    await pressByTextAsync(tree.root, 'Complete Profile');
+    pressByText(tree.root, 'Continue');
+    expect(visibleText(tree)).toContain('Choose your leaderboard');
+    await pressByTextAsync(tree.root, 'Complete setup');
 
     expect(mockSubmit).toHaveBeenCalledTimes(1);
     expect(onDone).not.toHaveBeenCalled();
@@ -155,14 +156,15 @@ describe('OnboardingFlow submit failure', () => {
     pressByText(tree.root, 'Maintenance');
     pressByText(tree.root, 'Moderately Active');
     pressByText(tree.root, 'Review my plan');
-    await pressByTextAsync(tree.root, 'Complete Profile');
+    pressByText(tree.root, 'Continue');
+    await pressByTextAsync(tree.root, 'Complete setup');
 
     expect(mockSubmit).toHaveBeenCalledTimes(1);
     expect(onDone).toHaveBeenCalledTimes(1);
   });
 });
 
-describe('OnboardingFlow three-step contract', () => {
+describe('OnboardingFlow leaderboard setup', () => {
   async function reachReview() {
     mockSubmit.mockResolvedValueOnce(undefined);
     const onDone = jest.fn();
@@ -178,7 +180,8 @@ describe('OnboardingFlow three-step contract', () => {
 
   it('submits the same payload shape as the two-step flow', async () => {
     const { tree } = await reachReview();
-    await pressByTextAsync(tree.root, 'Complete Profile');
+    pressByText(tree.root, 'Continue');
+    await pressByTextAsync(tree.root, 'Complete setup');
     expect(mockSubmit).toHaveBeenCalledTimes(1);
     expect(mockSubmit.mock.calls[0][0]).toMatchObject({
       fitnessLevel: 'intermediate',
@@ -187,9 +190,23 @@ describe('OnboardingFlow three-step contract', () => {
       age: 25,
     });
     const payload = mockSubmit.mock.calls[0][0];
-    expect(Object.keys(payload).sort()).toEqual(
-      ['activityLevel', 'age', 'fitnessLevel', 'heightCm', 'heightUnit', 'primaryGoal', 'weightKg', 'weightUnit'].sort()
-    );
+    expect(payload).toMatchObject({
+      leaderboardCohort: 'home',
+      leaderboardGymId: null,
+      leaderboardOptIn: false,
+    });
+  });
+
+  it('only opts users into public leaderboard display after explicit consent', async () => {
+    const { tree } = await reachReview();
+    pressByText(tree.root, 'Continue');
+    const consent = tree.root.findByProps({ accessibilityRole: 'checkbox' });
+    act(() => {
+      (consent.props.onPress as () => void)();
+    });
+    await pressByTextAsync(tree.root, 'Complete setup');
+    expect(mockSubmit.mock.calls[0][0].leaderboardOptIn).toBe(true);
+    expect(mockSubmit.mock.calls[0][0].leaderboardCohort).toBe('home');
   });
 
   it('review screen summarizes level, goal, activity and targets', async () => {

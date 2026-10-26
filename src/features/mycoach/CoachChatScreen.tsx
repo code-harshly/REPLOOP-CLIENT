@@ -352,7 +352,7 @@ export const CoachChatScreen: React.FC<CoachChatScreenProps> = ({ coachId, coach
 
         {/* Composer — hidden once the program ends (read-only history) */}
         {canSend ? (
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 8 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 8, marginBottom: 16 }}>
           <TextInput
             value={draft}
             onChangeText={setDraft}

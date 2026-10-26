@@ -19,9 +19,17 @@ export interface OnboardingPayload {
   activityLevel: ActivityLevel;
   /** Resolved from signup dob, not asked again */
   age: number;
+  leaderboardCohort: 'gym' | 'home';
+  leaderboardGymId: string | null;
+  leaderboardGymName?: string;
+  leaderboardGymCity?: string;
+  leaderboardOptIn: boolean;
 }
 
-export type OnboardingDraft = Partial<OnboardingPayload>;
+export type OnboardingDraft = Partial<OnboardingPayload> & {
+  leaderboardGymName?: string;
+  leaderboardGymCity?: string;
+};
 
 export const ONBOARDING_FLAG_KEY = 'reploop_has_completed_onboarding_v1';
 export const ONBOARDING_DRAFT_KEY = 'reploop_onboarding_draft_v1';

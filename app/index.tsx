@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, startTransition } from 'react';
 import { View, StyleSheet, Text, BackHandler, AppState } from 'react-native';
 import { Image as ExpoImage } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -14,6 +14,7 @@ import { SettingsScreen } from '../src/features/settings/SettingsScreen';
 import { MyCoachScreen } from '../src/features/mycoach/MyCoachScreen';
 import { CoachChatScreen } from '../src/features/mycoach/CoachChatScreen';
 import { MuscleAnalysisScreen } from '../src/features/workout/MuscleAnalysisScreen';
+import { LeaderboardScreen } from '../src/features/leaderboard/LeaderboardScreen';
 import { ExploreScreen } from '../src/features/explore/ExploreScreen';
 import { ProfileScreen } from '../src/features/profile/ProfileScreen';
 import { AuthModal } from '../src/features/auth/AuthModal';
@@ -26,6 +27,7 @@ import { syncEngine } from '../src/sync/syncEngine';
 import { Dialog } from '../src/components/ui/Modals';
 import { resolveHardwareBackTarget } from '../src/lib/backNav';
 import { toLocalDateKey } from '../src/lib/dates';
+import { WeeklyStepsProvider } from '../src/lib/useWeeklySteps';
 import { User, WorkoutSession, MealSlot } from '../src/types';
 
 export default function MainApp() {
@@ -37,6 +39,7 @@ export default function MainApp() {
   const [currentTab, setCurrentTab] = useState<TabId>('home');
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isMuscleAnalysisOpen, setIsMuscleAnalysisOpen] = useState(false);
+  const [isLeaderboardOpen, setIsLeaderboardOpen] = useState(false);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const [isMyCoachOpen, setIsMyCoachOpen] = useState(false);
   const [coachChatCtx, setCoachChatCtx] = useState<{ coachId: string; coachName: string } | null>(null);
@@ -53,6 +56,7 @@ export default function MainApp() {
   // live; opening the chat (mark-read) or foregrounding recomputes it.
   const [hasCoachUnread, setHasCoachUnread] = useState(false);
   const [activeSession, setActiveSession] = useState<WorkoutSession | null>(localDb.getActiveSession());
+  const [isTemplateEditorOpen, setIsTemplateEditorOpen] = useState(false);
   const [showExitConfirm, setShowExitConfirm] = useState(false);
 
   // Mount-only-active: only the selected tab is mounted. This keeps tab
@@ -64,8 +68,8 @@ export default function MainApp() {
   // (the stutter felt on Android). Reading state through refs keeps the
   // identity stable — listing the states as deps would mint a new callback
   // every switch and defeat the memo.
-  const tabSelectState = useRef({ currentTab, isSettingsOpen, isMuscleAnalysisOpen, isAiChatOpen, exploreCtx, isProfileOpen, addFoodCtx, isMyCoachOpen, coachChatCtx, isOnboardingOpen });
-  tabSelectState.current = { currentTab, isSettingsOpen, isMuscleAnalysisOpen, isAiChatOpen, exploreCtx, isProfileOpen, addFoodCtx, isMyCoachOpen, coachChatCtx, isOnboardingOpen };
+  const tabSelectState = useRef({ currentTab, isSettingsOpen, isMuscleAnalysisOpen, isLeaderboardOpen, isAiChatOpen, exploreCtx, isProfileOpen, addFoodCtx, isMyCoachOpen, coachChatCtx, isOnboardingOpen });
+  tabSelectState.current = { currentTab, isSettingsOpen, isMuscleAnalysisOpen, isLeaderboardOpen, isAiChatOpen, exploreCtx, isProfileOpen, addFoodCtx, isMyCoachOpen, coachChatCtx, isOnboardingOpen };
   const handleSelectTab = useCallback((tab: TabId) => {
     const s = tabSelectState.current;
     // Re-selecting the active tab with no overlay open is a no-op — bail
@@ -76,6 +80,7 @@ export default function MainApp() {
       tab === s.currentTab &&
       !s.isSettingsOpen &&
       !s.isMuscleAnalysisOpen &&
+      !s.isLeaderboardOpen &&
       !s.isAiChatOpen &&
       !s.exploreCtx &&
       !s.isProfileOpen &&
@@ -90,6 +95,7 @@ export default function MainApp() {
     // and nav indicator own the frame.
     setIsSettingsOpen(false);
     setIsMuscleAnalysisOpen(false);
+    setIsLeaderboardOpen(false);
     setIsAiChatOpen(false);
     setExploreCtx(null);
     setIsProfileOpen(false);
@@ -97,9 +103,11 @@ export default function MainApp() {
     setCoachChatCtx(null);
     setAddFoodCtx(null);
     if (tab === s.currentTab) return;
-    // Phase 2 (next frame): the heavy unmount/remount lands after the nav
-    // has started animating instead of competing with it.
-    requestAnimationFrame(() => setCurrentTab(tab));
+    // Start the heavy unmount/remount as a transition after the nav has begun
+    // animating, so mounting Home/Workout does not delay the indicator update.
+    requestAnimationFrame(() => {
+      startTransition(() => setCurrentTab(tab));
+    });
   }, []);
 
   const handleOpenAiSheet = useCallback(() => setIsAiChatOpen(true), []);
@@ -230,7 +238,7 @@ export default function MainApp() {
     }
   };
 
-  const isOverlayOpen = isSettingsOpen || isMuscleAnalysisOpen || isAiChatOpen || isExploreOpen || isProfileOpen || isAddFoodOpen || isMyCoachOpen || isCoachChatOpen || isOnboardingOpen;
+  const isOverlayOpen = isSettingsOpen || isMuscleAnalysisOpen || isLeaderboardOpen || isAiChatOpen || isExploreOpen || isProfileOpen || isAddFoodOpen || isMyCoachOpen || isCoachChatOpen || isOnboardingOpen;
 
   // Android system back: overlays are plain Views (no nav stack), so without
   // this the OS exits the app from anywhere. Close the topmost overlay
@@ -238,6 +246,10 @@ export default function MainApp() {
   // No-op on iOS (the event never fires there).
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (isLeaderboardOpen) {
+        setIsLeaderboardOpen(false);
+        return true;
+      }
       const target = resolveHardwareBackTarget({
         coachChatOpen: isCoachChatOpen,
         myCoachOpen: isMyCoachOpen,
@@ -296,6 +308,7 @@ export default function MainApp() {
 
   return (
     <SafeAreaView style={[styles.root, { backgroundColor: tokens.bg }]} edges={['top', 'left', 'right']}>
+      <WeeklyStepsProvider>
       <View style={styles.container}>
 
         {/* Tab Screens — mount-only-active for speed. Inactive tabs unmount
@@ -311,10 +324,14 @@ export default function MainApp() {
                 onLogout={handleLogout}
                 onNavigateToWorkout={() => handleSelectTab('workout')}
                 onOpenMuscleAnalysis={() => setIsMuscleAnalysisOpen(true)}
+                onOpenLeaderboard={() => setIsLeaderboardOpen(true)}
               />
           )}
           {currentTab === 'workout' && (
-              <WorkoutScreen onOpenExplore={() => setExploreCtx({ tab: 'workouts', date: toLocalDateKey() })} />
+              <WorkoutScreen
+                onOpenExplore={() => setExploreCtx({ tab: 'workouts', date: toLocalDateKey() })}
+                onTemplateEditorVisibilityChange={setIsTemplateEditorOpen}
+              />
           )}
           {currentTab === 'diet' && (
               <DietScreen
@@ -346,6 +363,12 @@ export default function MainApp() {
         {isMuscleAnalysisOpen && (
           <FadeIn style={[styles.overlay, { backgroundColor: tokens.bg }]}>
             <MuscleAnalysisScreen onBack={() => setIsMuscleAnalysisOpen(false)} />
+          </FadeIn>
+        )}
+
+        {isLeaderboardOpen && (
+          <FadeIn style={[styles.overlay, { backgroundColor: tokens.bg }]}>
+            <LeaderboardScreen onBack={() => setIsLeaderboardOpen(false)} />
           </FadeIn>
         )}
 
@@ -419,9 +442,10 @@ export default function MainApp() {
           onSelectTab={handleSelectTab}
           onOpenAiSheet={handleOpenAiSheet}
           dots={{ coach: hasCoachUnread }}
-          visible={!activeSession && !isOverlayOpen}
+          visible={!activeSession && !isOverlayOpen && !isTemplateEditorOpen}
         />
       </View>
+      </WeeklyStepsProvider>
 
       {/* Sheet-style modals rendered outside so they cover the full SafeAreaView */}
       <AuthModal isOpen={isAuthOpen} onClose={() => setIsAuthOpen(false)} onSuccess={handleAuthSuccess} />

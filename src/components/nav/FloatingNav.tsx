@@ -122,6 +122,7 @@ export const FloatingNav: React.FC<FloatingNavProps> = React.memo(({
   // Every hook below must run on every render, including while hidden — an
   // early `return null` above them changes the hook count when `visible`
   // flips (e.g. opening an overlay, or starting a workout) and React throws.
+  const [selectedTab, setSelectedTab] = React.useState(currentTab);
   const [pillWidth, setPillWidth] = React.useState(0);
   const [tabOffsets, setTabOffsets] = React.useState<{ [key: number]: number }>({});
   const indicatorX = React.useRef(new Animated.Value(0)).current;
@@ -179,6 +180,7 @@ export const FloatingNav: React.FC<FloatingNavProps> = React.memo(({
   // same target and no-ops via commandedTarget — the animation leads the
   // content instead of trailing it, with no restart.
   const handlePressTab = React.useCallback((index: number, id: TabId) => {
+    setSelectedTab(id);
     const targetX = targetXForIndex(index);
     if (targetX !== null) {
       animateIndicatorTo(targetX);
@@ -187,6 +189,7 @@ export const FloatingNav: React.FC<FloatingNavProps> = React.memo(({
   }, [targetXForIndex, animateIndicatorTo, onSelectTab]);
 
   React.useEffect(() => {
+    setSelectedTab(currentTab);
     const tabIndex = tabs.findIndex((t) => t.id === currentTab);
     if (tabIndex === -1) return;
 
@@ -242,12 +245,14 @@ export const FloatingNav: React.FC<FloatingNavProps> = React.memo(({
           />
 
           {tabs.map((tab, index) => {
-            const isActive = currentTab === tab.id;
+            const isActive = selectedTab === tab.id;
             const Icon = tab.icon;
 
             return (
               <Pressable
                 key={tab.id}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: isActive }}
                 onPress={() => handlePressTab(index, tab.id)}
                 onLayout={(e) => handleTabLayout(index, e)}
                 style={({ pressed }) => [
@@ -363,8 +368,8 @@ const styles = StyleSheet.create({
     backgroundColor: '#22C55E',
   },
   tabLabel: {
-    fontSize: 10,
-    lineHeight: 12,
+    fontSize: 11,
+    lineHeight: 13,
     letterSpacing: -0.2,
     marginTop: 3,
     textAlign: 'center',

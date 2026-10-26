@@ -202,10 +202,14 @@ export async function syncProfileToCloud(user: User): Promise<void> {
         id: user.id,
         email: user.email,
         name: user.name,
+        avatar_url: user.avatarUrl ?? null,
         dob: user.dob,
         sex: user.sex,
         height_cm: user.heightCm,
         weight_kg: user.weightKg,
+        leaderboard_cohort: user.leaderboardCohort ?? null,
+        leaderboard_gym_id: user.leaderboardGymId ?? null,
+        leaderboard_opt_in: user.leaderboardOptIn ?? false,
         updated_at: new Date().toISOString(),
       },
       { onConflict: 'id' }
@@ -524,4 +528,3 @@ export function toLocalUser(session: AuthSession, extras: Partial<User> & { name
     updatedAt: now,
   };
 }
-

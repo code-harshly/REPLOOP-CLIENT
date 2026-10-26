@@ -56,6 +56,8 @@ export const Screen: React.FC<{
         flex: 1,
         width: '100%',
         maxWidth: 512,
+        minWidth: 0,
+        boxSizing: 'border-box',
         alignSelf: 'center',
         paddingHorizontal: SPACING.screenPadding,
       }}>
@@ -286,6 +288,7 @@ export const Button: React.FC<{
           borderColor,
           borderWidth: 1,
           width: fullWidth ? '100%' : undefined,
+          boxSizing: fullWidth ? 'border-box' : undefined,
           opacity: disabled ? 0.4 : isPressed ? 0.85 : 1,
         },
         style,
@@ -333,7 +336,9 @@ export const IconButton: React.FC<{
   return (
     <Pressable
       accessibilityLabel={label}
+      accessibilityRole="button"
       onPress={disabled ? undefined : onPress}
+      hitSlop={size === 'sm' ? 6 : size === 'md' ? 2 : undefined}
       style={({ pressed }) => [
         styles.iconButton,
         {
@@ -1013,9 +1018,12 @@ const styles = StyleSheet.create({
   },
   inputContainer: {
     width: '100%',
+    maxWidth: '100%',
     minWidth: 0,
     flexShrink: 1,
     marginBottom: SPACING.md,
+    alignSelf: 'stretch',
+    boxSizing: 'border-box',
   },
   inputLabel: {
     fontSize: 13,
@@ -1025,7 +1033,9 @@ const styles = StyleSheet.create({
   textInput: {
     height: 48,
     width: '100%',
+    maxWidth: '100%',
     minWidth: 0,
+    boxSizing: 'border-box',
     paddingHorizontal: SPACING.lg,
     paddingVertical: SPACING.md,
     borderRadius: BORDER_RADIUS.md,

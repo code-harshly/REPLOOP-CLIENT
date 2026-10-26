@@ -26,6 +26,7 @@ function toCoachCard(row: any): CoachCard {
   return {
     id: row.id,
     name: row.name ?? '',
+    avatarUrl: row.avatar_url ?? null,
     gym: row.gym ?? '',
     specialties: Array.isArray(row.specialties) ? row.specialties : [],
     bio: row.bio ?? '',

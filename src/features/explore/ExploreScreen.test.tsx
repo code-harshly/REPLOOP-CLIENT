@@ -5,6 +5,8 @@ import { ExploreScreen, type ExploreTab } from './ExploreScreen';
 import { Button } from '../../components/ui/BasicComponents';
 import { Dialog } from '../../components/ui/Modals';
 import { GlassToggle } from '../../components/ui/GlassToggle';
+import { CardArtHeader } from '../../components/ui/CardArtHeader';
+import { Image } from 'expo-image';
 import { localDb } from '../../db/localDb';
 import type { User } from '../../types';
 
@@ -118,6 +120,22 @@ beforeEach(async () => {
 });
 
 describe('ExploreScreen', () => {
+  it('uses the first workout exercise illustration as Explore card artwork', () => {
+    const tree = mountExplore();
+    const imagePath = 'images/flat/bench-press-start.webp';
+    const header = tree.root.findAllByType(CardArtHeader).find(
+      (node) => node.props.backgroundImagePath === imagePath
+    );
+    expect(header).toBeTruthy();
+
+    const background = tree.root.findAllByType(Image).find(
+      (image) => image.props.source.uri === `https://exercise-dataset.com/${imagePath}`
+    );
+    expect(background).toBeTruthy();
+    expect(background?.props.cachePolicy).toBe('disk');
+    act(() => tree.unmount());
+  });
+
   it('renders a blank page with a working back action', () => {
     let backed = 0;
     let tree: ReturnType<typeof create> | undefined;

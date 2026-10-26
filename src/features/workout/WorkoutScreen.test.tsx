@@ -1,11 +1,12 @@
 import { create, act } from 'react-test-renderer';
-import { Text } from 'react-native';
+import { StyleSheet, Text, TextInput } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ThemeProvider } from '../../theme/tokens';
-import { WorkoutScreen, getAssignedTemplates, getVisibleAssignedTemplates, getLiveLinkedCoachIds } from './WorkoutScreen';
+import { WorkoutScreen, getAssignedTemplates, getLiveLinkedCoachIds } from './WorkoutScreen';
 import { GlassToggle } from '../../components/ui/GlassToggle';
-import { Button, Input } from '../../components/ui/BasicComponents';
-import { ExercisePickerModal } from './ExercisePickerModal';
+import { Button, Card, Input } from '../../components/ui/BasicComponents';
+import { Dialog } from '../../components/ui/Modals';
+import { ExercisePickerScreen } from './ExercisePickerScreen';
 import { EXERCISE_LIBRARY } from '../../data/exercises';
 import { localDb } from '../../db/localDb';
 import type { WorkoutTemplate, User } from '../../types';
@@ -56,13 +57,19 @@ function makeTemplate(
   };
 }
 
-function mountScreen(onOpenExplore: () => void = () => {}): ReturnType<typeof create> {
+function mountScreen(
+  onOpenExplore: () => void = () => {},
+  onTemplateEditorVisibilityChange?: (visible: boolean) => void,
+): ReturnType<typeof create> {
   let tree: ReturnType<typeof create> | undefined;
   act(() => {
     tree = create(
       <SafeAreaProvider initialMetrics={METRICS}>
         <ThemeProvider>
-          <WorkoutScreen onOpenExplore={onOpenExplore} />
+          <WorkoutScreen
+            onOpenExplore={onOpenExplore}
+            onTemplateEditorVisibilityChange={onTemplateEditorVisibilityChange}
+          />
         </ThemeProvider>
       </SafeAreaProvider>
     );
@@ -137,22 +144,22 @@ describe('WorkoutScreen coach section', () => {
     act(() => tree.unmount());
   });
 
-  it('hides stale stamps once pairings are known, keeping the live coach programs', () => {
+  it('shows assigned programs even when the cached pairings do not include their coach', () => {
     localDb.upsertTemplate(makeTemplate('t1', 'Old Demo Plan', 'coach-old'));
     localDb.upsertTemplate(makeTemplate('t2', 'Coach Hypertrophy', 'coach-9'));
     localDb.setLinkedCoaches([
-      { coachId: 'coach-9', status: 'active', expiresAt: '2999-01-01T00:00:00.000Z' },
+      { coachId: 'other-coach', status: 'active', expiresAt: '2999-01-01T00:00:00.000Z' },
     ]);
 
     const tree = mountScreen();
-    expect(textOf(tree)).toContain('Coach (1)');
+    expect(textOf(tree)).toContain('Coach (2)');
 
     act(() => {
       tree.root.findByType(GlassToggle).props.onChange('coach');
     });
     const text = textOf(tree);
     expect(text).toContain('Coach Hypertrophy');
-    expect(text).not.toContain('Old Demo Plan');
+    expect(text).toContain('Old Demo Plan');
 
     act(() => tree.unmount());
   });
@@ -169,24 +176,6 @@ describe('WorkoutScreen coach section', () => {
     expect(textOf(tree)).toContain('No programs from your coach yet');
 
     act(() => tree.unmount());
-  });
-});
-
-describe('getVisibleAssignedTemplates', () => {
-  const stale = makeTemplate('t1', 'Old Demo Plan', 'coach-old');
-  const live = makeTemplate('t2', 'Coach Hypertrophy', 'coach-9');
-  const mine = makeTemplate('t3', 'Mine');
-
-  it('hides nothing while pairings are unknown (null)', () => {
-    expect(getVisibleAssignedTemplates([stale, live, mine], null)).toEqual([stale, live]);
-  });
-
-  it('keeps only live-coach programs once pairings are known', () => {
-    expect(getVisibleAssignedTemplates([stale, live, mine], new Set(['coach-9']))).toEqual([live]);
-  });
-
-  it('shows none when paired with a coach that assigned nothing', () => {
-    expect(getVisibleAssignedTemplates([stale, live], new Set(['coach-other']))).toEqual([]);
   });
 });
 
@@ -220,13 +209,49 @@ describe('WorkoutScreen template editor (meal-style builder)', () => {
     // Two pickers mount (editor + preview modal); the editor's is titled
     // 'Add Exercise to Routine'.
     const picker = tree.root
-      .findAllByType(ExercisePickerModal)
+      .findAllByType(ExercisePickerScreen)
       .find((m) => m.props.title === 'Add Exercise to Routine');
     expect(picker).toBeTruthy();
     act(() => {
       picker!.props.onSelectExercise(EXERCISE_LIBRARY[0]);
     });
   }
+
+  function addExercise(tree: ReturnType<typeof create>, exerciseIndex: number) {
+    const picker = tree.root
+      .findAllByType(ExercisePickerScreen)
+      .find((m) => m.props.title === 'Add Exercise to Routine');
+    expect(picker).toBeTruthy();
+    act(() => {
+      picker!.props.onSelectExercise(EXERCISE_LIBRARY[exerciseIndex]);
+    });
+  }
+
+  it('reorders exercises and saves their new order', () => {
+    const tree = mountScreen();
+    openEditor(tree);
+    expect(textOf(tree)).not.toContain('QUICK START');
+    addFirstExercise(tree);
+    addExercise(tree, 1);
+
+    act(() => {
+      tree.root.findByProps({ accessibilityLabel: 'Move Dumbbell Bench Press up' }).props.onPress();
+    });
+    const saveBtn = tree.root
+      .findAllByType(Button)
+      .find((b) => b.props.children === 'Save');
+    act(() => {
+      saveBtn!.props.onPress();
+    });
+
+    const saved = localDb.getTemplates().find((t) => t.name === 'Push Day');
+    expect(saved?.exercises.map((exercise) => exercise.exerciseId)).toEqual([
+      EXERCISE_LIBRARY[1].id,
+      EXERCISE_LIBRARY[0].id,
+    ]);
+    expect(saved?.exercises.map((exercise) => exercise.sortOrder)).toEqual([0, 1]);
+    act(() => tree.unmount());
+  });
 
   it('adds an exercise card with no rep/weight/set controls', () => {
     const tree = mountScreen();
@@ -236,8 +261,7 @@ describe('WorkoutScreen template editor (meal-style builder)', () => {
     const text = textOf(tree);
     expect(text).toContain('Bench Press (Barbell)');
     expect(text).toContain('3 sets');
-    // Totals preview card (text nodes split in JSON, so match fragments).
-    expect(text).toContain('exercise');
+    expect(text).toContain('EXERCISES');
     // No configuration controls remain — pure pick-and-save. (Matched on
     // accessibility labels: bare 'Weight' would also hit fontWeight keys.)
     expect(
@@ -251,6 +275,39 @@ describe('WorkoutScreen template editor (meal-style builder)', () => {
     act(() => tree.unmount());
   });
 
+  it('keeps exercise reorder actions on their own row and uses the coach notes field style', () => {
+    const tree = mountScreen();
+    openEditor(tree);
+    addFirstExercise(tree);
+
+    const header = tree.root.findAll(
+      (node: any) => typeof node.props?.testID === 'string' &&
+        node.props.testID.startsWith('template-exercise-header-')
+    )[0];
+    const exerciseId = header.props.testID.replace('template-exercise-header-', '');
+    const actions = tree.root.findByProps({ testID: `template-exercise-actions-${exerciseId}` });
+    expect(header.parent).toBe(actions.parent);
+
+    const notesInput = tree.root.findAllByType(Input).find((input) => input.props.label === 'Notes');
+    expect(notesInput?.props.multiline).toBeUndefined();
+    act(() => tree.unmount());
+  });
+
+  it('keeps the new-template title after entering a name', () => {
+    const tree = mountScreen();
+    clearTemplates();
+    const newBtn = tree.root
+      .findAllByType(Button)
+      .find((b) => JSON.stringify(b.props.children).includes('New Template'));
+    act(() => newBtn!.props.onPress());
+    const nameInput = tree.root.findAllByType(Input).find((input) => input.props.label === 'Template Name');
+    act(() => nameInput!.props.onChange('Push Day'));
+
+    expect(textOf(tree)).toContain('New Template');
+    expect(textOf(tree)).not.toContain('Edit Template');
+    act(() => tree.unmount());
+  });
+
   it('saves the template exercise-only, without rep/weight targets', () => {
     const tree = mountScreen();
     openEditor(tree);
@@ -258,7 +315,7 @@ describe('WorkoutScreen template editor (meal-style builder)', () => {
 
     const saveBtn = tree.root
       .findAllByType(Button)
-      .find((b) => b.props.children === 'Save Template');
+      .find((b) => b.props.children === 'Save');
     expect(saveBtn).toBeTruthy();
     act(() => {
       saveBtn!.props.onPress();
@@ -289,10 +346,168 @@ describe('WorkoutScreen template editor (meal-style builder)', () => {
     });
     const saveBtn = tree.root
       .findAllByType(Button)
-      .find((b) => b.props.children === 'Save Template');
+      .find((b) => b.props.children === 'Save');
     expect(saveBtn).toBeTruthy();
     expect(saveBtn!.props.disabled).toBe(true);
 
+    act(() => tree.unmount());
+  });
+
+  it('opens the template editor as a full-page screen with a back action', () => {
+    const tree = mountScreen();
+    clearTemplates();
+    const newBtn = tree.root
+      .findAllByType(Button)
+      .find((b) => JSON.stringify(b.props.children).includes('New Template'));
+    act(() => {
+      newBtn!.props.onPress();
+    });
+
+    expect(tree.root.findByProps({ testID: 'template-builder-screen' })).toBeTruthy();
+    expect(tree.root.findByProps({ accessibilityLabel: 'Back to templates' })).toBeTruthy();
+    expect(tree.root.findAll((node: any) => String(node.type) === 'Modal')).toHaveLength(0);
+    act(() => {
+      tree.root.findByProps({ accessibilityLabel: 'Back to templates' }).props.onPress();
+    });
+    expect(tree.root.findAllByProps({ testID: 'template-builder-screen' })).toHaveLength(0);
+    act(() => tree.unmount());
+  });
+
+  it('shows a discard confirmation when leaving a changed template', () => {
+    const tree = mountScreen();
+    clearTemplates();
+    const newBtn = tree.root
+      .findAllByType(Button)
+      .find((b) => JSON.stringify(b.props.children).includes('New Template'));
+    act(() => newBtn!.props.onPress());
+    const nameInput = tree.root.findAllByType(Input).find((input) => input.props.label === 'Template Name');
+    act(() => nameInput!.props.onChange('Push Day'));
+
+    act(() => tree.root.findByProps({ accessibilityLabel: 'Back to templates' }).props.onPress());
+    expect(textOf(tree)).toContain('Discard changes?');
+    expect(textOf(tree)).toContain('unsaved template changes');
+
+    const discardDialog = () => tree.root.findAllByType(Dialog).find((dialog) => dialog.props.isOpen)!;
+    act(() => discardDialog().props.onClose());
+    expect(textOf(tree)).not.toContain('Discard changes?');
+    expect(tree.root.findAllByType(Input).find((input) => input.props.label === 'Template Name')?.props.value)
+      .toBe('Push Day');
+
+    act(() => tree.root.findByProps({ accessibilityLabel: 'Back to templates' }).props.onPress());
+    act(() => discardDialog().props.onConfirm());
+    expect(tree.root.findAllByProps({ testID: 'template-builder-screen' })).toHaveLength(0);
+    expect(localDb.getTemplates()).toHaveLength(0);
+    act(() => tree.unmount());
+  });
+
+  it('hides the bottom navigation while the template editor is open', () => {
+    const visibilityChanges: boolean[] = [];
+    const tree = mountScreen(() => {}, (visible) => visibilityChanges.push(visible));
+    clearTemplates();
+    const newBtn = tree.root
+      .findAllByType(Button)
+      .find((b) => JSON.stringify(b.props.children).includes('New Template'));
+
+    act(() => newBtn!.props.onPress());
+    expect(visibilityChanges).toEqual([true]);
+
+    act(() => tree.root.findByProps({ accessibilityLabel: 'Back to templates' }).props.onPress());
+    expect(visibilityChanges).toEqual([true, false]);
+    act(() => tree.unmount());
+  });
+
+  it('keeps Save in the fixed template header and the editor scroll safe content', () => {
+    const tree = mountScreen();
+    clearTemplates();
+    const newBtn = tree.root
+      .findAllByType(Button)
+      .find((b) => JSON.stringify(b.props.children).includes('New Template'));
+
+    act(() => newBtn!.props.onPress());
+
+    const header = tree.root.findByProps({ testID: 'template-builder-header' });
+    const fields = tree.root.findByProps({ testID: 'template-builder-fields' });
+    expect(header.findAllByType(Button).some((button) => button.props.children === 'Save')).toBe(true);
+    expect(StyleSheet.flatten(fields.props.contentContainerStyle).paddingBottom)
+      .toBeGreaterThanOrEqual(METRICS.insets.bottom + 48);
+    act(() => tree.unmount());
+  });
+
+  it('matches coach builder gutters and keeps form and exercise cards constrained', () => {
+    const tree = mountScreen();
+    openEditor(tree);
+    addFirstExercise(tree);
+
+    const header = tree.root.findByProps({ testID: 'template-builder-header' });
+    const fields = tree.root.findByProps({ testID: 'template-builder-fields' });
+    const exerciseSection = tree.root.findByProps({ testID: 'template-exercise-section' });
+    const addExerciseButton = exerciseSection.findAllByType(Button)
+      .find((button) => button.props.children === 'Add Exercise');
+    const detailsSection = tree.root.findByProps({ testID: 'template-builder-details' });
+    const templateNameField = tree.root.findAllByType(TextInput)
+      .find((input) => input.props.placeholder === 'e.g. Upper Body Hypertrophy');
+    const exerciseCard = tree.root.findAll(
+      (node: any) => typeof node.props?.testID === 'string' &&
+        node.props.testID.startsWith('template-exercise-card-')
+    )[0];
+
+    expect(StyleSheet.flatten(header.props.style).paddingHorizontal).toBe(16);
+    expect(StyleSheet.flatten(header.props.style).boxSizing).toBe('border-box');
+    expect(StyleSheet.flatten(fields.props.contentContainerStyle).width).toBe('100%');
+    expect(StyleSheet.flatten(fields.props.contentContainerStyle).boxSizing).toBe('border-box');
+    expect(StyleSheet.flatten(exerciseSection.props.style).marginHorizontal).toBe(16);
+    expect(StyleSheet.flatten(detailsSection.props.style).marginHorizontal).toBe(16);
+    expect(addExerciseButton).toBeTruthy();
+    expect(addExerciseButton!.props.fullWidth).toBe(true);
+    expect(templateNameField).toBeTruthy();
+    expect(StyleSheet.flatten(templateNameField!.props.style).width).toBe('100%');
+    expect(StyleSheet.flatten(templateNameField!.props.style).boxSizing).toBe('border-box');
+    const exerciseContent = exerciseCard.findByType(Card);
+    expect(StyleSheet.flatten(exerciseContent.props.style).width).toBe('100%');
+    expect(StyleSheet.flatten(exerciseContent.props.style).paddingHorizontal).toBe(16);
+    expect(StyleSheet.flatten(exerciseContent.props.style).paddingVertical).toBe(12);
+    expect(StyleSheet.flatten(exerciseContent.props.style).boxSizing).toBe('border-box');
+    expect(StyleSheet.flatten(exerciseContent.props.style).gap).toBe(12);
+    const details = tree.root.findByProps({ testID: 'template-builder-details' }).findByType(Card);
+    expect(StyleSheet.flatten(details.props.style).width).toBe('100%');
+    act(() => tree.unmount());
+  });
+
+  it('places the exercise picker above the full-page template editor', () => {
+    const tree = mountScreen();
+    clearTemplates();
+    const newBtn = tree.root
+      .findAllByType(Button)
+      .find((b) => JSON.stringify(b.props.children).includes('New Template'));
+    act(() => newBtn!.props.onPress());
+    const emptyExercises = tree.root.findByProps({ testID: 'template-empty-exercises' });
+    expect(emptyExercises).toBeTruthy();
+    act(() => emptyExercises.props.onPress());
+
+    const picker = tree.root.findByProps({ testID: 'exercise-picker-screen' });
+    const editor = tree.root.findByProps({ testID: 'template-builder-screen' });
+    expect(StyleSheet.flatten(picker.props.style).zIndex)
+      .toBeGreaterThan(StyleSheet.flatten(editor.props.style).zIndex);
+    expect(StyleSheet.flatten(picker.props.style).left).toBeLessThan(0);
+    expect(StyleSheet.flatten(picker.props.style).right).toBeLessThan(0);
+    act(() => tree.unmount());
+  });
+
+  it('updates the modification timestamp when saving an edited template', () => {
+    localDb.getTemplates().forEach((template) => localDb.deleteTemplate(template.id));
+    const original = makeTemplate('edit-1', 'Original');
+    original.updatedAt = '2020-01-01T00:00:00.000Z';
+    localDb.upsertTemplate(original);
+    const tree = mountScreen();
+    act(() => tree.root.findAllByProps({ accessibilityLabel: 'Edit Template' })[0].props.onPress());
+
+    const nameInput = tree.root.findAllByType(Input).find((input) => input.props.label === 'Template Name');
+    act(() => nameInput!.props.onChange('Renamed'));
+    const saveButton = tree.root.findAllByType(Button).find((button) => button.props.children === 'Save');
+    act(() => saveButton!.props.onPress());
+
+    expect(localDb.getTemplates().find((template) => template.id === original.id)?.updatedAt)
+      .not.toBe(original.updatedAt);
     act(() => tree.unmount());
   });
 });

@@ -2,7 +2,6 @@ import React from 'react';
 import { View, Text, Pressable, ScrollView, TextInput, StyleSheet } from 'react-native';
 import { useTheme } from '../../theme/tokens';
 import { Card } from '../../components/ui/BasicComponents';
-import { ExerciseThumbnail } from '../workout/ExerciseThumbnail';
 import { EXERCISE_LIBRARY } from '../../data/exercises';
 import type { ExploreTemplate } from '../../data/exploreTemplates';
 import { mealTotals, type ExploreMeal } from '../../data/exploreMeals';
@@ -192,15 +191,9 @@ export const WorkoutExploreCard: React.FC<WorkoutCardProps> = ({
       <Card elevated style={[styles.card, styles.artCard]}>
         <CardArtHeader
           color={color}
+          backgroundImagePath={firstEx?.images?.main ?? firstEx?.images?.start ?? firstEx?.images?.peak}
           height={artHeight}
           radius={0}
-          pictogram={
-            <View style={styles.artThumb}>
-              {firstEx ? (
-                <ExerciseThumbnail name={firstEx.name} size={hero ? 56 : 48} />
-              ) : null}
-            </View>
-          }
           topLeft={
             <>
               <ArtPill>

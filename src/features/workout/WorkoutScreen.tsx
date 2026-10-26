@@ -7,6 +7,9 @@ import {
   Pressable,
   BackHandler,
   RefreshControl,
+  Keyboard,
+  KeyboardAvoidingView,
+  Platform,
 } from 'react-native';
 import { useTheme } from '../../theme/tokens';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -33,43 +36,30 @@ import {
 } from '../../components/ui/BasicComponents';
 import { GlassToggle } from '../../components/ui/GlassToggle';
 import { SPACING, BORDER_RADIUS } from '../../theme/spacing';
-import { BottomSheet, Dialog } from '../../components/ui/Modals';
+import { Dialog } from '../../components/ui/Modals';
 import { WorkoutPreviewModal } from './WorkoutPreviewModal';
 import {
   Play,
   Plus,
   Trash2,
   Edit2,
-  Dumbbell,
   Compass,
+  ChevronLeft,
+  ChevronDown,
+  ChevronUp,
+  Dumbbell,
 } from 'lucide-react-native';
 import { ActiveWorkoutView } from './ActiveWorkoutView';
 import { TemplateDetailScreen } from './TemplateDetailScreen';
 import { formatPrescription, buildPlannedSets } from './prescription';
 import { canCreateTemplate } from '../../lib/premium';
 import { PremiumSheet } from '../explore/PremiumSheet';
-import { ExercisePickerModal } from './ExercisePickerModal';
+import { ExercisePickerScreen } from './ExercisePickerScreen';
 import { ExerciseThumbnail } from './ExerciseThumbnail';
 
 /** Templates assigned by the coach (synced rows stamped with assignedBy). */
 export function getAssignedTemplates(templates: WorkoutTemplate[]): WorkoutTemplate[] {
   return templates.filter((t) => t.assignedBy && !t.deletedAt);
-}
-
-/**
- * Coach tab visibility: only programs stamped by a currently-linked (live)
- * coach. Pass null when pairings have never been fetched (offline / fresh) —
- * then nothing is hidden so synced programs are never lost behind an
- * unknown link state. Stale stamps from old test shares stay in the store
- * but are hidden once links are known.
- */
-export function getVisibleAssignedTemplates(
-  templates: WorkoutTemplate[],
-  liveCoachIds: Set<string> | null
-): WorkoutTemplate[] {
-  const assigned = getAssignedTemplates(templates);
-  if (liveCoachIds === null) return assigned;
-  return assigned.filter((t) => t.assignedBy && liveCoachIds.has(t.assignedBy));
 }
 
 /** Live coach ids from the cached pairing mirror (null = never fetched). */
@@ -87,14 +77,18 @@ export function getLiveLinkedCoachIds(
 
 interface WorkoutScreenProps {
   onOpenExplore: () => void;
+  onTemplateEditorVisibilityChange?: (visible: boolean) => void;
 }
 
-export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({ onOpenExplore }) => {
+export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({
+  onOpenExplore,
+  onTemplateEditorVisibilityChange,
+}) => {
   const { tokens } = useTheme();
   const insets = useSafeAreaInsets();
 
   // Top Section: 'templates' | 'coach'
-  // (Library tab removed — exercise search lives in the ExercisePickerModal
+  // (Library tab removed — exercise search lives in the ExercisePickerScreen
   // used by template editing, preview and active sessions. History lives on
   // Home — this tab's second section shows coach-assigned programs.)
   const [activeTab, setActiveTab] = useState<'templates' | 'coach'>('templates');
@@ -109,16 +103,9 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({ onOpenExplore }) =
   const [linkedCoaches, setLinkedCoaches] = useState(() => localDb.getLinkedCoaches());
   const [coachLinksFetchedAt, setCoachLinksFetchedAt] = useState<string | null>(() => localDb.getCoachLinksFetchedAt());
 
-  // Coach programs: only rows stamped by a currently-linked (live) coach.
-  // While pairings have never been fetched (offline/fresh), nothing is
-  // hidden so synced programs are never lost behind an unknown link state.
-  const assignedTemplates = useMemo(
-    () => getVisibleAssignedTemplates(
-      templates,
-      getLiveLinkedCoachIds(linkedCoaches, coachLinksFetchedAt)
-    ),
-    [templates, linkedCoaches, coachLinksFetchedAt]
-  );
+  // Assigned programs remain visible even if the local pairing cache is stale
+  // or unavailable; the coach assignment stamp is the authoritative marker.
+  const assignedTemplates = useMemo(() => getAssignedTemplates(templates), [templates]);
   const hasLiveCoach = (getLiveLinkedCoachIds(linkedCoaches, coachLinksFetchedAt)?.size ?? 0) > 0;
 
   // Active Session Timer
@@ -127,6 +114,8 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({ onOpenExplore }) =
   // Modals & Editors
   const [isTemplateEditorOpen, setIsTemplateEditorOpen] = useState(false);
   const [editingTemplate, setEditingTemplate] = useState<WorkoutTemplate | null>(null);
+  const [templateEditorInitial, setTemplateEditorInitial] = useState<WorkoutTemplate | null>(null);
+  const [showTemplateDiscardConfirm, setShowTemplateDiscardConfirm] = useState(false);
   const [exercisePickerOpen, setExercisePickerOpen] = useState(false);
   const [showPremium, setShowPremium] = useState(false);
   const [isWorkoutPreviewOpen, setIsWorkoutPreviewOpen] = useState(false);
@@ -135,6 +124,58 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({ onOpenExplore }) =
   // Set when a template card's info area is tapped; cleared on back/start.
   const [detailTemplateId, setDetailTemplateId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<WorkoutTemplate | null>(null);
+
+  const finishTemplateEditor = () => {
+    setIsTemplateEditorOpen(false);
+    setEditingTemplate(null);
+    setTemplateEditorInitial(null);
+    setExercisePickerOpen(false);
+    setShowTemplateDiscardConfirm(false);
+    onTemplateEditorVisibilityChange?.(false);
+  };
+
+  const templateEditorDirty = Boolean(
+    editingTemplate &&
+    templateEditorInitial &&
+    (
+      editingTemplate.name !== templateEditorInitial.name ||
+      (editingTemplate.notes ?? '') !== (templateEditorInitial.notes ?? '') ||
+      editingTemplate.exercises.length !== templateEditorInitial.exercises.length ||
+      editingTemplate.exercises.some((exercise, index) => {
+        const initial = templateEditorInitial.exercises[index];
+        return !initial || exercise.id !== initial.id ||
+          exercise.exerciseId !== initial.exerciseId ||
+          exercise.sortOrder !== initial.sortOrder ||
+          exercise.plannedSets !== initial.plannedSets ||
+          exercise.plannedReps !== initial.plannedReps ||
+          exercise.plannedWeightKg !== initial.plannedWeightKg ||
+          exercise.note !== initial.note;
+      })
+    )
+  );
+
+  const requestCloseTemplateEditor = () => {
+    Keyboard.dismiss();
+    if (templateEditorDirty) {
+      setShowTemplateDiscardConfirm(true);
+      return;
+    }
+    finishTemplateEditor();
+  };
+
+  useEffect(() => {
+    if (!isTemplateEditorOpen) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (exercisePickerOpen) return false;
+      if (showTemplateDiscardConfirm) {
+        setShowTemplateDiscardConfirm(false);
+        return true;
+      }
+      requestCloseTemplateEditor();
+      return true;
+    });
+    return () => sub.remove();
+  }, [exercisePickerOpen, isTemplateEditorOpen, showTemplateDiscardConfirm, templateEditorDirty]);
 
   const handleOpenPreview = (template?: WorkoutTemplate) => {
     setPreviewTemplate(template || null);
@@ -312,6 +353,18 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({ onOpenExplore }) =
     });
   };
 
+  const moveTemplateExercise = (index: number, direction: -1 | 1) => {
+    if (!editingTemplate) return;
+    const targetIndex = index + direction;
+    if (targetIndex < 0 || targetIndex >= editingTemplate.exercises.length) return;
+    const exercises = [...editingTemplate.exercises];
+    [exercises[index], exercises[targetIndex]] = [exercises[targetIndex], exercises[index]];
+    setEditingTemplate({
+      ...editingTemplate,
+      exercises: exercises.map((exercise, sortOrder) => ({ ...exercise, sortOrder })),
+    });
+  };
+
   // ==========================================
   // VIEW: FULL SCREEN ACTIVE SESSION LOGGING
   // ==========================================
@@ -407,7 +460,7 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({ onOpenExplore }) =
                     setShowPremium(true);
                     return;
                   }
-                  setEditingTemplate({
+                  const template: WorkoutTemplate = {
                     id: generateId(),
                     userId: localDb.getUser()?.id || 'default_user',
                     name: '',
@@ -416,8 +469,12 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({ onOpenExplore }) =
                     exercises: [],
                     createdAt: new Date().toISOString(),
                     updatedAt: new Date().toISOString(),
-                  });
+                  };
+                  setEditingTemplate(template);
+                  setTemplateEditorInitial(template);
+                  setShowTemplateDiscardConfirm(false);
                   setIsTemplateEditorOpen(true);
+                  onTemplateEditorVisibilityChange?.(true);
                 }}
                 size="sm"
                 variant="secondary"
@@ -476,8 +533,12 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({ onOpenExplore }) =
                           label="Edit Template"
                           icon={<Edit2 size={15} color={tokens.textPrimary} />}
                           onPress={() => {
-                            setEditingTemplate(tmpl);
+                            const draft = { ...tmpl, exercises: tmpl.exercises.map((exercise) => ({ ...exercise })) };
+                            setEditingTemplate(draft);
+                            setTemplateEditorInitial(draft);
+                            setShowTemplateDiscardConfirm(false);
                             setIsTemplateEditorOpen(true);
+                            onTemplateEditorVisibilityChange?.(true);
                           }}
                         />
                         <IconButton
@@ -620,53 +681,83 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({ onOpenExplore }) =
         )}
       </ScrollView>
 
-      {/* Template Editor Modal — meal-builder style: name, add exercises
-          with stepper targets, live totals, pinned Save footer. */}
+      {/* Guided template builder: name and order exercises. */}
       {editingTemplate && (
-        <BottomSheet
-          isOpen={isTemplateEditorOpen}
-          onClose={() => {
-            setIsTemplateEditorOpen(false);
-            setEditingTemplate(null);
-          }}
-          title={editingTemplate.name ? 'Edit Template' : 'New Workout Template'}
-          subtitle={
-            editingTemplate.exercises.length === 0
-              ? 'Name it, then add exercises'
-              : `${editingTemplate.exercises.length} exercise${editingTemplate.exercises.length === 1 ? '' : 's'} • ${editingTemplate.exercises.reduce((sum, te) => sum + (te.plannedSets || 0), 0)} sets`
-          }
-          size="lg"
-          scroll={false}
+        <KeyboardAvoidingView
+          testID="template-builder-screen"
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={[styles.templateBuilderScreen, { backgroundColor: tokens.bg }]}
         >
+          <View testID="template-builder-header" style={styles.templateBuilderHeader}>
+            <Pressable
+              onPress={requestCloseTemplateEditor}
+              accessibilityRole="button"
+              accessibilityLabel="Back to templates"
+              style={[styles.templateBuilderBack, { backgroundColor: tokens.surfaceElevated, borderColor: tokens.border }]}
+            >
+              <ChevronLeft size={20} color={tokens.textPrimary} />
+            </Pressable>
+            <Text style={[styles.templateBuilderTitle, { color: tokens.textPrimary }]}>
+              {templateEditorInitial?.name ? 'Edit Template' : 'New Template'}
+            </Text>
+            <Button
+              size="sm"
+              disabled={!editingTemplate.name.trim()}
+              onPress={() => {
+                localDb.upsertTemplate({
+                  ...editingTemplate,
+                  name: editingTemplate.name.trim(),
+                  exercises: editingTemplate.exercises.map((exercise, sortOrder) => ({
+                    ...exercise,
+                    templateId: editingTemplate.id,
+                    sortOrder,
+                  })),
+                  updatedAt: new Date().toISOString(),
+                });
+                finishTemplateEditor();
+              }}
+            >
+              Save
+            </Button>
+          </View>
           <View style={styles.editorWrap}>
             <ScrollView
+              testID="template-builder-fields"
               style={styles.editorScroll}
-              contentContainerStyle={styles.editorScrollContent}
+              contentContainerStyle={[
+                styles.editorScrollContent,
+                { paddingBottom: Math.max(insets.bottom, SPACING.md) + 48 },
+              ]}
               showsVerticalScrollIndicator={false}
               keyboardShouldPersistTaps="handled"
             >
-              <Input
-                label="Template Name"
-                placeholder="e.g. Upper Body Hypertrophy"
-                value={editingTemplate.name}
-                onChange={(val) => setEditingTemplate({ ...editingTemplate, name: val })}
-              />
-              <Input
-                label="Notes (optional)"
-                placeholder="Focus on high tension RDLs and paused bench"
-                value={editingTemplate.notes || ''}
-                onChange={(val) => setEditingTemplate({ ...editingTemplate, notes: val })}
-              />
+              <View testID="template-builder-details" style={styles.templateBuilderSection}>
+                <Card style={styles.templateDetailsCard}>
+                  <Input
+                    label="Template Name"
+                    placeholder="e.g. Upper Body Hypertrophy"
+                    value={editingTemplate.name}
+                    onChange={(val) => setEditingTemplate({ ...editingTemplate, name: val })}
+                  />
+                  <Input
+                    label="Notes"
+                    placeholder="Focus, progression scheme, week of cycle…"
+                    value={editingTemplate.notes || ''}
+                    onChange={(val) => setEditingTemplate({ ...editingTemplate, notes: val })}
+                  />
+                </Card>
+              </View>
 
-              <View style={styles.modalSubSection}>
+              <View testID="template-exercise-section" style={styles.modalSubSection}>
                 <View style={styles.modalSubHeader}>
                   <Text style={[styles.sectionLabel, { color: tokens.textSecondary }]}>
-                    ADD EXERCISES ({editingTemplate.exercises.length})
+                    EXERCISES ({editingTemplate.exercises.length})
                   </Text>
                 </View>
 
                 {editingTemplate.exercises.length === 0 ? (
-                  <View
+                  <Pressable
+                    testID="template-empty-exercises"
                     style={[
                       styles.emptyExerciseArea,
                       {
@@ -674,35 +765,17 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({ onOpenExplore }) =
                         backgroundColor: tokens.surfaceElevated,
                       },
                     ]}
+                    onPress={() => {
+                      Keyboard.dismiss();
+                      setExercisePickerOpen(true);
+                    }}
                   >
-                    <View
-                      style={{
-                        width: 56,
-                        height: 56,
-                        borderRadius: 28,
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        backgroundColor: tokens.accent,
-                        marginBottom: 12,
-                      }}
-                    >
-                      <Dumbbell size={26} color={tokens.onAccent} />
-                    </View>
-                    <Text style={[styles.emptyExerciseTitle, { color: tokens.textPrimary }]}>
-                      No exercises added yet
-                    </Text>
+                    <Dumbbell size={28} color={tokens.textDisabled} style={{ marginBottom: 8 }} />
+                    <Text style={[styles.emptyExerciseTitle, { color: tokens.textPrimary }]}>No exercises yet</Text>
                     <Text style={[styles.emptyExerciseSubtitle, { color: tokens.textSecondary }]}>
-                      Tap below to browse 150+ exercises and build your custom routine.
+                      Tap to browse the library and add exercises to your routine.
                     </Text>
-                    <Button
-                      size="sm"
-                      onPress={() => setExercisePickerOpen(true)}
-                      icon={<Plus size={14} color={tokens.onAccent} />}
-                      style={{ marginTop: 12 }}
-                    >
-                      Add Exercise
-                    </Button>
-                  </View>
+                  </Pressable>
                 ) : (
                   <View style={styles.modalExerciseList}>
                     {editingTemplate.exercises.map((te, index) => {
@@ -710,136 +783,90 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({ onOpenExplore }) =
                       return (
                         <View
                           key={te.id || index}
-                          style={[
-                            styles.exerciseCard,
-                            {
-                              backgroundColor: tokens.surfaceElevated,
-                              borderColor: tokens.border,
-                            },
-                          ]}
+                          testID={`template-exercise-card-${te.id || index}`}
+                          style={styles.templateExerciseCardWrap}
                         >
-                          <View style={styles.exerciseCardHeader}>
-                            <ExerciseThumbnail name={ex?.name || 'Exercise'} size={34} />
-                            <View style={styles.editorExText}>
-                              <Text numberOfLines={1} style={[styles.editorExName, { color: tokens.textPrimary }]}>
-                                {ex?.name || 'Exercise'}
-                              </Text>
-                              <Text style={[styles.editorExMeta, { color: tokens.textSecondary }]}>
-                                {ex?.primaryMuscle} • {ex?.equipment}
-                              </Text>
+                          <Card style={styles.exerciseCard}>
+                            <View testID={`template-exercise-header-${te.id || index}`} style={styles.exerciseCardHeader}>
+                              <ExerciseThumbnail name={ex?.name || 'Exercise'} images={ex?.images} size={40} />
+                              <View style={styles.editorExText}>
+                                <Text numberOfLines={1} style={[styles.editorExName, { color: tokens.textPrimary }]}>
+                                  {ex?.name || 'Exercise'}
+                                </Text>
+                                <Text style={[styles.editorExMeta, { color: tokens.textSecondary }]}>
+                                  {ex?.primaryMuscle || ''}{ex?.equipment ? ` • ${ex.equipment}` : ''}
+                                </Text>
+                              </View>
+                              <IconButton
+                                size="sm"
+                                variant="destructive"
+                                label={`Remove ${ex?.name || 'exercise'}`}
+                                icon={<Trash2 size={14} color={tokens.destructive} />}
+                                onPress={() => {
+                                  const updated = editingTemplate.exercises
+                                    .filter((_, exerciseIndex) => exerciseIndex !== index)
+                                    .map((exercise, sortOrder) => ({ ...exercise, sortOrder }));
+                                  setEditingTemplate({ ...editingTemplate, exercises: updated });
+                                }}
+                              />
                             </View>
-                            <View
-                              style={{
-                                paddingHorizontal: 10,
-                                paddingVertical: 5,
-                                borderRadius: 999,
-                                borderWidth: 1,
-                                borderColor: tokens.border,
-                                backgroundColor: tokens.surface,
-                              }}
-                            >
-                              <Text style={{ fontSize: 11, fontWeight: '800', color: tokens.textPrimary }}>
-                                {te.plannedSets || 3} × sets
-                              </Text>
-                            </View>
-                            <IconButton
-                              size="sm"
-                              variant="destructive"
-                              label="Remove exercise"
-                              icon={<Trash2 size={14} color="#EF4444" />}
-                              onPress={() => {
-                                const updated = editingTemplate.exercises.filter((_, i) => i !== index);
-                                setEditingTemplate({ ...editingTemplate, exercises: updated });
-                              }}
-                            />
-                          </View>
 
-                          <Text style={[styles.exercisePrescription, { color: tokens.textSecondary }]}>
-                            → {formatPrescription({ ...te, plannedSets: te.plannedSets || 3 })}
-                          </Text>
+                            <View testID={`template-exercise-actions-${te.id || index}`} style={styles.exerciseOrderActions}>
+                              <IconButton
+                                size="sm"
+                                label={`Move ${ex?.name || 'exercise'} up`}
+                                disabled={index === 0}
+                                icon={<ChevronUp size={15} color={tokens.textPrimary} />}
+                                onPress={() => moveTemplateExercise(index, -1)}
+                              />
+                              <IconButton
+                                size="sm"
+                                label={`Move ${ex?.name || 'exercise'} down`}
+                                disabled={index === editingTemplate.exercises.length - 1}
+                                icon={<ChevronDown size={15} color={tokens.textPrimary} />}
+                                onPress={() => moveTemplateExercise(index, 1)}
+                              />
+                            </View>
+                            <Text style={[styles.exercisePrescription, { color: tokens.textSecondary }]}>
+                              → {formatPrescription({ ...te, plannedSets: te.plannedSets || 3 })}
+                            </Text>
+                          </Card>
                         </View>
                       );
                     })}
                   </View>
                 )}
 
-                {editingTemplate.exercises.length > 0 && (
-                  <Pressable
-                    onPress={() => setExercisePickerOpen(true)}
-                    accessibilityLabel="Add exercise"
-                    style={({ pressed }) => [
-                      styles.addExerciseTrigger,
-                      {
-                        backgroundColor: tokens.surfaceElevated,
-                        borderColor: tokens.border,
-                        opacity: pressed ? 0.8 : 1,
-                      },
-                    ]}
-                  >
-                    <Plus size={18} color={tokens.textPrimary} />
-                    <Text style={[styles.addExerciseTriggerText, { color: tokens.textPrimary }]}>
-                      Add Exercise
-                    </Text>
-                  </Pressable>
-                )}
-
-                {editingTemplate.exercises.length > 0 && (
-                  <View
-                    style={{
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      paddingHorizontal: 16,
-                      paddingVertical: 12,
-                      borderRadius: 14,
-                      borderWidth: 1,
-                      borderColor: tokens.border,
-                      backgroundColor: tokens.surfaceElevated,
-                    }}
-                  >
-                    <Text style={{ fontSize: 12, fontWeight: '700', color: tokens.textSecondary }}>
-                      TOTAL VOLUME
-                    </Text>
-                    <Text style={{ fontSize: 14, fontWeight: '800', color: tokens.textPrimary }}>
-                      {editingTemplate.exercises.length} exercise{editingTemplate.exercises.length === 1 ? '' : 's'} • {editingTemplate.exercises.reduce((sum, te) => sum + (te.plannedSets || 0), 0)} sets
-                    </Text>
-                  </View>
-                )}
+                <Button
+                  fullWidth
+                  size="lg"
+                  variant="secondary"
+                  onPress={() => {
+                    Keyboard.dismiss();
+                    setExercisePickerOpen(true);
+                  }}
+                  icon={<Plus size={16} color={tokens.textPrimary} />}
+                >
+                  Add Exercise
+                </Button>
               </View>
             </ScrollView>
-
-            <View
-              style={[
-                styles.editorFooter,
-                {
-                  borderTopColor: tokens.border,
-                  backgroundColor: tokens.surface,
-                },
-              ]}
-            >
-              {!editingTemplate.name.trim() && (
-                <Text style={{ fontSize: 12, textAlign: 'center', marginBottom: 8, color: tokens.textSecondary }}>
-                  Name your template to save
-                </Text>
-              )}
-              <Button
-                fullWidth
-                disabled={!editingTemplate.name.trim()}
-                onPress={() => {
-                  localDb.upsertTemplate(editingTemplate);
-                  setIsTemplateEditorOpen(false);
-                  setEditingTemplate(null);
-                }}
-              >
-                Save Template
-              </Button>
-            </View>
           </View>
-        </BottomSheet>
+          <Dialog
+            isOpen={showTemplateDiscardConfirm}
+            onClose={() => setShowTemplateDiscardConfirm(false)}
+            title="Discard changes?"
+            description="Your unsaved template changes will be lost."
+            confirmText="Discard"
+            confirmVariant="destructive"
+            onConfirm={finishTemplateEditor}
+            cancelText="Keep editing"
+          />
+        </KeyboardAvoidingView>
       )}
 
       {/* Exercise Picker Modal for Template Creation / Editing */}
-      <ExercisePickerModal
+      <ExercisePickerScreen
         isOpen={exercisePickerOpen}
         onClose={() => setExercisePickerOpen(false)}
         title="Add Exercise to Routine"
@@ -881,6 +908,40 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({ onOpenExplore }) =
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+  },
+  templateBuilderScreen: {
+    ...StyleSheet.absoluteFill,
+    left: -SPACING.screenPadding,
+    right: -SPACING.screenPadding,
+    minWidth: 0,
+    boxSizing: 'border-box',
+    zIndex: 50,
+  },
+  templateBuilderHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    width: '100%',
+    minWidth: 0,
+    boxSizing: 'border-box',
+    paddingHorizontal: 16,
+    marginBottom: SPACING.lg,
+  },
+  templateBuilderBack: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+  },
+  templateBuilderTitle: {
+    flex: 1,
+    minWidth: 0,
+    fontSize: 18,
+    fontWeight: '800',
+    letterSpacing: -0.3,
   },
   header: {
     flexDirection: 'row',
@@ -1034,67 +1095,88 @@ const styles = StyleSheet.create({
   },
   editorWrap: {
     flex: 1,
+    width: '100%',
+    minWidth: 0,
+    boxSizing: 'border-box',
   },
   editorScroll: {
     flex: 1,
+    width: '100%',
+    minWidth: 0,
+    boxSizing: 'border-box',
   },
   editorScrollContent: {
+    width: '100%',
+    maxWidth: '100%',
+    minWidth: 0,
+    boxSizing: 'border-box',
     gap: 16,
-    paddingHorizontal: 20,
     paddingBottom: SPACING.md,
   },
-  editorFooter: {
-    paddingTop: SPACING.md,
-    paddingHorizontal: 20,
-    paddingBottom: 4,
-    borderTopWidth: 1,
+  templateBuilderSection: {
+    marginHorizontal: 16,
+    minWidth: 0,
+  },
+  templateDetailsCard: {
+    width: '100%',
+    maxWidth: '100%',
+    minWidth: 0,
+    boxSizing: 'border-box',
+    gap: 12,
   },
   modalSubSection: {
-    gap: 12,
-    marginBottom: 8,
+    minWidth: 0,
+    marginHorizontal: 16,
+    gap: 16,
   },
   modalSubHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  addExerciseTrigger: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: SPACING.sm,
-    paddingVertical: SPACING.md,
-    paddingHorizontal: SPACING.lg,
-    borderRadius: BORDER_RADIUS.md,
-    borderWidth: 1,
-  },
-  addExerciseTriggerText: {
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  addExerciseText: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
   exerciseCard: {
-    padding: SPACING.md,
-    borderRadius: BORDER_RADIUS.lg,
-    borderWidth: 1,
-    gap: SPACING.md,
+    width: '100%',
+    maxWidth: '100%',
+    minWidth: 0,
+    alignSelf: 'stretch',
+    boxSizing: 'border-box',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    gap: 12,
+  },
+  templateExerciseCardWrap: {
+    width: '100%',
+    maxWidth: '100%',
+    minWidth: 0,
+    alignSelf: 'stretch',
+    boxSizing: 'border-box',
   },
   exerciseCardHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
+    width: '100%',
+    minWidth: 0,
+    boxSizing: 'border-box',
+  },
+  exerciseOrderActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 0,
+    justifyContent: 'flex-end',
   },
   exercisePrescription: {
     fontSize: 12,
     fontWeight: '600',
   },
   emptyExerciseArea: {
+    width: '100%',
+    maxWidth: '100%',
+    minWidth: 0,
+    boxSizing: 'border-box',
     alignItems: 'center',
     justifyContent: 'center',
-    padding: 24,
+    padding: 28,
     borderRadius: 16,
     borderWidth: 1,
     borderStyle: 'dashed',
@@ -1109,10 +1191,15 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   modalExerciseList: {
-    gap: 8,
+    width: '100%',
+    maxWidth: '100%',
+    minWidth: 0,
+    boxSizing: 'border-box',
+    gap: 16,
   },
   editorExText: {
     flex: 1,
+    minWidth: 0,
   },
   editorExName: {
     fontSize: 13,
@@ -1195,4 +1282,3 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
 });
-

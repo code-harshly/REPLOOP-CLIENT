@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import NetInfo from '@react-native-community/netinfo';
-import { View, Text, ScrollView, Pressable, StyleSheet, Dimensions, RefreshControl } from 'react-native';
+import { View, Text, ScrollView, Pressable, StyleSheet, Dimensions, RefreshControl, Platform } from 'react-native';
 import { Image as ExpoImage } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../theme/tokens';
@@ -38,9 +38,11 @@ import {
   LogOut,
 } from 'lucide-react-native';
 import { WorkoutPreviewModal } from '../workout/WorkoutPreviewModal';
+import { QuickWorkoutModal } from '../workout/QuickWorkoutModal';
 import { MotivationQuotesModal } from './MotivationQuotesModal';
 import { syncProfileToCloud } from '../auth/authService';
 import { safeStorage } from '../../storage/storageAdapter';
+import { getMonthlyWorkoutStats } from './monthlyWorkoutStats';
 
 interface HomeScreenProps {
   user: User | null;
@@ -49,6 +51,7 @@ interface HomeScreenProps {
   onLogout: () => void;
   onNavigateToWorkout: () => void;
   onOpenMuscleAnalysis: () => void;
+  onOpenLeaderboard: () => void;
 }
 
 interface TopLiftData {
@@ -111,6 +114,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onLogout,
   onNavigateToWorkout,
   onOpenMuscleAnalysis,
+  onOpenLeaderboard,
 }) => {
   const { tokens, resolvedMode } = useTheme();
   // Single source of truth for weight display: profile pref, default kg.
@@ -153,12 +157,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   // localDb.init() has resolved (app/index.tsx returns null while `isBooting`),
   // so this data is already in memory — starting empty and filling it in an
   // effect just forces a second full render of the whole tab on first paint.
-  const [completedCount, setCompletedCount] = useState(
-    () => localDb.getSessions().filter((s) => s.status === 'completed').length
-  );
   const [sessions, setSessions] = useState<WorkoutSession[]>(() => localDb.getSessions());
   const [allSets, setAllSets] = useState<LoggedSet[]>(() => localDb.getSets());
   const [isWorkoutPreviewOpen, setIsWorkoutPreviewOpen] = useState(false);
+  const [isQuickWorkoutOpen, setIsQuickWorkoutOpen] = useState(false);
   const [templates, setTemplates] = useState<WorkoutTemplate[]>(() => localDb.getTemplates());
   const [isStepsModalOpen, setIsStepsModalOpen] = useState(false);
   const [isGoalEditing, setIsGoalEditing] = useState(false);
@@ -182,7 +184,17 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   }, []);
 
   // ── Live step counter (real device pedometer) ──────────────────────
-  const { weeklySteps, todaySteps, weeklyTotal, stepGoal, setStepGoal, isLive: stepsLive } = useWeeklySteps();
+  const {
+    weeklySteps,
+    todaySteps,
+    weeklyTotal,
+    stepGoal,
+    setStepGoal,
+    isLive: stepsLive,
+    hasStepHistoryAccess,
+    isRequestingStepHistoryAccess,
+    requestStepHistoryAccess,
+  } = useWeeklySteps();
   const stepProgress = Math.min(todaySteps / stepGoal, 1);
 
   // ── Muscle recovery (24h from last workout end) ────────────────
@@ -201,6 +213,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   }, []);
   const recoveryTime = lastWorkoutEnd ? recoveryProgress(lastWorkoutEnd, nowMs) : null;
   const recovery = recoveryTime == null ? null : recoveryDisplay(recoveryTime);
+  const monthlyWorkoutStats = useMemo(
+    () => getMonthlyWorkoutStats(sessions, allSets, new Date(nowMs)),
+    [sessions, allSets, nowMs],
+  );
 
   // Apply a quote immediately AND pin it as today's pick so tab switches
   // and restarts (which remount Home and re-run the launch effect) can't
@@ -406,9 +422,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     setTemplates(localDb.getTemplates());
     const allS = localDb.getSessions();
     setSessions(allS);
-    const completed = allS.filter((s) => s.status === 'completed');
-    setCompletedCount(completed.length);
-
     const sets = localDb.getSets();
     setAllSets(sets);
     setMeasurements(localDb.getBodyMeasurements());
@@ -796,12 +809,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     return streak;
   }, [sessions]);
 
-  const handleStartEmptyWorkout = () => {
+  const handleStartWorkoutTemplate = (template: WorkoutTemplate) => {
+    localDb.upsertTemplate(template);
     const now = new Date().toISOString();
     const session: WorkoutSession = {
       id: generateId(),
       userId: user?.id || 'default_user',
-      name: 'Quick Workout',
+      templateId: template.id,
+      name: template.name,
       startedAt: now,
       durationSeconds: 0,
       status: 'in_progress',
@@ -810,6 +825,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     };
     localDb.upsertSession(session);
     setActiveSession(session);
+    setIsQuickWorkoutOpen(false);
+    setIsWorkoutPreviewOpen(false);
     onNavigateToWorkout();
   };
 
@@ -860,9 +877,18 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               },
             ]}
           >
-            <Text style={[styles.avatarText, { color: tokens.textPrimary }]}>
-              {getInitials(user?.name)}
-            </Text>
+            {user?.avatarUrl ? (
+              <ExpoImage
+                source={{ uri: user.avatarUrl }}
+                style={{ width: 44, height: 44, borderRadius: 22 }}
+                contentFit="cover"
+                accessibilityLabel={`${user.name || 'Athlete'} profile picture`}
+              />
+            ) : (
+              <Text style={[styles.avatarText, { color: tokens.textPrimary }]}>
+                {getInitials(user?.name)}
+              </Text>
+            )}
           </Pressable>
 
           <AnchoredMenu
@@ -881,9 +907,17 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     backgroundColor: tokens.accent,
                   }}
                 >
-                  <Text style={{ fontWeight: '800', fontSize: 13, color: tokens.onAccent }}>
-                    {getInitials(user?.name)}
-                  </Text>
+                  {user?.avatarUrl ? (
+                    <ExpoImage
+                      source={{ uri: user.avatarUrl }}
+                      style={{ width: 38, height: 38, borderRadius: 19 }}
+                      contentFit="cover"
+                    />
+                  ) : (
+                    <Text style={{ fontWeight: '800', fontSize: 13, color: tokens.onAccent }}>
+                      {getInitials(user?.name)}
+                    </Text>
+                  )}
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={{ fontSize: 14, fontWeight: '800', color: tokens.textPrimary }} numberOfLines={1}>
@@ -1075,7 +1109,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </View>
           <View style={styles.heroActionRow}>
                 <Button
-                  onPress={handleStartEmptyWorkout}
+                  onPress={() => setIsQuickWorkoutOpen(true)}
                   size="md"
                   icon={<Play size={15} color="#000000" fill="#000000" />}
                   style={{ flex: 1, backgroundColor: '#22C55E', borderColor: '#22C55E' }}
@@ -1111,10 +1145,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 </Text>
               </View>
               <Text style={[styles.snapshotValue, { color: tokens.textPrimary }]}>
-                {completedCount}
+                {monthlyWorkoutStats.completedWorkouts}
               </Text>
               <Text style={[styles.snapshotSub, { color: tokens.textSecondary }]}>
-                Completed
+                This month
               </Text>
             </Card>
           </Pressable>
@@ -1151,10 +1185,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 </Text>
               </View>
               <Text style={[styles.snapshotValue, { color: tokens.textPrimary }]}>
-                {allSets.length}
+                {monthlyWorkoutStats.completedSets}
               </Text>
               <Text style={[styles.snapshotSub, { color: tokens.textSecondary }]}>
-                Logged
+                This month
               </Text>
             </Card>
           </Pressable>
@@ -1325,6 +1359,16 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             textColor="#0A0A0A"
           >
             Analysis
+          </Button>
+          <Button
+            fullWidth
+            size="lg"
+            onPress={onOpenLeaderboard}
+            icon={<ChevronRight size={18} color="#0A0A0A" strokeWidth={2.4} />}
+            style={{ backgroundColor: '#FFFFFF', borderColor: tokens.border, marginTop: 12 }}
+            textColor="#0A0A0A"
+          >
+            Leaderboard
           </Button>
         </View>
 
@@ -1529,6 +1573,24 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 </Pressable>
               )}
             </Card>
+            {Platform.OS !== 'web' && !hasStepHistoryAccess && (
+              <View style={{ paddingHorizontal: SPACING.md, gap: SPACING.xs }}>
+                <Text style={[styles.stepsModalStatSub, { color: tokens.textSecondary }]}>
+                  Allow health data access to include steps recorded while REPLOOP is closed.
+                </Text>
+                <Pressable
+                  onPress={() => void requestStepHistoryAccess()}
+                  disabled={isRequestingStepHistoryAccess}
+                  accessibilityRole="button"
+                  accessibilityLabel="Enable background step history"
+                  style={({ pressed }) => ({ opacity: pressed || isRequestingStepHistoryAccess ? 0.65 : 1 })}
+                >
+                  <Text style={{ color: tokens.accent, fontWeight: '700' }}>
+                    {isRequestingStepHistoryAccess ? 'Requesting access…' : 'Enable background step history'}
+                  </Text>
+                </Pressable>
+              </View>
+            )}
           </View>
         </BottomSheet>
 
@@ -1873,25 +1935,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           isOpen={isWorkoutPreviewOpen}
           onClose={() => setIsWorkoutPreviewOpen(false)}
           templates={templates}
-          onStartWorkout={(tmpl) => {
-            localDb.upsertTemplate(tmpl);
-            const now = new Date().toISOString();
-            const session: WorkoutSession = {
-              id: generateId(),
-              userId: user?.id || 'default_user',
-              templateId: tmpl.id,
-              name: tmpl.name,
-              startedAt: now,
-              durationSeconds: 0,
-              status: 'in_progress',
-              createdAt: now,
-              updatedAt: now,
-            };
-            localDb.upsertSession(session);
-            setActiveSession(session);
-            setIsWorkoutPreviewOpen(false);
-            onNavigateToWorkout();
-          }}
+          onStartWorkout={handleStartWorkoutTemplate}
+        />
+        <QuickWorkoutModal
+          isOpen={isQuickWorkoutOpen}
+          onClose={() => setIsQuickWorkoutOpen(false)}
+          userId={user?.id || 'default_user'}
+          onStartWorkout={handleStartWorkoutTemplate}
         />
 
         {/* Motivational Quotes Management Modal */}

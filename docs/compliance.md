@@ -49,11 +49,30 @@ not implemented.
 |---|---|---|
 | Email, display name, DOB, sex, height, weight | device + Supabase `profiles` | account identity; body metrics drive Mifflin-St Jeor targets |
 | Workout sessions, sets, templates | device + Supabase `sync_records` | the product |
+| Leaderboard cohort, gym, and opt-in | device + Supabase `profiles` | weekly group rankings |
+| Exercise catalog metadata | bundled app data | exercise search, instructions, and workout logging |
+| Exercise illustrations | RepDB-hosted WebP loaded on demand and device-cached | optional exercise form reference |
 | Food logs, water logs, custom foods, recipes | device + Supabase `sync_records` | the product |
 | Consent records | device + Supabase `sync_records` | §1 |
 | Coarse steps and sleep | device only | never synced |
 
-Sleep and step data stay on the device and are not part of the sync ledger.
+Step totals are read from HealthKit on iOS and Health Connect on Android, with
+the device pedometer used for live updates while REPLOOP is open. The OS health
+permission is read-only. Step and sleep data stay on the device and are not
+part of the sync ledger.
+
+Leaderboard participation is opt-in during onboarding and can be withdrawn
+from the leaderboard screen. Only opted-in display names and counts of
+completed workouts for the current Monday–Sunday week are returned by a
+server-side aggregate. Workout names, sets, and other workout details are not
+returned. Gym directory entries are shared and searchable by signed-in users.
+
+The exercise catalog uses the RepDB free-tier dataset and illustrations under
+its in-app license. The app displays the required RepDB attribution in
+Settings → Legal. Exercise illustrations are fetched only when an exercise's
+details are opened and cached by the image component; exercise names and
+instructions remain available offline. Paid-tier preview animations are not
+used.
 
 ## 4. Data subject rights
 

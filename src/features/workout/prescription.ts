@@ -98,3 +98,27 @@ export function buildPlannedSets(
   }
   return sets;
 }
+
+/**
+ * Apply a changed load to subsequent empty sets, leaving entered values intact.
+ */
+export function carryWeightToFollowingSets(
+  sets: LoggedSet[],
+  setId: string,
+  weightKg: number,
+  updatedAt: string
+): LoggedSet[] {
+  const source = sets.find((set) => set.id === setId);
+  if (!source) return [];
+  const ordered = sets
+    .filter((set) => set.exerciseId === source.exerciseId)
+    .sort((a, b) => a.setIndex - b.setIndex);
+  const sourceIndex = ordered.findIndex((set) => set.id === setId);
+
+  const updated: LoggedSet[] = [];
+  for (const set of ordered.slice(sourceIndex + 1)) {
+    if (set.completed || set.weightKg !== 0) break;
+    updated.push({ ...set, weightKg, updatedAt });
+  }
+  return updated;
+}

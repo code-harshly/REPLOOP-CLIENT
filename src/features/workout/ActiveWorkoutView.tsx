@@ -13,8 +13,10 @@ import { localDb, generateId } from '../../db/localDb';
 import { EXERCISE_LIBRARY } from '../../data/exercises';
 import { kgToLb, lbToKg } from '../../lib/calc';
 import { ExerciseThumbnail } from './ExerciseThumbnail';
-import { ExercisePickerModal } from './ExercisePickerModal';
-import { formatPrescription } from './prescription';
+import { ExercisePickerScreen } from './ExercisePickerScreen';
+import { carryWeightToFollowingSets, formatPrescription } from './prescription';
+import { isSetReadyToComplete } from './setCompletion';
+import { warn } from '../../lib/feedback';
 import {
   ChevronDown,
   Clock,
@@ -76,6 +78,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
   // Unit preference (kg vs lb)
   const user = localDb.getUser();
   const [weightUnit, setWeightUnit] = useState<'kg' | 'lb'>(user?.unitPrefs?.weight || 'kg');
+  const [weightDrafts, setWeightDrafts] = useState<Record<string, string>>({});
 
   // Exercise notes state: { [exerciseId]: string }
   const [exerciseNotes, setExerciseNotes] = useState<Record<string, string>>(() => {
@@ -243,6 +246,10 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
 
   const handleToggleSetComplete = (set: LoggedSet, exerciseId: string) => {
     const newStatus = !(set.completed ?? false);
+    if (newStatus && !isSetReadyToComplete(set)) {
+      warn();
+      return;
+    }
     const updatedSet: LoggedSet = {
       ...set,
       completed: newStatus,
@@ -259,12 +266,22 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
   const handleUpdateSet = (setId: string, updates: Partial<LoggedSet>) => {
     const existing = currentSets.find((s) => s.id === setId);
     if (!existing) return;
-    const updated = {
+    const updatedAt = new Date().toISOString();
+    const updated: LoggedSet = {
       ...existing,
       ...updates,
-      updatedAt: new Date().toISOString(),
+      updatedAt,
     };
+    // Editing a previously completed row back to an empty value must not
+    // leave an invalid completed set in the workout history.
+    if (updated.completed && !isSetReadyToComplete(updated)) {
+      updated.completed = false;
+    }
     localDb.upsertSet(updated);
+    if (updates.weightKg != null) {
+      carryWeightToFollowingSets(currentSets, setId, updates.weightKg, updatedAt)
+        .forEach((set) => localDb.upsertSet(set));
+    }
   };
 
   const handleAddSet = (exerciseId: string) => {
@@ -491,7 +508,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                 {/* Exercise Header */}
                 <View style={styles.exHeader}>
                   <View style={styles.exInfo}>
-                    <ExerciseThumbnail name={exercise.name} size={40} />
+                    <ExerciseThumbnail name={exercise.name} images={exercise.images} size={40} />
                     <Pressable onPress={() => setIsExercisePickerOpen(true)}>
                       <Text style={[styles.exName, { color: tokens.accent }]}>{exercise.name}</Text>
                     </Pressable>
@@ -551,14 +568,20 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
 
                 {/* Table Header */}
                 <View style={styles.tableHeader}>
-                  <Text style={[styles.tableLabel, { color: tokens.textSecondary, width: 40 }]}>SET</Text>
+                  <Text style={[styles.tableLabel, styles.setColumn, { color: tokens.textSecondary }]}>SET</Text>
                   <Text style={[styles.tableLabel, { color: tokens.textSecondary, flex: 1 }]}>PREVIOUS</Text>
-                  <Pressable onPress={() => setWeightUnit(u => u === 'kg' ? 'lb' : 'kg')} style={styles.unitToggle}>
+                  <Pressable
+                    onPress={() => {
+                      setWeightDrafts({});
+                      setWeightUnit((unit) => unit === 'kg' ? 'lb' : 'kg');
+                    }}
+                    style={styles.unitToggle}
+                  >
                     <ArrowLeftRight size={10} color={tokens.textSecondary} />
                     <Text style={[styles.tableLabel, { color: tokens.textSecondary }]}>{weightUnit.toUpperCase()}</Text>
                   </Pressable>
-                  <Text style={[styles.tableLabel, { color: tokens.textSecondary, width: 50, textAlign: 'center' }]}>REPS</Text>
-                  <View style={{ width: 40, alignItems: 'center' }}>
+                  <Text style={[styles.tableLabel, styles.repsColumn, { color: tokens.textSecondary }]}>REPS</Text>
+                  <View style={styles.checkColumn}>
                     <Check size={14} color={tokens.textSecondary} />
                   </View>
                 </View>
@@ -567,9 +590,12 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                 <View style={styles.setsList}>
                   {exSets.map((st, sIdx) => {
                     const isCompleted = st.completed === true;
+                    const canComplete = isSetReadyToComplete(st);
                     const prevSet = lastTimeSets && lastTimeSets[sIdx];
                     const prevText = prevSet ? `${prevSet.weightKg} × ${prevSet.reps}` : '-';
-                    const displayWeight = weightUnit === 'lb' ? Math.round(kgToLb(st.weightKg)) : st.weightKg;
+                    const displayWeight = weightUnit === 'lb'
+                      ? Math.round(kgToLb(st.weightKg) * 2) / 2
+                      : st.weightKg;
 
                     return (
                       <View
@@ -596,35 +622,71 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                         <Text style={[styles.prevSetText, { color: tokens.textSecondary, flex: 1 }]}>{prevText}</Text>
 
                         <TextInput
-                          keyboardType="numeric"
-                          value={String(displayWeight || '')}
+                          keyboardType="decimal-pad"
+                          value={weightDrafts[st.id] ?? String(displayWeight || '')}
                           onChangeText={(val) => {
-                            const v = parseFloat(val) || 0;
-                            const kgVal = weightUnit === 'lb' ? Math.round(lbToKg(v) * 10) / 10 : v;
-                            handleUpdateSet(st.id, { weightKg: kgVal });
+                            if (!/^\d*\.?\d*$/.test(val)) return;
+                            setWeightDrafts((previous) => ({ ...previous, [st.id]: val }));
+                            if (val === '') {
+                              handleUpdateSet(st.id, { weightKg: 0 });
+                              return;
+                            }
+                            const value = Number.parseFloat(val);
+                            if (Number.isFinite(value)) {
+                              const kgVal = weightUnit === 'lb'
+                                ? Math.round(lbToKg(value) * 10) / 10
+                                : value;
+                              handleUpdateSet(st.id, { weightKg: kgVal });
+                            }
                           }}
-                          style={[styles.setWeightInput, { color: tokens.textPrimary }]}
+                          onEndEditing={() => {
+                            setWeightDrafts((previous) => {
+                              const next = { ...previous };
+                              delete next[st.id];
+                              return next;
+                            });
+                          }}
+                          style={[
+                            styles.setWeightInput,
+                            {
+                              color: tokens.textPrimary,
+                              backgroundColor: tokens.surfaceElevated,
+                              borderColor: tokens.border,
+                            },
+                          ]}
                         />
 
                         <TextInput
                           keyboardType="numeric"
                           value={String(st.reps || '')}
                           onChangeText={(val) => handleUpdateSet(st.id, { reps: parseInt(val) || 0 })}
-                          style={[styles.setRepsInput, { color: tokens.textPrimary }]}
+                          style={[
+                            styles.setRepsInput,
+                            {
+                              color: tokens.textPrimary,
+                              backgroundColor: tokens.surfaceElevated,
+                              borderColor: tokens.border,
+                            },
+                          ]}
                         />
 
-                        <Pressable
-                          onPress={() => handleToggleSetComplete(st, exId)}
-                          style={[
-                            styles.setCheck,
-                            {
-                              backgroundColor: isCompleted ? tokens.success : tokens.surface,
-                              borderColor: isCompleted ? tokens.success : ACTION_BLUE,
-                            }
-                          ]}
-                        >
-                          {isCompleted && <Check size={16} color="#FFFFFF" />}
-                        </Pressable>
+                        <View style={styles.checkColumn}>
+                          <Pressable
+                            onPress={() => handleToggleSetComplete(st, exId)}
+                            disabled={!isCompleted && !canComplete}
+                            accessibilityState={{ disabled: !isCompleted && !canComplete, selected: isCompleted }}
+                            style={[
+                              styles.setCheck,
+                              {
+                                backgroundColor: isCompleted ? tokens.success : tokens.surface,
+                                borderColor: isCompleted ? tokens.success : ACTION_BLUE,
+                                opacity: isCompleted || canComplete ? 1 : 0.35,
+                              }
+                            ]}
+                          >
+                            {isCompleted && <Check size={16} color="#FFFFFF" />}
+                          </Pressable>
+                        </View>
                       </View>
                     );
                   })}
@@ -694,7 +756,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
       )}
 
       {/* 5. MODALS */}
-      <ExercisePickerModal
+      <ExercisePickerScreen
         isOpen={isExercisePickerOpen}
         onClose={() => setIsExercisePickerOpen(false)}
         selectedExerciseIds={activeExerciseIds}
@@ -1016,7 +1078,20 @@ const styles = StyleSheet.create({
   tableHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 8,
+    paddingHorizontal: 7,
+  },
+  setColumn: {
+    width: 40,
+    textAlign: 'center',
+  },
+  repsColumn: {
+    width: 56,
+    textAlign: 'center',
+  },
+  checkColumn: {
+    width: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   tableLabel: {
     fontSize: 10,
@@ -1027,7 +1102,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    width: 60,
+    width: 64,
     justifyContent: 'center',
   },
   setsList: {
@@ -1036,12 +1111,13 @@ const styles = StyleSheet.create({
   setRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
     borderRadius: 12,
     borderWidth: 1,
   },
   setTypeBox: {
-    width: 32,
+    width: 40,
     height: 32,
     borderRadius: 8,
     alignItems: 'center',
@@ -1057,18 +1133,28 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   setWeightInput: {
-    width: 60,
+    width: 56,
+    marginHorizontal: 4,
+    height: 36,
+    borderRadius: 9,
+    borderWidth: 1,
     textAlign: 'center',
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '700',
-    paddingVertical: 4,
+    paddingHorizontal: 0,
+    paddingVertical: 0,
   },
   setRepsInput: {
-    width: 50,
+    width: 48,
+    marginHorizontal: 4,
+    height: 36,
+    borderRadius: 9,
+    borderWidth: 1,
     textAlign: 'center',
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '700',
-    paddingVertical: 4,
+    paddingHorizontal: 0,
+    paddingVertical: 0,
   },
   setCheck: {
     width: 32,

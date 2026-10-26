@@ -208,6 +208,14 @@ describe('validateDob (age gate)', () => {
     }
   });
 
+  it('tells athletes to use the YYYY-MM-DD format', () => {
+    const result = validateDob('01-01-2000', ref);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error).toMatch(/YYYY-MM-DD/i);
+    }
+  });
+
   it('rejects a date that parses but does not exist', () => {
     // new Date('2020-02-31') silently rolls over to 2 March, so a regex alone
     // would let this through.

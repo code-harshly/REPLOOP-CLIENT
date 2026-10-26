@@ -57,14 +57,8 @@ export const WorkoutDetailSheet: React.FC<{
           >
             <CardArtHeader
               color={color}
+              backgroundImagePath={detailFirstEx?.images?.main ?? detailFirstEx?.images?.start ?? detailFirstEx?.images?.peak}
               height={120}
-              pictogram={
-                <View style={styles.sheetArtThumb}>
-                  {detailFirstEx ? (
-                    <ExerciseThumbnail name={detailFirstEx.name} size={52} />
-                  ) : null}
-                </View>
-              }
               topLeft={
                 <View style={styles.sheetArtPill}>
                   <Text style={styles.sheetArtPillText}>
@@ -116,7 +110,7 @@ export const WorkoutDetailSheet: React.FC<{
                       { backgroundColor: tokens.surfaceElevated, borderColor: tokens.border },
                     ]}
                   >
-                    <ExerciseThumbnail name={ex?.name ?? 'Exercise'} size={38} />
+                    <ExerciseThumbnail name={ex?.name ?? 'Exercise'} images={ex?.images} size={38} />
                     <View style={{ flex: 1, marginHorizontal: 8 }}>
                       <Text style={[styles.detailName, { color: tokens.textPrimary }]} numberOfLines={1}>
                         {ex?.name || 'Exercise'}

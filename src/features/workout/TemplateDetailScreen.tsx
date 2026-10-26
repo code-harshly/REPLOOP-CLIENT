@@ -124,7 +124,7 @@ export const TemplateDetailScreen: React.FC<TemplateDetailScreenProps> = ({
             <View key={te.id} style={[styles.exerciseCard, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
               <View style={styles.exHeader}>
                 <View style={styles.exInfo}>
-                  <ExerciseThumbnail name={exercise.name} size={40} />
+                  <ExerciseThumbnail name={exercise.name} images={exercise.images} size={40} />
                   <Text style={[styles.exName, { color: tokens.accent }]}>{exercise.name}</Text>
                 </View>
               </View>
