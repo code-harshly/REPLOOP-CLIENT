@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import NetInfo from '@react-native-community/netinfo';
-import { View, Text, ScrollView, Pressable, StyleSheet, Dimensions, RefreshControl, Platform } from 'react-native';
+import { View, Text, ScrollView, Pressable, StyleSheet, Dimensions, RefreshControl, Platform, type ViewInstance } from 'react-native';
 import { Image as ExpoImage } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../theme/tokens';
@@ -123,7 +123,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     weightUnit === 'lb' ? Math.round(kgToLb(kg)) : kg;
   const displayDelta = (deltaKg: number) =>
     weightUnit === 'lb' ? Math.round(kgToLb(Math.abs(deltaKg))) : Math.abs(deltaKg);
-  const avatarButtonRef = useRef<View>(null);
+  const avatarButtonRef = useRef<ViewInstance>(null);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   // Seeded from module cache when available — remounts (tab returns) paint
   // instantly with today's quote instead of skeleton → storage → setState.

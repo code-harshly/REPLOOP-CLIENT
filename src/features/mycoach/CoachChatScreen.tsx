@@ -5,6 +5,7 @@ import {
   ScrollView,
   Pressable,
   TextInput,
+  type ScrollViewInstance,
 } from 'react-native';
 import { useTheme } from '../../theme/tokens';
 import { Screen, BackButton } from '../../components/ui/BasicComponents';
@@ -146,7 +147,7 @@ export const CoachChatScreen: React.FC<CoachChatScreenProps> = ({ coachId, coach
   // Program liveness gates the composer: expired/revoked threads are
   // read-only history (RLS rejects sends too — this is just the UI half).
   const [canSend, setCanSend] = useState(true);
-  const scrollRef = useRef<ScrollView | null>(null);
+  const scrollRef = useRef<ScrollViewInstance>(null);
   const keyboardHeight = useKeyboardHeight();
 
   useEffect(() => {

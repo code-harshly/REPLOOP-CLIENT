@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { View, Text, Pressable, StyleSheet, useWindowDimensions, ScrollView, Animated } from 'react-native';
+import { View, Text, Pressable, StyleSheet, useWindowDimensions, ScrollView, Animated, type ScrollViewInstance } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   TrendingDown,
@@ -58,7 +58,7 @@ function Wheel({
 }) {
   const { tokens } = useTheme();
   const ITEM_H = 38;
-  const ref = useRef<ScrollView>(null);
+  const ref = useRef<ScrollViewInstance>(null);
   const touching = useRef(false);
   const selectedRef = useRef(selectedIndex);
   selectedRef.current = selectedIndex;

@@ -1,5 +1,5 @@
 import React, { useState, useRef, useMemo, useEffect, useCallback } from 'react';
-import { Alert, View, Text, ScrollView, Pressable, TextInput, Dimensions, RefreshControl, Animated } from 'react-native';
+import { Alert, View, Text, ScrollView, Pressable, TextInput, Dimensions, RefreshControl, Animated, type ScrollViewInstance } from 'react-native';
 import { Image as ExpoImage } from 'expo-image';
 import { localDb, generateId } from '../../db/localDb';
 import { toLocalDateKey } from '../../lib/dates';
@@ -1644,7 +1644,7 @@ const AiChatThread: React.FC<ReturnType<typeof useAiChat> & {
   showChatActions = true,
 }) => {
   const { tokens } = useTheme();
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<ScrollViewInstance>(null);
   const scrollToEnd = () => scrollRef.current?.scrollToEnd({ animated: true });
   const showSuggestions = messages.length <= 1 && !isLoading;
 
