@@ -30,6 +30,32 @@ const SWITCH_KNOB_SIZE = 20;
 const SWITCH_OFF_X = 2;
 const SWITCH_ON_X = SWITCH_TRACK_WIDTH - SWITCH_KNOB_SIZE - 2;
 
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
+
+const usePressScale = (pressedScale: number) => {
+  const scale = React.useRef(new Animated.Value(1)).current;
+  const pressIn = () => {
+    scale.stopAnimation();
+    Animated.spring(scale, {
+      toValue: pressedScale,
+      useNativeDriver: true,
+      speed: 35,
+      bounciness: 7,
+    }).start();
+  };
+  const pressOut = () => {
+    scale.stopAnimation();
+    Animated.spring(scale, {
+      toValue: 1,
+      useNativeDriver: true,
+      speed: 24,
+      bounciness: 8,
+    }).start();
+  };
+
+  return { scale, pressIn, pressOut };
+};
+
 export const Screen: React.FC<{
   children: React.ReactNode;
   style?: StyleProp<ViewStyle>;
@@ -273,12 +299,19 @@ export const Button: React.FC<{
   // to null, so the button loses its height, background and layout entirely and
   // disappears. An array style is merged correctly alongside className.
   const [isPressed, setIsPressed] = useState(false);
+  const { scale, pressIn, pressOut } = usePressScale(0.975);
 
   return (
-    <Pressable
+    <AnimatedPressable
       onPress={disabled ? undefined : onPress}
-      onPressIn={disabled ? undefined : () => setIsPressed(true)}
-      onPressOut={disabled ? undefined : () => setIsPressed(false)}
+      onPressIn={disabled ? undefined : () => {
+        setIsPressed(true);
+        pressIn();
+      }}
+      onPressOut={disabled ? undefined : () => {
+        setIsPressed(false);
+        pressOut();
+      }}
       className={className}
       style={[
         styles.button,
@@ -291,6 +324,7 @@ export const Button: React.FC<{
           width: fullWidth ? '100%' : undefined,
           boxSizing: fullWidth ? 'border-box' : undefined,
           opacity: disabled ? 0.4 : isPressed ? 0.85 : 1,
+          transform: [{ scale }],
         },
         style,
       ]}
@@ -305,7 +339,7 @@ export const Button: React.FC<{
       >
         {children}
       </Text>
-    </Pressable>
+    </AnimatedPressable>
   );
 };
 
@@ -328,6 +362,8 @@ export const IconButton: React.FC<{
 }) => {
   const { tokens } = useTheme();
   const dimension = size === 'sm' ? 32 : size === 'lg' ? 48 : 40;
+  const [isPressed, setIsPressed] = useState(false);
+  const { scale, pressIn, pressOut } = usePressScale(0.9);
 
   let bg = 'transparent';
   if (variant === 'default') {
@@ -335,25 +371,34 @@ export const IconButton: React.FC<{
   }
 
   return (
-    <Pressable
+    <AnimatedPressable
       accessibilityLabel={label}
       accessibilityRole="button"
       onPress={disabled ? undefined : onPress}
+      onPressIn={disabled ? undefined : () => {
+        setIsPressed(true);
+        pressIn();
+      }}
+      onPressOut={disabled ? undefined : () => {
+        setIsPressed(false);
+        pressOut();
+      }}
       hitSlop={size === 'sm' ? 6 : size === 'md' ? 2 : undefined}
-      style={({ pressed }) => [
+      style={[
         styles.iconButton,
         {
           width: dimension,
           height: dimension,
           borderRadius: dimension / 2,
           backgroundColor: bg,
-          opacity: disabled ? 0.4 : pressed ? 0.75 : 1,
+          opacity: disabled ? 0.4 : isPressed ? 0.75 : 1,
+          transform: [{ scale }],
         },
         style,
       ]}
     >
       {icon}
-    </Pressable>
+    </AnimatedPressable>
   );
 };
 
@@ -366,7 +411,7 @@ export const Chip: React.FC<{
 }> = ({ label, selected = false, onPress, count, style }) => {
   const { tokens } = useTheme();
   const [isPressed, setIsPressed] = useState(false);
-  const scale = React.useRef(new Animated.Value(1)).current;
+  const { scale, pressIn, pressOut } = usePressScale(0.96);
 
   return (
     <Animated.View style={{ transform: [{ scale }] }}>
@@ -378,11 +423,11 @@ export const Chip: React.FC<{
         }}
         onPressIn={() => {
           setIsPressed(true);
-          Animated.spring(scale, { toValue: 0.96, useNativeDriver: true, speed: 40 }).start();
+          pressIn();
         }}
         onPressOut={() => {
           setIsPressed(false);
-          Animated.spring(scale, { toValue: 1, useNativeDriver: true, speed: 20 }).start();
+          pressOut();
         }}
         style={[
           styles.chip,

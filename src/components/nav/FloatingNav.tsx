@@ -126,6 +126,8 @@ export const FloatingNav: React.FC<FloatingNavProps> = React.memo(({
   const [pillWidth, setPillWidth] = React.useState(0);
   const [tabOffsets, setTabOffsets] = React.useState<{ [key: number]: number }>({});
   const indicatorX = React.useRef(new Animated.Value(0)).current;
+  const activeIconScale = React.useRef(new Animated.Value(1)).current;
+  const previousSelectedTab = React.useRef(selectedTab);
   const isFirstRender = React.useRef(true);
   // Last target an animation was commanded to. The optimistic press path and
   // the currentTab effect below both consult it, so an in-flight glide is
@@ -187,6 +189,26 @@ export const FloatingNav: React.FC<FloatingNavProps> = React.memo(({
     }
     onSelectTab(id);
   }, [targetXForIndex, animateIndicatorTo, onSelectTab]);
+
+  React.useEffect(() => {
+    if (previousSelectedTab.current === selectedTab) return;
+    previousSelectedTab.current = selectedTab;
+    activeIconScale.stopAnimation();
+    Animated.sequence([
+      Animated.spring(activeIconScale, {
+        toValue: 1.14,
+        useNativeDriver: true,
+        speed: 28,
+        bounciness: 8,
+      }),
+      Animated.spring(activeIconScale, {
+        toValue: 1,
+        useNativeDriver: true,
+        speed: 22,
+        bounciness: 6,
+      }),
+    ]).start();
+  }, [selectedTab, activeIconScale]);
 
   React.useEffect(() => {
     setSelectedTab(currentTab);
@@ -261,10 +283,12 @@ export const FloatingNav: React.FC<FloatingNavProps> = React.memo(({
                 ]}
               >
                 <View style={styles.tabIconCircle}>
+                <Animated.View style={isActive ? { transform: [{ scale: activeIconScale }] } : undefined}>
                   <Icon
                     size={18}
                     color={isActive ? tokens.onAccent : tokens.textSecondary}
                   />
+                </Animated.View>
                   {dots?.[tab.id] ? (
                     <View
                       accessibilityRole="text"
