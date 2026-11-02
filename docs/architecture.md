@@ -32,11 +32,11 @@ the network is never in the read or write path.
 |    public.processed_mutations (idempotency ledger)           |
 +---------------------------------------------------------------+
 
-  Separately, and only for the AI Coach:
+  Separately, for AI Coach conversations in both apps:
 
-  src/features/coach  --POST /v1/chat-->  server.ts  -->  Gemini
-                        (Supabase JWT +       (holds GEMINI_API_KEY)
-                         compact local context)
+  CLIENTS --POST /v1/chat-----------------> server.ts --> Gemini
+  COACH   --POST /v1/coach-chat-----------> (holds GEMINI_API_KEY)
+            (Supabase JWT + server-fetched client records)
 ```
 
 ## Why there are two backends
@@ -46,11 +46,12 @@ They do different jobs and neither can replace the other:
 - **Supabase** owns identity and durable sync. The device talks to it directly
   with the athlete's own JWT; row-level security scopes every query to
   `auth.uid()`. There is no application server in this path.
-- **`server.ts`** keeps `GEMINI_API_KEY` out of the mobile bundle and validates
-  the caller's Supabase JWT before proxying prompts. The client selects a
-  compact, question-relevant context from its local store (meal logs, working
-  sets, weight history, and active plans); the server does not persist it or
-  serve sync routes.
+- **`server.ts`** keeps `GEMINI_API_KEY` out of both mobile bundles and validates
+  Supabase JWTs before proxying prompts. The client endpoint receives compact
+  context from the signed-in athlete's app. The coach endpoint verifies the
+  active link and separate client consent, then retrieves only client records
+  permitted by sharing scope through coach-scoped Supabase RLS. Neither chat
+  endpoint persists prompts or serves sync routes.
 
 ## Core principles
 

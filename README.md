@@ -41,8 +41,11 @@ npm test            # jest (logic + local-store merge rules)
 
 ### Running the AI Coach API
 
-The Coach sends prompts to `/v1/chat` so the Gemini key never enters the app
-bundle. It runs as a small standalone Express process:
+Both apps use this same Express API and the server-side `GEMINI_API_KEY`.
+Clients call `/v1/chat`; coaches call `/v1/coach-chat`, which retrieves the
+selected client's records with the coach's Supabase/RLS session and requires
+the client's separate AI-processing consent. The Gemini key never enters
+either app bundle:
 
 ```bash
 cp .env.example .env   # then fill in GEMINI_API_KEY
@@ -103,7 +106,7 @@ docs/           Architecture, sync protocol, compliance, runbook
 ### Public profile pictures
 
 Apply the client schema and the coach schema migrations through
-`COACH/supabase/coach_schema_v7.sql`, then run
+`COACH/supabase/coach_schema_v8.sql`, then run
 `CLIENTS/supabase/profile_pictures.sql` in the same Supabase project's SQL
 Editor. The migration creates a public-read `profile-pictures` bucket; signed-in
 users can upload or remove files only in their own user-ID folder.

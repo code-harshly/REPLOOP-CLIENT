@@ -20,6 +20,7 @@ import {
   requestPairing,
   revokePairing,
   updateSharingScope,
+  updateAiDataProcessingConsent,
   fetchCoachCard,
   fetchCoachUnreadCount,
   validatePairingFields,
@@ -65,6 +66,7 @@ export const MyCoachScreen: React.FC<MyCoachScreenProps> = ({ onBack, onOpenChat
   const [reqGoals, setReqGoals] = useState('');
   const [reqMessage, setReqMessage] = useState('');
   const [reqError, setReqError] = useState<string | null>(null);
+  const [aiConsentBusy, setAiConsentBusy] = useState(false);
 
   const refresh = async () => {
     setRefreshing(true);
@@ -222,6 +224,36 @@ export const MyCoachScreen: React.FC<MyCoachScreenProps> = ({ onBack, onOpenChat
     } catch {
       setError('Scope update failed offline — will retry. Pull to refresh to confirm.');
       await refresh();
+    }
+  };
+
+  const handleAiConsentToggle = async (link: CoachClientLink) => {
+    if (aiConsentBusy) return;
+    const enabled = !link.aiDataProcessing;
+    setError(null);
+    setAiConsentBusy(true);
+    setLinks((prev) => prev.map((item) =>
+      item.coachId === link.coachId ? { ...item, aiDataProcessing: enabled } : item
+    ));
+    try {
+      await updateAiDataProcessingConsent(link.coachId, enabled);
+      const snap = readMyCoachSnapshot();
+      if (snap) {
+        writeMyCoachSnapshot({
+          links: snap.links.map((item) =>
+            item.coachId === link.coachId ? { ...item, aiDataProcessing: enabled } : item
+          ),
+          cards: snap.cards,
+          unreadByCoach: snap.unreadByCoach,
+        });
+      }
+    } catch {
+      setLinks((prev) => prev.map((item) =>
+        item.coachId === link.coachId ? { ...item, aiDataProcessing: link.aiDataProcessing } : item
+      ));
+      setError('AI data permission could not be updated. Check your connection and pull to refresh.');
+    } finally {
+      setAiConsentBusy(false);
     }
   };
 
@@ -400,6 +432,48 @@ export const MyCoachScreen: React.FC<MyCoachScreenProps> = ({ onBack, onOpenChat
                   );
                 })}
               </View>
+
+              <Pressable
+                onPress={() => void handleAiConsentToggle(link)}
+                disabled={aiConsentBusy}
+                accessibilityRole="switch"
+                accessibilityState={{ checked: link.aiDataProcessing }}
+                accessibilityLabel="Allow coach AI to process my shared data"
+                style={({ pressed }) => ({
+                  flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+                  paddingVertical: 10, paddingHorizontal: 12,
+                  borderRadius: BORDER_RADIUS.md, borderWidth: 1,
+                  borderColor: link.aiDataProcessing ? tokens.accent : tokens.border,
+                  backgroundColor: tokens.surfaceElevated,
+                  opacity: pressed || aiConsentBusy ? 0.55 : 1,
+                })}
+              >
+                <View style={{ flex: 1, paddingRight: 12 }}>
+                  <Text style={{ fontSize: 14, fontWeight: '700', color: tokens.textPrimary }}>
+                    Allow Coach AI
+                  </Text>
+                  <Text style={{ fontSize: 12, lineHeight: 17, color: tokens.textSecondary }}>
+                    {link.aiDataProcessing
+                      ? 'Your coach may ask Gemini about the data categories you share. Turn this off anytime.'
+                      : 'Your shared records stay out of Gemini unless you opt in. You can revoke this anytime.'}
+                  </Text>
+                </View>
+                <View
+                  style={{
+                    width: 44, height: 26, borderRadius: 13,
+                    backgroundColor: link.aiDataProcessing ? tokens.accent : tokens.border,
+                    alignItems: link.aiDataProcessing ? 'flex-end' : 'flex-start',
+                    justifyContent: 'center', paddingHorizontal: 3,
+                  }}
+                >
+                  <View
+                    style={{
+                      width: 20, height: 20, borderRadius: 10,
+                      backgroundColor: link.aiDataProcessing ? tokens.onAccent : tokens.surface,
+                    }}
+                  />
+                </View>
+              </Pressable>
 
               <Button variant="destructive" fullWidth size="sm" onPress={() => setRevokeTarget(link.coachId)}>
                 Revoke Access
