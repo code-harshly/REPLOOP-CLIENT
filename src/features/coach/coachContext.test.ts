@@ -1,4 +1,10 @@
-import { buildCoachContext, type CoachContextInput } from './coachContext';
+import {
+  asksAboutLastWorkout,
+  asksAboutPersonalData,
+  buildCoachContext,
+  formatLatestWorkoutReply,
+  type CoachContextInput,
+} from './coachContext';
 import type {
   BodyMeasurement,
   DietProfile,
@@ -123,6 +129,31 @@ function input(overrides: Partial<CoachContextInput> = {}): CoachContextInput {
 }
 
 describe('buildCoachContext', () => {
+  it('only treats explicit personal record questions as requests for private context', () => {
+    expect(asksAboutPersonalData('Hey, how are you?')).toBe(false);
+    expect(asksAboutPersonalData('Give me a chest workout')).toBe(false);
+    expect(asksAboutPersonalData('What did I eat yesterday?')).toBe(true);
+    expect(asksAboutPersonalData('How many workouts did I complete this week?')).toBe(true);
+    expect(asksAboutPersonalData('What was my last workout?')).toBe(true);
+    expect(asksAboutPersonalData('What was my last workout performed?')).toBe(true);
+    expect(asksAboutLastWorkout('What was the last workout performed?')).toBe(true);
+    expect(asksAboutLastWorkout('How is my training?')).toBe(false);
+  });
+
+  it('formats the latest completed workout from saved sets in the athlete’s preferred unit', () => {
+    const workoutInput = input({
+      sessions: [session('session_latest', '2026-10-22')],
+      sets: [
+        loggedSet({ id: 'latest_1', setIndex: 0, reps: 6 }),
+        loggedSet({ id: 'latest_2', setIndex: 1, reps: 5 }),
+      ],
+    });
+
+    expect(formatLatestWorkoutReply(workoutInput)).toContain('Upper body');
+    expect(formatLatestWorkoutReply(workoutInput)).toContain('Bench Press (Barbell): 57.5 kg × 6, 57.5 kg × 5');
+    expect(formatLatestWorkoutReply(input())).toContain("couldn't find a completed workout");
+  });
+
   it('provides dated snack records and daily totals for weight and diet questions', () => {
     const context = buildCoachContext('Why did I gain weight?', input({
       foodLogs: [
@@ -225,9 +256,25 @@ describe('buildCoachContext', () => {
         targetKg: 55,
       }],
     }]);
+    expect(context.latestWorkout).toMatchObject({
+      date: '2026-10-22',
+      name: 'Upper body',
+      exercises: [
+        {
+          name: 'Barbell Bent-Over Row',
+          sets: [{ kg: 57.5, reps: 10 }],
+        },
+        {
+          name: 'Bench Press (Barbell)',
+          sets: [{ kg: 57.5, reps: 6 }, { kg: 57.5, reps: 5 }],
+        },
+      ],
+    });
+    expect(context.athlete).toEqual({ name: 'Athlete' });
+    expect(context).not.toHaveProperty('targets');
   });
 
-  it('excludes workouts outside the recent evidence window and unfinished sessions', () => {
+  it('keeps the most recent completed workout available outside the recent evidence window', () => {
     const old = session('old_session', '2026-08-01');
     const inProgress = { ...session('in_progress', '2026-10-22'), status: 'in_progress' as const };
     const context = buildCoachContext('How is my training?', input({
@@ -236,6 +283,25 @@ describe('buildCoachContext', () => {
     }));
 
     expect(context.workoutHistory).toEqual([]);
+    expect(context.latestWorkout).toMatchObject({
+      date: '2026-08-01',
+      name: 'Upper body',
+      exercises: [{
+        name: 'Bench Press (Barbell)',
+        sets: [{ kg: 57.5, reps: 6 }],
+      }],
+    });
+  });
+
+  it('uses the athlete’s local calendar date for a workout started late in the day', () => {
+    const localLateStart = new Date(2026, 9, 22, 23, 30).toISOString();
+    const context = buildCoachContext('What was my last workout?', input({
+      today: '2026-10-22',
+      sessions: [{ ...session('local_late_session', '2026-10-22'), startedAt: localLateStart }],
+      sets: [loggedSet({ sessionId: 'local_late_session' })],
+    }));
+
+    expect(context.latestWorkout).toMatchObject({ date: '2026-10-22' });
   });
 
   it('keeps a dense 14-day nutrition snapshot under the server context limit', () => {

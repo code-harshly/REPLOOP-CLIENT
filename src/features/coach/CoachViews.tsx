@@ -42,7 +42,14 @@ import { ensureSupabaseSession } from '../auth/authService';
 import { useKeyboardHeight } from '../../lib/useKeyboardHeight';
 import { tap } from '../../lib/feedback';
 import { SkeletonBlock } from '../../components/ui/BasicComponents';
-import { buildCoachContext } from './coachContext';
+import {
+  asksAboutLastWorkout,
+  asksAboutPersonalData,
+  buildCoachContext,
+  formatLatestWorkoutReply,
+  type CoachContextInput,
+} from './coachContext';
+import { ChatStreamError, postChatStream } from '../../lib/chatStream';
 
 /** One directory row: public card + aggregates + my relationship to them. */
 export interface DirectoryEntry {
@@ -1259,8 +1266,8 @@ const AI_COACH_CONSENT_VERSION = 'ai-coach-gemini-1.0';
  * injects this into the system prompt. Keep it small — it is token spend on
  * every turn — and prefer derived totals over raw rows.
  */
-function getCoachContext(question: string) {
-  return buildCoachContext(question, {
+function getCoachContextInput(): CoachContextInput {
+  return {
     today: toLocalDateKey(new Date()),
     user: localDb.getUser(),
     diet: localDb.getDietProfile(),
@@ -1269,7 +1276,17 @@ function getCoachContext(question: string) {
     sessions: localDb.getSessions(),
     sets: localDb.getSets(),
     templates: localDb.getTemplates(),
-  });
+  };
+}
+
+function getCoachContext(question: string) {
+  return buildCoachContext(question, getCoachContextInput());
+}
+
+function isCasualGreeting(message: string): boolean {
+  const normalized = message.trim().replace(/[.!?]/g, '');
+  return /^(?:(?:hi|hello|hey|hiya|howdy)(?:\s+there)?[,]?\s+)?how are you(?: doing)?(?: today)?$/i
+    .test(normalized);
 }
 
 const AI_CHAT_GREETING: ChatMessage = {
@@ -1428,6 +1445,11 @@ const useAiChat = () => {
   });
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [isStreamingReply, setIsStreamingReply] = useState(false);
+  const [liveAssistantReply, setLiveAssistantReply] = useState<{
+    conversationId: string;
+    content: string;
+  } | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   // Hydration gate: the persist effect below must not run until the stored
   // history has loaded, or the greeting would overwrite it.
@@ -1436,7 +1458,14 @@ const useAiChat = () => {
   const activeConversation = chatStore.conversations.find(
     (conversation) => conversation.id === chatStore.activeChatId
   ) ?? chatStore.conversations[0];
-  const messages = activeConversation?.messages ?? [AI_CHAT_GREETING];
+  const storedMessages = activeConversation?.messages ?? [AI_CHAT_GREETING];
+  const messages = liveAssistantReply?.conversationId === chatStore.activeChatId &&
+      storedMessages[storedMessages.length - 1]?.role === 'assistant'
+    ? [
+        ...storedMessages.slice(0, -1),
+        { ...storedMessages[storedMessages.length - 1], content: liveAssistantReply.content },
+      ]
+    : storedMessages;
 
   const updateMessages = (update: ChatMessage[] | ((current: ChatMessage[]) => ChatMessage[])) => {
     const targetId = chatStore.activeChatId;
@@ -1541,10 +1570,70 @@ const useAiChat = () => {
       updateMessages((prev) => [...prev, { role: 'assistant', content: AI_MEMBERSHIP_PROMPT, paywall: true }]);
       return;
     }
+    if (asksAboutLastWorkout(userMsg)) {
+      updateMessages((prev) => [
+        ...prev,
+        { role: 'assistant', content: formatLatestWorkoutReply(getCoachContextInput()) },
+      ]);
+      return;
+    }
+    if (isCasualGreeting(userMsg)) {
+      updateMessages((prev) => [
+        ...prev,
+        { role: 'assistant', content: "I'm doing well, thanks for asking! How are you feeling today?" },
+      ]);
+      return;
+    }
     setIsLoading(true);
 
     let controller: AbortController | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let responseRemainder = '';
+    let visibleResponse = '';
+    let wordQueue = Promise.resolve();
+    let assistantMessageStarted = false;
+
+    const updateAssistantReply = (content: string) => {
+      updateMessages((previous) => {
+        const last = previous[previous.length - 1];
+        if (!assistantMessageStarted || last?.role !== 'assistant') {
+          assistantMessageStarted = true;
+          return [...previous, { role: 'assistant', content }];
+        }
+        const updated = previous.slice();
+        updated[updated.length - 1] = { ...last, content };
+        return updated;
+      });
+      setLiveAssistantReply(null);
+    };
+
+    const queueWord = (word: string) => {
+      wordQueue = wordQueue
+        .then(() => new Promise<void>((resolve) => {
+          setTimeout(resolve, 32);
+        }))
+        .then(() => {
+          visibleResponse += word;
+          setLiveAssistantReply({
+            conversationId: chatStore.activeChatId,
+            content: visibleResponse,
+          });
+        });
+    };
+
+    const queueResponseText = (text: string) => {
+      const combined = responseRemainder + text;
+      const completeWords = combined.match(/\S+\s+/g) ?? [];
+      const consumed = completeWords.join('').length;
+      responseRemainder = combined.slice(consumed);
+      completeWords.forEach(queueWord);
+    };
+
+    const flushResponseRemainder = () => {
+      if (!responseRemainder) return;
+      queueWord(responseRemainder);
+      responseRemainder = '';
+    };
 
     try {
       if (!isApiConfigured()) {
@@ -1576,60 +1665,68 @@ const useAiChat = () => {
           consent.documentVersion === AI_COACH_CONSENT_VERSION
       );
       if (!hasAiConsent) {
-        Alert.alert(
-          'AI Coach data sharing',
-          'To answer from your logs, your messages and relevant profile, meal, workout, weight, and coach-plan data will be sent to Google Gemini. REPLOOP does not store AI prompts or context on its API server; Google handles submitted data under its applicable privacy policies.',
-          [
-            {
-              text: 'Not now',
-              style: 'cancel',
-              onPress: () => updateMessages((prev) => [
-                ...prev,
-                { role: 'assistant', content: 'No data was sent. Agree to data sharing to use the AI Coach.' },
-              ]),
-            },
-            {
-              text: 'Agree and continue',
-              onPress: () => {
-                localDb.addConsent({
-                  id: generateId(),
-                  userId: session.userId,
-                  type: 'data_processing',
-                  documentVersion: AI_COACH_CONSENT_VERSION,
-                  acceptedAt: new Date().toISOString(),
-                });
-                void sendText(userMsg);
+        await new Promise<void>((resolve) => {
+          Alert.alert(
+            'AI Coach data sharing',
+            'Your messages are sent to Google Gemini to generate replies. REPLOOP includes your profile, workout, nutrition, and weight data only when you explicitly ask the AI Coach about your own records. REPLOOP does not store prompts or context on its API server; Google handles submitted data under its applicable privacy policies.',
+            [
+              {
+                text: 'Not now',
+                style: 'cancel',
+                onPress: () => {
+                  updateMessages((prev) => [
+                    ...prev,
+                    { role: 'assistant', content: 'No data was sent. Agree to data sharing to use the AI Coach.' },
+                  ]);
+                  resolve();
+                },
               },
-            },
-          ]
-        );
+              {
+                text: 'Agree and continue',
+                onPress: async () => {
+                  localDb.addConsent({
+                    id: generateId(),
+                    userId: session.userId,
+                    type: 'data_processing',
+                    documentVersion: AI_COACH_CONSENT_VERSION,
+                    acceptedAt: new Date().toISOString(),
+                  });
+                  await sendText(userMsg);
+                  resolve();
+                },
+              },
+            ]
+          );
+        });
         return;
       }
       controller = new AbortController();
       timer = setTimeout(() => controller?.abort(), CHAT_TIMEOUT_MS);
-      const response = await fetch(apiUrl('/v1/chat'), {
-        method: 'POST',
-        headers: authHeaders(),
-        signal: controller.signal,
-        body: JSON.stringify({
+      const personalDataRequested = asksAboutPersonalData(userMsg);
+      await postChatStream(
+        apiUrl('/v1/chat'),
+        authHeaders(),
+        JSON.stringify({
           messages: getRecentChatMessages(nextMessages),
-          context: getCoachContext(userMsg),
+          ...(personalDataRequested ? { context: getCoachContext(userMsg) } : {}),
         }),
-      });
-      let data: { content?: string; error?: { message?: string } };
-      try {
-        data = await response.json();
-      } catch {
-        throw new Error(`AI server returned an unreadable response (HTTP ${response.status}).`);
-      }
-      updateMessages((prev) => [
-        ...prev,
-        {
-          role: 'assistant',
-          content: data.content || data.error?.message || 'Error fetching response',
+        (text) => {
+          if (!assistantMessageStarted) {
+            assistantMessageStarted = true;
+            updateMessages((previous) => [...previous, { role: 'assistant', content: '' }]);
+          }
+          setIsStreamingReply(true);
+          queueResponseText(text);
         },
-      ]);
+        controller.signal
+      );
+      flushResponseRemainder();
+      await wordQueue;
+      if (!visibleResponse.trim()) throw new Error('The AI Coach returned an empty response. Try rephrasing.');
+      updateAssistantReply(visibleResponse);
     } catch (err: any) {
+      flushResponseRemainder();
+      await wordQueue;
       const timedOut = controller?.signal.aborted === true || err?.name === 'AbortError';
       const cancelled = /fetch request has been canceled|fetch.*cancelled|fetch.*canceled/i.test(
         err?.message || ''
@@ -1640,27 +1737,29 @@ const useAiChat = () => {
         err?.message || String(err),
         `clientTimeout=${controller?.signal.aborted === true}`
       );
-      updateMessages((prev) => [
-        ...prev,
-        {
-          role: 'assistant',
-          content: timedOut
-            ? 'The AI Coach request timed out after 90 seconds. Check the API server terminal: it logs whether Supabase verification finished and whether the request was sent to Gemini.'
-            : cancelled
-              ? 'The AI Coach request was cancelled before a reply arrived. Check your network and API server, then try again.'
-            : err?.message?.startsWith('AI server returned an unreadable response')
+      const errorMessage = timedOut
+        ? 'The AI Coach request timed out after 90 seconds. Check your connection and try again.'
+        : cancelled || /request was cancelled/i.test(err?.message || '')
+          ? 'The AI Coach request was cancelled before a reply arrived. Check your network and try again.'
+          : err instanceof ChatStreamError
+            ? err.message
+            : err?.message === 'The AI Coach returned an empty response. Try rephrasing.'
               ? err.message
-              : 'Could not connect to the AI Coach server. Check your connection and make sure the server URL is reachable from this device.',
-        },
-      ]);
+              : 'Could not connect to the AI Coach server. Check your connection and make sure the server URL is reachable from this device.';
+      updateAssistantReply(
+        visibleResponse
+          ? `${visibleResponse.trimEnd()}\n\n${errorMessage}`
+          : errorMessage
+      );
     } finally {
       if (timer) clearTimeout(timer);
+      setIsStreamingReply(false);
       setIsLoading(false);
     }
   };
 
   const handleSend = () => {
-    void sendText(input);
+    return sendText(input);
   };
 
   return {
@@ -1668,6 +1767,7 @@ const useAiChat = () => {
     input,
     setInput,
     isLoading,
+    isStreamingReply,
     handleSend,
     sendPreset: sendText,
     conversations: chatStore.conversations,
@@ -1713,10 +1813,11 @@ const AiReplyBody: React.FC<{ content: string; color: string }> = ({ content, co
     {parseAiReply(content).map((line, index) => (
       <Text
         key={`${index}-${line.text}`}
+        selectable
         style={{
           color,
-          fontSize: line.kind === 'heading' ? 14 : 13,
-          lineHeight: 18,
+          fontSize: line.kind === 'heading' ? 17 : 15,
+          lineHeight: 22,
           fontWeight: line.kind === 'heading' ? '800' : '400',
           marginTop: line.kind === 'heading' && index > 0 ? 5 : 0,
           paddingLeft: line.kind === 'bullet' ? 2 : line.kind === 'ordered' ? 4 : 0,
@@ -1742,6 +1843,7 @@ const AiChatThread: React.FC<ReturnType<typeof useAiChat> & {
   input,
   setInput,
   isLoading,
+  isStreamingReply,
   handleSend,
   onGetMembership,
   conversations,
@@ -1841,7 +1943,7 @@ const AiChatThread: React.FC<ReturnType<typeof useAiChat> & {
                     backgroundColor: tokens.accent,
                   }}
                 >
-                  <Text style={{ color: tokens.onAccent, fontSize: 14, lineHeight: 20 }}>
+                  <Text selectable style={{ color: tokens.onAccent, fontSize: 15, lineHeight: 22 }}>
                     {m.content}
                   </Text>
                 </View>
@@ -1882,7 +1984,7 @@ const AiChatThread: React.FC<ReturnType<typeof useAiChat> & {
             </View>
           );
         })}
-        {isLoading && (
+        {isLoading && !isStreamingReply && (
           <View style={{ flexDirection: 'row', justifyContent: 'flex-start', alignItems: 'center', marginBottom: 12, gap: 8 }}>
             <ExpoImage
               source={require('../../../assets/splash.png')}
@@ -1920,7 +2022,7 @@ const AiChatThread: React.FC<ReturnType<typeof useAiChat> & {
             placeholder="Ask anything..."
             placeholderTextColor={tokens.textDisabled}
             multiline
-            style={{ flex: 1, minHeight: 32, maxHeight: 110, fontSize: 15, color: tokens.textPrimary, paddingVertical: 6 }}
+            style={{ flex: 1, minHeight: 36, maxHeight: 120, fontSize: 16, lineHeight: 22, color: tokens.textPrimary, paddingVertical: 6 }}
           />
           <Pressable
             onPress={handleSend}
@@ -2042,7 +2144,7 @@ export const AiChatScreen: React.FC<{
               }}
             />
             <Text style={{ fontSize: 12, color: tokens.textSecondary }}>
-              {chat.isLoading ? 'Thinking…' : 'Online'}
+              {chat.isStreamingReply ? 'Writing…' : chat.isLoading ? 'Thinking…' : 'Online'}
             </Text>
           </View>
         </View>

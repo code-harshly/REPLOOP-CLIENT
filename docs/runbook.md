@@ -37,17 +37,25 @@ the user's prompt or personal data.
 | `GET /v1/health/ready` | readiness + config echo |
 | `POST /v1/chat` | Coach proxy to Gemini |
 
-`POST /v1/chat` takes `{ messages, context? }` and returns `{ content }`. It
+`POST /v1/chat` takes `{ messages, context? }` and returns a
+`text/event-stream` response. Each event is `data: {"text":"..."}`; an error
+event is `data: {"error":{"code":"...","message":"..."}}`. It
 requires `Authorization: Bearer <Supabase access token>`; the server verifies
 the token with Supabase before forwarding a prompt to Gemini. The client sends a
-compact, question-relevant snapshot from its local store: recent meal entries
-and totals for nutrition questions, dated working sets for workout questions,
-plus relevant profile, weight-history, and coach-plan data. The server does not
-persist prompts or context. For long chats, only the latest 40 messages are sent
-to Gemini; older messages remain visible in the app but are omitted from the
-model context.
+compact, relevant snapshot from its local store only when the user explicitly
+asks about their own records. Casual conversation and general fitness questions
+do not include that snapshot. The server does not persist prompts or context.
+Workout snapshots include the latest completed session separately from the
+45-day recent workout history, so a last-workout question can still be answered
+when the previous session was more than 45 days ago. The model is instructed to
+use that latest-session record rather than infer from another history entry.
+For long chats, only the latest 40 messages are sent to Gemini; older messages
+remain visible in the app but are omitted from the model context.
 
-Errors return `{ error: { code, message } }` with a stable `code`:
+Errors before streaming starts return JSON `{ error: { code, message } }`.
+After streaming starts, the same error object is sent in an SSE `data:` event.
+The status column below applies to pre-stream HTTP errors; an in-stream error
+uses HTTP 200 and carries the code in its event. Codes are stable:
 
 | Code | Status | Meaning |
 |---|---|---|
@@ -56,13 +64,14 @@ Errors return `{ error: { code, message } }` with a stable `code`:
 | `API_KEY_MISSING` | 503 | server has no `GEMINI_API_KEY` |
 | `INVALID_MESSAGES` | 400 | missing or empty `messages` |
 | `NO_USER_MESSAGE` | 400 | no `role: "user"` turn |
-| `EMPTY_RESPONSE` | 502 | model returned nothing |
+| `EMPTY_RESPONSE` | 200 (SSE) | model returned nothing |
 | `GEMINI_UNAVAILABLE` | 503 | Gemini remained overloaded after automatic retries |
 | `CHAT_FAILED` | 502 | upstream Gemini call failed |
 
-Transient Gemini overload and rate-limit responses are retried up to twice with
-increasing delays. If Gemini is still unavailable, the API returns
-`GEMINI_UNAVAILABLE`; wait briefly and resend the message.
+Transient Gemini overload and rate-limit errors while starting a stream are
+retried up to twice with increasing delays. If Gemini fails after streaming
+starts, the server sends an SSE error event when possible. Wait briefly and
+resend the message.
 
 The request body is capped at 256 KB and the injected user-data context is
 truncated at 6 KB.

@@ -1,5 +1,6 @@
 import { EXERCISE_LIBRARY } from '../../data/exercises';
-import { calculateAge } from '../../lib/calc';
+import { calculateAge, kgToLb } from '../../lib/calc';
+import { toLocalDateKey } from '../../lib/dates';
 import type {
   BodyMeasurement,
   DietProfile,
@@ -25,6 +26,25 @@ type ContextFocus = 'nutrition' | 'workout' | 'all';
 
 const NUTRITION_QUESTION = /\b(food|meal|eat|eaten|diet|calorie|calories|kcal|snack|nutrition|weight|gain|lose|loss)\b/i;
 const WORKOUT_QUESTION = /\b(workout|exercise|lift|bench|squat|deadlift|press|reps?|sets?|strength|training|routine|program)\b/i;
+const PERSONAL_DATA_TOPIC = /\b(workouts?|training|exercises?|lifts?|bench|squat|deadlift|press|reps?|sets?|eat|eaten|ate|meals?|food|diet|calories|kcal|macros?|protein|weight|measurements?|progress|records?|stats|logs?|targets?|plans?|sessions?|goals?)\b/i;
+const PERSONAL_DATA_LOOKUP = /\b(?:logged|recorded|history|progress|records?|stats|data|previous|recent|last|yesterday|today|ate|trained|completed|did|have i|am i|was i)\b/i;
+
+export function asksAboutLastWorkout(question: string): boolean {
+  return /\b(?:last|latest|most recent|previous)\b/i.test(question) &&
+    /\b(?:workouts?|training sessions?|sessions?)\b/i.test(question);
+}
+
+export function asksAboutPersonalData(question: string): boolean {
+  const normalized = question.trim();
+  if (!normalized || !PERSONAL_DATA_TOPIC.test(normalized)) return false;
+
+  const refersToSelf = /\b(?:my|mine|i|me)\b/i.test(normalized);
+  if (!refersToSelf) return false;
+
+  return PERSONAL_DATA_LOOKUP.test(normalized) ||
+    /\bmy\s+(?:recent|previous|last|today'?s?|yesterday'?s?|workouts?|training|exercises?|lifts?|bench|squat|deadlift|meals?|food|diet|calories|macros?|protein|weight|measurements?|progress|records?|stats|logs?|targets?|plans?|sessions?|goals?)\b/i.test(normalized) ||
+    /\b(?:what|how many|how much|when|which|show|summari[sz]e|compare|review|analy[sz]e|why)\b.{0,60}\b(?:i|me|my|mine)\b.{0,60}\b(?:workouts?|training|exercises?|lifts?|bench|squat|deadlift|press|reps?|sets?|meals?|food|diet|calories|kcal|macros?|protein|weight|measurements?|progress|records?|stats|logs?|targets?|plans?|sessions?|goals?)\b/i.test(normalized);
+}
 const SNACK_ENTRY_LIMIT_PER_DAY = 4;
 
 function getFocus(question: string): ContextFocus {
@@ -56,10 +76,87 @@ function exerciseName(exerciseId: string): string {
   return EXERCISE_LIBRARY.find((exercise) => exercise.id === exerciseId)?.name ?? exerciseId;
 }
 
+function workoutDate(session: WorkoutSession): string {
+  const startedAt = new Date(session.startedAt);
+  return Number.isNaN(startedAt.getTime())
+    ? session.startedAt.slice(0, 10)
+    : toLocalDateKey(startedAt);
+}
+
 function questionMatchesExercise(question: string, name: string): boolean {
   const questionWords = new Set(question.toLowerCase().match(/[a-z0-9]+/g) ?? []);
   const nameWords = name.toLowerCase().match(/[a-z0-9]+/g) ?? [];
   return nameWords.some((word) => word.length > 2 && questionWords.has(word));
+}
+
+function buildWorkoutRecord(input: CoachContextInput, session: WorkoutSession) {
+  const setsByExercise = new Map<string, LoggedSet[]>();
+  for (const set of input.sets) {
+    if (set.sessionId !== session.id || set.type === 'warmup') continue;
+    const sets = setsByExercise.get(set.exerciseId) ?? [];
+    sets.push(set);
+    setsByExercise.set(set.exerciseId, sets);
+  }
+
+  const exercises = [...setsByExercise.entries()]
+    .map(([exerciseId, sets]) => ({
+      exerciseId,
+      name: exerciseName(exerciseId),
+      sets: sets
+        .sort((a, b) => a.setIndex - b.setIndex)
+        .map((set) => ({
+          kg: round(set.weightKg, 1),
+          reps: set.reps,
+          ...(set.note ? { note: set.note.slice(0, 100) } : {}),
+        })),
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+  return {
+    date: workoutDate(session),
+    name: session.name || 'Workout',
+    ...(session.notes ? { notes: session.notes.slice(0, 200) } : {}),
+    exercises,
+  };
+}
+
+function completedWorkouts(input: CoachContextInput): WorkoutSession[] {
+  return input.sessions
+    .filter((session) =>
+      session.status === 'completed' &&
+      workoutDate(session) <= input.today
+    )
+    .sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+}
+
+export function formatLatestWorkoutReply(input: CoachContextInput): string {
+  const session = completedWorkouts(input)[0];
+  if (!session) {
+    return "I couldn't find a completed workout in the workout history stored on this device. If you expected one here, check Workout History and sync your account.";
+  }
+
+  const workout = buildWorkoutRecord(input, session);
+  const date = new Date(`${workout.date}T12:00:00`).toLocaleDateString(undefined, {
+    month: 'long',
+    day: 'numeric',
+    year: 'numeric',
+  });
+  const unit = input.user?.unitPrefs.weight ?? 'kg';
+  const exercises = workout.exercises.map((exercise) => {
+    if (exercise.sets.length === 0) return `- ${exercise.name}: no sets recorded`;
+    const sets = exercise.sets.map((set) => {
+      const weight = unit === 'lb' ? kgToLb(set.kg) : set.kg;
+      return `${weight} ${unit} × ${set.reps}`;
+    });
+    return `- ${exercise.name}: ${sets.join(', ')}`;
+  });
+  const durationMinutes = Math.round(session.durationSeconds / 60);
+  return [
+    `Your last completed workout was **${workout.name}** on **${date}**${durationMinutes > 0 ? ` (${durationMinutes} min)` : ''}.`,
+    ...(exercises.length > 0
+      ? ['Logged exercises and sets:', ...exercises]
+      : ['No exercise sets were recorded for that session.']),
+  ].join('\n');
 }
 
 function buildWorkoutHistory(
@@ -67,50 +164,13 @@ function buildWorkoutHistory(
   question: string,
   since: string,
 ): object[] {
-  const exerciseById = new Map(EXERCISE_LIBRARY.map((exercise) => [exercise.id, exercise.name]));
-  const sessions = input.sessions
-    .filter((session) =>
-      session.status === 'completed' &&
-      session.startedAt.slice(0, 10) >= since &&
-      session.startedAt.slice(0, 10) <= input.today
-    )
-    .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
+  const selected = completedWorkouts(input)
+    .filter((session) => workoutDate(session) >= since)
     .slice(0, 6);
-
-  const selected = sessions.map((session) => {
-    const setsByExercise = new Map<string, LoggedSet[]>();
-    for (const set of input.sets) {
-      if (set.sessionId !== session.id || set.type === 'warmup') continue;
-      const sets = setsByExercise.get(set.exerciseId) ?? [];
-      sets.push(set);
-      setsByExercise.set(set.exerciseId, sets);
-    }
-
-    const exercises = [...setsByExercise.entries()]
-      .map(([exerciseId, sets]) => ({
-        exerciseId,
-        name: exerciseById.get(exerciseId) ?? exerciseId,
-        sets: sets
-          .sort((a, b) => a.setIndex - b.setIndex)
-          .slice(0, 5)
-          .map((set) => ({
-            kg: round(set.weightKg, 1),
-            reps: set.reps,
-            ...(set.note ? { note: set.note.slice(0, 100) } : {}),
-          })),
-      }))
-      .sort((a, b) => a.name.localeCompare(b.name));
-
-    return {
-      date: session.startedAt.slice(0, 10),
-      name: session.name || 'Workout',
-      ...(session.notes ? { notes: session.notes.slice(0, 200) } : {}),
-      exercises,
-    };
-  });
+  const records = selected.map((session) => buildWorkoutRecord(input, session));
 
   const matchingExercises = new Set(
-    selected
+    records
       .flatMap((session) => session.exercises)
       .filter((exercise) => questionMatchesExercise(question, exercise.name))
       .map((exercise) => exercise.exerciseId),
@@ -119,7 +179,7 @@ function buildWorkoutHistory(
     questionMatchesExercise(question, exercise.name),
   );
 
-  return selected
+  return records
     .map((session) => ({
       ...session,
       exercises: session.exercises
@@ -199,6 +259,7 @@ export function buildCoachContext(
   const workoutSince = daysBefore(input.today, 44);
   const user = input.user;
   const diet = input.diet;
+  const includeNutritionProfile = focus === 'nutrition' || focus === 'all';
 
   const context: Record<string, unknown> = {
     today: input.today,
@@ -210,23 +271,28 @@ export function buildCoachContext(
     ],
     athlete: user
       ? {
-          heightCm: user.heightCm,
-          weightKg: user.weightKg,
-          sex: user.sex,
-          ...(user.dob ? { age: calculateAge(user.dob) } : {}),
-          ...(user.fitnessGoal ? { fitnessGoal: user.fitnessGoal } : {}),
-          ...(user.fitnessLevel ? { fitnessLevel: user.fitnessLevel } : {}),
+          ...(user.name?.trim() ? { name: user.name.trim().slice(0, 60) } : {}),
+          ...(includeNutritionProfile ? {
+            heightCm: user.heightCm,
+            weightKg: user.weightKg,
+            sex: user.sex,
+            ...(user.dob ? { age: calculateAge(user.dob) } : {}),
+            ...(user.fitnessGoal ? { fitnessGoal: user.fitnessGoal } : {}),
+            ...(user.fitnessLevel ? { fitnessLevel: user.fitnessLevel } : {}),
+          } : {}),
         }
       : undefined,
-    targets: diet
+    ...(includeNutritionProfile && diet
       ? {
-          goal: diet.goal,
-          kcal: diet.calorieTarget,
-          proteinG: diet.proteinG,
-          carbsG: diet.carbsG,
-          fatG: diet.fatG,
+          targets: {
+            goal: diet.goal,
+            kcal: diet.calorieTarget,
+            proteinG: diet.proteinG,
+            carbsG: diet.carbsG,
+            fatG: diet.fatG,
+          },
         }
-      : undefined,
+      : {}),
   };
 
   if (focus === 'nutrition' || focus === 'all') {
@@ -235,6 +301,8 @@ export function buildCoachContext(
   }
 
   if (focus === 'workout' || focus === 'all') {
+    const latestSession = completedWorkouts(input)[0];
+    context.latestWorkout = latestSession ? buildWorkoutRecord(input, latestSession) : null;
     context.workoutHistory = buildWorkoutHistory(input, question, workoutSince);
     context.currentWorkoutPlans = input.templates
       .filter((template) => !template.deletedAt)

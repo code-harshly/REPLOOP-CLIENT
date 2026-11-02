@@ -7,7 +7,7 @@ import { CoachScreen, AiChatScreen, AiChatModal, AI_MEMBERSHIP_PROMPT, filterDir
 import { PremiumSheet } from '../explore/PremiumSheet';
 import { safeStorage } from '../../storage/storageAdapter';
 import { isLinkLive, programDaysLeft } from '../../types';
-import type { CoachCard, User } from '../../types';
+import type { CoachCard, LoggedSet, User, WorkoutSession } from '../../types';
 
 // The directory screen loads live data on mount (directory, links, follows,
 // per-coach stats). Unit I/O is not what this smoke test is for, and the
@@ -63,6 +63,34 @@ jest.mock('../auth/authService', () => ({
 import { ensureSupabaseSession } from '../auth/authService';
 import { localDb } from '../../db/localDb';
 import { fetchCoachDirectory, fetchMyFollows, followCoach } from '../mycoach/myCoachService';
+
+class MockChatXMLHttpRequest {
+  static instances: MockChatXMLHttpRequest[] = [];
+  static onSend = jest.fn((_request: MockChatXMLHttpRequest, _body: string) => {});
+  responseText = '';
+  status = 200;
+  timeout = 0;
+  onprogress: (() => void) | null = null;
+  onload: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  ontimeout: (() => void) | null = null;
+  onabort: (() => void) | null = null;
+  sentBody = '';
+  headers: Record<string, string> = {};
+
+  open() {}
+  setRequestHeader(name: string, value: string) {
+    this.headers[name] = value;
+  }
+  send(body: string) {
+    this.sentBody = body;
+    MockChatXMLHttpRequest.instances.push(this);
+    MockChatXMLHttpRequest.onSend(this, body);
+  }
+  abort() {
+    this.onabort?.();
+  }
+}
 
 /**
  * Mount smoke test for the coach screens.
@@ -310,9 +338,16 @@ describe('AI chat membership gate', () => {
     // each gate test starts from a clean thread.
     await safeStorage.removeItem('reploop_ai_chat_v1:u1');
     await safeStorage.removeItem('reploop_ai_chat_v1:guest');
-    (global.fetch as any) = jest.fn(() =>
-      Promise.resolve({ json: () => Promise.resolve({ content: 'AI says hi' }) })
-    );
+    (global as any).XMLHttpRequest = MockChatXMLHttpRequest;
+    MockChatXMLHttpRequest.instances = [];
+    MockChatXMLHttpRequest.onSend.mockClear();
+    MockChatXMLHttpRequest.onSend.mockImplementation((request) => {
+      request.responseText =
+        `data: ${JSON.stringify({ text: 'AI says ' })}\n\n` +
+        `data: ${JSON.stringify({ text: 'hi' })}\n\n`;
+      request.onprogress?.();
+      request.onload?.();
+    });
   });
 
   afterEach(() => {
@@ -331,7 +366,7 @@ describe('AI chat membership gate', () => {
     localDb.setUser(makeUser(false));
     const tree = mount(<AiChatScreen onBack={() => {}} />);
     await sendMessage(tree, 'best chest workout?');
-    expect(global.fetch).not.toHaveBeenCalled();
+    expect(MockChatXMLHttpRequest.onSend).not.toHaveBeenCalled();
     expect(JSON.stringify(tree.toJSON())).toContain(AI_MEMBERSHIP_PROMPT);
     act(() => tree.unmount());
   });
@@ -358,12 +393,139 @@ describe('AI chat membership gate', () => {
     localDb.setUser(makeUser(true));
     const tree = mount(<AiChatScreen onBack={() => {}} />);
     await sendMessage(tree, 'best chest workout?');
-    expect(global.fetch).toHaveBeenCalledTimes(1);
+    expect(MockChatXMLHttpRequest.onSend).toHaveBeenCalledTimes(1);
+    const requestBody = JSON.parse(MockChatXMLHttpRequest.instances[0]?.sentBody ?? '{}') as {
+      context?: unknown;
+    };
+    expect(requestBody.context).toBeUndefined();
     expect(JSON.stringify(tree.toJSON())).toContain('AI says hi');
     expect(JSON.stringify(tree.toJSON())).not.toContain(AI_MEMBERSHIP_PROMPT);
+    const selectableTexts = tree.root.findAll(
+      (node) => node.type === Text && node.props.selectable === true
+    );
+    expect(selectableTexts.length).toBeGreaterThanOrEqual(2);
+    expect(selectableTexts.some((node) => node.props.children === 'best chest workout?')).toBe(true);
     expect(localDb.getConsents()).toEqual(expect.arrayContaining([
       expect.objectContaining({ userId: 'u1', type: 'data_processing', documentVersion: 'ai-coach-gemini-1.0' }),
     ]));
+    act(() => tree.unmount());
+  });
+
+  it('answers a casual greeting naturally without asking for training or nutrition data', async () => {
+    localDb.setUser(makeUser(true));
+    const tree = mount(<AiChatScreen onBack={() => {}} />);
+    await sendMessage(tree, 'How are you?');
+
+    expect(MockChatXMLHttpRequest.onSend).not.toHaveBeenCalled();
+    expect(JSON.stringify(tree.toJSON())).toContain(
+      "I'm doing well, thanks for asking! How are you feeling today?"
+    );
+    expect(JSON.stringify(tree.toJSON())).not.toContain('share your current training');
+    act(() => tree.unmount());
+  });
+
+  it('answers last-workout questions from locally saved session and set records', async () => {
+    localDb.setUser(makeUser(true));
+    const now = new Date().toISOString();
+    const workout: WorkoutSession = {
+      id: 'local_latest_workout',
+      userId: 'u1',
+      name: 'Upper body',
+      startedAt: now,
+      endedAt: now,
+      durationSeconds: 3600,
+      status: 'completed',
+      createdAt: now,
+      updatedAt: now,
+    };
+    const set: LoggedSet = {
+      id: 'local_latest_set',
+      userId: 'u1',
+      sessionId: workout.id,
+      exerciseId: 'ex_bb_bench',
+      setIndex: 0,
+      weightKg: 57.5,
+      reps: 6,
+      type: 'working',
+      performedAt: now,
+      createdAt: now,
+      updatedAt: now,
+    };
+    localDb.upsertSession(workout);
+    localDb.upsertSet(set);
+
+    const tree = mount(<AiChatScreen onBack={() => {}} />);
+    await sendMessage(tree, 'What was my last workout performed?');
+
+    const rendered = JSON.stringify(tree.toJSON());
+    expect(MockChatXMLHttpRequest.onSend).not.toHaveBeenCalled();
+    expect(rendered).toContain('Upper body');
+    expect(rendered).toContain('Bench Press (Barbell)');
+    expect(rendered).toContain('57.5 kg × 6');
+    act(() => tree.unmount());
+  });
+
+  it('includes the athlete snapshot only when they ask about their own records', async () => {
+    localDb.setUser(makeUser(true));
+    localDb.addConsent({
+      id: 'ai-coach-consent',
+      userId: 'u1',
+      type: 'data_processing',
+      documentVersion: 'ai-coach-gemini-1.0',
+      acceptedAt: new Date().toISOString(),
+    });
+    const tree = mount(<AiChatScreen onBack={() => {}} />);
+    await sendMessage(tree, 'How many workouts did I complete this week?');
+    const requestBody = JSON.parse(MockChatXMLHttpRequest.instances[0]?.sentBody ?? '{}') as {
+      context?: { athlete?: { name?: string } };
+    };
+    expect(requestBody.context?.athlete?.name).toBe('Alex');
+    act(() => tree.unmount());
+  });
+
+  it('shows streamed reply words before the server completes the response', async () => {
+    localDb.setUser(makeUser(true));
+    localDb.addConsent({
+      id: 'ai-coach-consent',
+      userId: 'u1',
+      type: 'data_processing',
+      documentVersion: 'ai-coach-gemini-1.0',
+      acceptedAt: new Date().toISOString(),
+    });
+    let firstWordRenderedBeforeCompletion = false;
+    const tree = mount(<AiChatScreen onBack={() => {}} />);
+    MockChatXMLHttpRequest.onSend.mockImplementation((request) => {
+      request.responseText = `data: ${JSON.stringify({ text: 'Hello ' })}\r\n\r\n`;
+      request.onprogress?.();
+      setTimeout(() => {
+        firstWordRenderedBeforeCompletion = JSON.stringify(tree.toJSON()).includes('Hello');
+        request.responseText += `data: ${JSON.stringify({ text: 'there!' })}\r\n\r\n`;
+        request.onprogress?.();
+        request.onload?.();
+      }, 100);
+    });
+    await sendMessage(tree, 'Hey!');
+    expect(firstWordRenderedBeforeCompletion).toBe(true);
+    expect(JSON.stringify(tree.toJSON())).toContain('Hello there!');
+    act(() => tree.unmount());
+  });
+
+  it('accepts a legacy JSON reply from an API that has not been redeployed', async () => {
+    localDb.setUser(makeUser(true));
+    localDb.addConsent({
+      id: 'ai-coach-consent',
+      userId: 'u1',
+      type: 'data_processing',
+      documentVersion: 'ai-coach-gemini-1.0',
+      acceptedAt: new Date().toISOString(),
+    });
+    const tree = mount(<AiChatScreen onBack={() => {}} />);
+    MockChatXMLHttpRequest.onSend.mockImplementation((request) => {
+      request.responseText = JSON.stringify({ content: 'A complete legacy reply.' });
+      request.onload?.();
+    });
+    await sendMessage(tree, 'Hey!');
+    expect(JSON.stringify(tree.toJSON())).toContain('A complete legacy reply.');
     act(() => tree.unmount());
   });
 
@@ -389,13 +551,11 @@ describe('AI chat membership gate', () => {
     act(() => tree.unmount());
   });
 
-  it('reports a native fetch cancellation separately from a connection failure', async () => {
+  it('reports a streaming connection failure', async () => {
     jest.spyOn(Alert, 'alert').mockImplementation((_title, _message, buttons) => {
       buttons?.find((button) => button.text === 'Agree and continue')?.onPress?.();
     });
-    global.fetch = jest.fn(() =>
-      Promise.reject(new Error('fetch failed: Fetch request has been canceled.'))
-    ) as any;
+    MockChatXMLHttpRequest.onSend.mockImplementation((request) => request.onerror?.());
     localDb.setUser(makeUser(true));
     localDb.addConsent({
       id: 'ai-coach-consent',
@@ -406,7 +566,47 @@ describe('AI chat membership gate', () => {
     });
     const tree = mount(<AiChatScreen onBack={() => {}} />);
     await sendMessage(tree, 'best chest workout?');
-    expect(JSON.stringify(tree.toJSON())).toContain('request was cancelled before a reply arrived');
+    expect(JSON.stringify(tree.toJSON())).toContain('Could not connect to the AI Coach server');
+    act(() => tree.unmount());
+  });
+
+  it('surfaces errors sent after the response stream starts', async () => {
+    localDb.setUser(makeUser(true));
+    localDb.addConsent({
+      id: 'ai-coach-consent',
+      userId: 'u1',
+      type: 'data_processing',
+      documentVersion: 'ai-coach-gemini-1.0',
+      acceptedAt: new Date().toISOString(),
+    });
+    MockChatXMLHttpRequest.onSend.mockImplementation((request) => {
+      request.responseText =
+        `data: ${JSON.stringify({ error: { code: 'GEMINI_UNAVAILABLE', message: 'Gemini is busy. Try again.' } })}\n\n`;
+      request.onprogress?.();
+    });
+    const tree = mount(<AiChatScreen onBack={() => {}} />);
+    await sendMessage(tree, 'Hey!');
+    expect(JSON.stringify(tree.toJSON())).toContain('Gemini is busy. Try again.');
+    act(() => tree.unmount());
+  });
+
+  it('shows one readable message when a successful stream contains no text', async () => {
+    localDb.setUser(makeUser(true));
+    localDb.addConsent({
+      id: 'ai-coach-consent',
+      userId: 'u1',
+      type: 'data_processing',
+      documentVersion: 'ai-coach-gemini-1.0',
+      acceptedAt: new Date().toISOString(),
+    });
+    MockChatXMLHttpRequest.onSend.mockImplementation((request) => {
+      request.responseText = '';
+      request.onload?.();
+    });
+    const tree = mount(<AiChatScreen onBack={() => {}} />);
+    await sendMessage(tree, 'Hey!');
+    const rendered = JSON.stringify(tree.toJSON());
+    expect(rendered.match(/AI Coach returned an empty response/g)).toHaveLength(1);
     act(() => tree.unmount());
   });
 
@@ -418,7 +618,7 @@ describe('AI chat membership gate', () => {
     localDb.setUser(makeUser(true));
     const tree = mount(<AiChatScreen onBack={() => {}} />);
     await sendMessage(tree, 'best chest workout?');
-    expect(global.fetch).not.toHaveBeenCalled();
+    expect(MockChatXMLHttpRequest.onSend).not.toHaveBeenCalled();
     expect(localDb.getConsents()).toHaveLength(0);
     expect(JSON.stringify(tree.toJSON())).toContain('No data was sent');
     act(() => tree.unmount());
@@ -429,7 +629,7 @@ describe('AI chat membership gate', () => {
     localDb.setUser(makeUser(true));
     const tree = mount(<AiChatScreen onBack={() => {}} />);
     await sendMessage(tree, 'best chest workout?');
-    expect(global.fetch).not.toHaveBeenCalled();
+    expect(MockChatXMLHttpRequest.onSend).not.toHaveBeenCalled();
     expect(JSON.stringify(tree.toJSON())).toContain('Please sign in again to use the AI Coach');
     act(() => tree.unmount());
   });
@@ -524,7 +724,9 @@ describe('AI chat membership gate', () => {
     ]));
 
     const tree = mount(<AiChatScreen onBack={() => {}} />);
-    await act(async () => {});
+    await act(async () => {
+      await Promise.resolve();
+    });
     expect(JSON.stringify(tree.toJSON())).toContain('Keep my old conversation');
 
     const persisted = JSON.parse((await safeStorage.getItem('reploop_ai_chat_v1:u1')) || '{}');
@@ -536,14 +738,16 @@ describe('AI chat membership gate', () => {
   it('shows just the greeting with no stored history', async () => {
     localDb.setUser(makeUser(false));
     const tree = mount(<AiChatScreen onBack={() => {}} />);
-    await act(async () => {});
+    await act(async () => {
+      await Promise.resolve();
+    });
     const text = JSON.stringify(tree.toJSON());
     expect(text).toContain('Hello! I am your REPLOOP AI Coach');
     expect(text).not.toContain(AI_MEMBERSHIP_PROMPT);
     act(() => tree.unmount());
   });
 
-  it('does not show suggested prompt chips on a new chat', async () => {
+  it('does not show suggested prompt chips on a new chat', () => {
     localDb.setUser(makeUser(true));
     localDb.addConsent({
       id: 'ai-coach-consent',
@@ -620,7 +824,7 @@ describe('AI chat membership gate', () => {
     localDb.setUser(expired);
     const tree = mount(<AiChatScreen onBack={() => {}} />);
     await sendMessage(tree, 'best chest workout?');
-    expect(global.fetch).not.toHaveBeenCalled();
+    expect(MockChatXMLHttpRequest.onSend).not.toHaveBeenCalled();
     expect(JSON.stringify(tree.toJSON())).toContain(AI_MEMBERSHIP_PROMPT);
     act(() => tree.unmount());
   });
