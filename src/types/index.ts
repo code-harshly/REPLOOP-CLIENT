@@ -339,8 +339,6 @@ export interface CoachClientLink {
   status: CoachLinkStatus;
   invitedBy: 'coach' | 'client';
   sharingScope: SharingScope[];
-  /** Client consent to send shared records to Gemini for the coach assistant. */
-  aiDataProcessing: boolean;
   /** Optional note sent with a Connect request (≤500 chars). */
   requestMessage?: string | null;
   /** Display name attached to a pairing request (≤100 chars). */

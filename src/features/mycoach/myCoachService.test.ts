@@ -2,7 +2,7 @@ jest.mock('../auth/authService', () => ({
   ensureSupabaseSession: jest.fn(() => Promise.resolve(null)),
 }));
 
-import { describeCloudError, readDirectorySnapshot, writeDirectorySnapshot, clearDirectorySnapshot, readMyCoachSnapshot, writeMyCoachSnapshot, clearMyCoachSnapshot, readThreadSnapshot, writeThreadSnapshot, hydrateThreadSnapshot, clearThreadSnapshots, fetchCoachUnreadCount, fetchHasUnreadCoachMessages, fetchCoachDirectory, buildPairingPayload, validatePairingFields, mergeThreadMessages, upsertThreadMessage, updateAiDataProcessingConsent } from './myCoachService';
+import { describeCloudError, readDirectorySnapshot, writeDirectorySnapshot, clearDirectorySnapshot, readMyCoachSnapshot, writeMyCoachSnapshot, clearMyCoachSnapshot, readThreadSnapshot, writeThreadSnapshot, hydrateThreadSnapshot, clearThreadSnapshots, fetchCoachUnreadCount, fetchHasUnreadCoachMessages, fetchCoachDirectory, buildPairingPayload, validatePairingFields, mergeThreadMessages, upsertThreadMessage } from './myCoachService';
 import { ensureSupabaseSession } from '../auth/authService';
 import { localDb } from '../../db/localDb';
 import { safeStorage } from '../../storage/storageAdapter';
@@ -86,46 +86,6 @@ describe('fetchCoachDirectory', () => {
       'id,name,avatar_url,gym,specialties,bio,description,invite_code'
     );
     expect(coaches[0].avatarUrl).toBe('https://example.com/coach-avatar.jpg');
-  });
-});
-
-describe('updateAiDataProcessingConsent', () => {
-  it('records an explicit opt-in for one coach link', async () => {
-    const query = {
-      update: jest.fn(),
-      eq: jest.fn(),
-    };
-    query.update.mockReturnValue(query);
-    query.eq.mockReturnValueOnce(query).mockResolvedValueOnce({ error: null });
-    const from = jest.fn(() => query);
-    jest.mocked(ensureSupabaseSession).mockResolvedValueOnce({
-      client: { from } as never,
-      userId: 'client-1',
-      accessToken: 'test-token',
-    });
-
-    await updateAiDataProcessingConsent('coach-1', true);
-
-    const update = query.update.mock.calls[0][0];
-    expect(update.ai_data_processing_consent_at).toEqual(expect.any(String));
-    expect(Date.parse(update.ai_data_processing_consent_at)).not.toBeNaN();
-    expect(query.eq).toHaveBeenNthCalledWith(1, 'coach_id', 'coach-1');
-    expect(query.eq).toHaveBeenNthCalledWith(2, 'client_id', 'client-1');
-  });
-
-  it('clears consent when the client opts out', async () => {
-    const query = { update: jest.fn(), eq: jest.fn() };
-    query.update.mockReturnValue(query);
-    query.eq.mockReturnValueOnce(query).mockResolvedValueOnce({ error: null });
-    jest.mocked(ensureSupabaseSession).mockResolvedValueOnce({
-      client: { from: jest.fn(() => query) } as never,
-      userId: 'client-1',
-      accessToken: 'test-token',
-    });
-
-    await updateAiDataProcessingConsent('coach-1', false);
-
-    expect(query.update.mock.calls[0][0].ai_data_processing_consent_at).toBeNull();
   });
 });
 

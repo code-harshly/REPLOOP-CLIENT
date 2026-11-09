@@ -3,7 +3,7 @@
   "info": {
     "title": "REPLOOP API",
     "version": "1.0.0",
-    "description": "Shared AI Coach proxy for the REPLOOP Client and Coach apps. It validates Supabase access tokens, keeps GEMINI_API_KEY on the server, and does not persist prompts or serve sync routes. Coach requests require an active coach-client link, client AI-processing consent, and RLS-scoped client records."
+    "description": "AI Coach proxy for the REPLOOP fitness & nutrition tracker. It validates Supabase access tokens, holds the Gemini API key outside the mobile bundle, and forwards compact question-relevant context from the athlete's on-device logs. It does not persist user data or serve sync routes."
   },
   "servers": [
     {
@@ -170,62 +170,6 @@
           }
         }
       }
-    },
-    "/coach-chat": {
-      "post": {
-        "summary": "Coach AI completion about a linked client",
-        "description": "Requires a valid coach Supabase token, an active unexpired coach-client link, and the client's explicit AI-processing consent. The server retrieves records through the coach JWT and applies the client's sharing_scope before sending compact context to Gemini. Client-supplied context is ignored.",
-        "security": [{ "bearerAuth": [] }],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "required": ["clientId", "messages"],
-                "properties": {
-                  "clientId": { "type": "string", "format": "uuid" },
-                  "messages": {
-                    "type": "array",
-                    "minItems": 1,
-                    "maxItems": 40,
-                    "items": {
-                      "type": "object",
-                      "required": ["role", "content"],
-                      "properties": {
-                        "role": { "type": "string", "enum": ["user", "assistant"] },
-                        "content": { "type": "string", "maxLength": 4000 }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Streaming coach reply",
-            "content": {
-              "text/event-stream": {
-                "schema": { "type": "string", "description": "SSE data events containing JSON text chunks." }
-              }
-            }
-          },
-          "400": { "description": "Invalid client or chat message payload" },
-          "401": { "description": "Missing, invalid, or expired Supabase access token" },
-          "403": {
-            "description": "No active client link or the client has not consented to AI processing",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" }
-              }
-            }
-          },
-          "502": { "description": "Upstream Gemini generation failed" },
-          "503": { "description": "Supabase, authentication, or Gemini service unavailable" }
-        }
-      }
     }
   },
   "components": {
@@ -252,10 +196,6 @@
                   "UNAUTHORIZED",
                   "INVALID_MESSAGES",
                   "NO_USER_MESSAGE",
-                  "CLIENT_ACCESS_DENIED",
-                  "CLIENT_AI_CONSENT_REQUIRED",
-                  "COACH_AI_NOT_CONFIGURED",
-                  "CLIENT_DATA_UNAVAILABLE",
                   "EMPTY_RESPONSE",
                   "GEMINI_UNAVAILABLE",
                   "CHAT_FAILED"

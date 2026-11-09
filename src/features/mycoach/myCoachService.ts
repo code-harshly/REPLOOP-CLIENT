@@ -10,7 +10,6 @@ function toLink(row: any): CoachClientLink {
     status: row.status,
     invitedBy: row.invited_by,
     sharingScope: Array.isArray(row.sharing_scope) ? row.sharing_scope : [],
-    aiDataProcessing: row.ai_data_processing_consent_at != null,
     requestMessage: row.request_message ?? null,
     requestName: row.request_name ?? null,
     requestContact: row.request_contact ?? null,
@@ -200,21 +199,6 @@ export async function updateSharingScope(coachId: string, scope: SharingScope[])
   if (error) throw new Error(error.message);
 }
 
-/** Set or revoke consent for this coach to process shared records with Gemini. */
-export async function updateAiDataProcessingConsent(coachId: string, enabled: boolean): Promise<void> {
-  const ctx = await ensureSupabaseSession();
-  if (!ctx) throw new Error('NO_SESSION');
-  const { error } = await (ctx.client as any)
-    .from('coach_clients')
-    .update({
-      ai_data_processing_consent_at: enabled ? new Date().toISOString() : null,
-      updated_at: new Date().toISOString(),
-    })
-    .eq('coach_id', coachId)
-    .eq('client_id', ctx.userId);
-  if (error) throw new Error(error.message);
-}
-
 /** Fetch one coach's public card. */
 export async function fetchCoachCard(coachId: string): Promise<CoachCard | null> {
   const ctx = await ensureSupabaseSession();
@@ -243,7 +227,7 @@ export async function checkFollowBackend(): Promise<string | null> {
   if (!error) return null;
   const msg = String(error.message || error);
   if (/relation .* does not exist|Could not find the table|schema cache/i.test(msg)) {
-    return 'Coach backend tables are missing. Run COACH/supabase/coach_schema.sql then coach_schema_v2.sql through coach_schema_v8.sql in order in your Supabase project SQL Editor, then retry.';
+    return 'Coach backend tables are missing. Run COACH/supabase/coach_schema.sql then coach_schema_v2.sql (and v3–v6) in order in your Supabase project SQL Editor, then retry.';
   }
   if (/row-level security|permission denied|not authorized|JWT/i.test(msg)) {
     return 'Cloud blocked the follow table (RLS/policy). Re-run COACH/supabase/coach_schema.sql so the coach policies are applied, then retry.';
@@ -269,7 +253,7 @@ export function describeCloudError(e: any, what: string): string {
     return 'Your existing links loaded but the directory did not — the listings may have been removed. Pull to retry, and check with your coach.';
   }
   if (/relation .* does not exist|Could not find the table|schema cache|not exist.*table/i.test(msg)) {
-    return 'Coach backend tables are missing. Run COACH/supabase/coach_schema.sql, coach_schema_v2.sql, coach_schema_v3.sql, coach_schema_v4.sql, coach_schema_v5.sql, coach_schema_v6.sql, coach_schema_v7.sql, and coach_schema_v8.sql in order in the Supabase SQL Editor, then retry.';
+    return 'Coach backend tables are missing. Run COACH/supabase/coach_schema.sql, coach_schema_v2.sql, coach_schema_v3.sql, coach_schema_v4.sql, then coach_schema_v5.sql in order in the Supabase SQL Editor, then retry.';
   }
   if (/row-level security|permission denied|not authorized|JWT|jwt/i.test(msg)) {
     return 'Cloud blocked the request (RLS/policy). Re-run the coach migrations so all policies exist, then retry.';
