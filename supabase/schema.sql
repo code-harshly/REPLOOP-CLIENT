@@ -20,7 +20,8 @@ alter table public.profiles
   add column if not exists leaderboard_cohort text
     check (leaderboard_cohort in ('gym', 'home')),
   add column if not exists leaderboard_gym_id uuid,
-  add column if not exists leaderboard_opt_in boolean not null default false;
+  add column if not exists leaderboard_opt_in boolean not null default false,
+  add column if not exists avatar_url text;
 
 create table if not exists public.leaderboard_gyms (
   id uuid primary key default gen_random_uuid(),
@@ -127,8 +128,9 @@ begin
 end;
 $$;
 
-create or replace function public.get_weekly_workout_leaderboard(requested_cohort text)
-returns table (rank bigint, display_name text, workouts bigint, is_current_user boolean)
+drop function if exists public.get_weekly_workout_leaderboard(text);
+create function public.get_weekly_workout_leaderboard(requested_cohort text)
+returns table (rank bigint, display_name text, avatar_url text, workouts bigint, is_current_user boolean)
 language plpgsql
 security definer
 set search_path = pg_catalog, public
@@ -159,7 +161,9 @@ begin
 
   return query
     with participants as (
-      select p.id, coalesce(nullif(trim(p.name), ''), 'Athlete') as display_name
+      select p.id,
+             coalesce(nullif(trim(p.name), ''), 'Athlete') as display_name,
+             p.avatar_url
       from public.profiles p
       where p.leaderboard_opt_in
         and case
@@ -181,17 +185,20 @@ begin
     ), ranked as (
       select p.id,
              p.display_name,
+             p.avatar_url,
              coalesce(w.workouts, 0)::bigint as workouts,
              rank() over (order by coalesce(w.workouts, 0) desc) as rank
       from participants p
       left join weekly_counts w on w.user_id = p.id
     )
-    select r.rank, r.display_name, r.workouts, r.id = caller_id
+    select r.rank, r.display_name, r.avatar_url, r.workouts, r.id = caller_id
     from ranked r
     where r.rank <= 100 or r.id = caller_id
     order by r.rank, r.display_name;
 end;
 $$;
+revoke all on function public.get_weekly_workout_leaderboard(text) from public, anon;
+grant execute on function public.get_weekly_workout_leaderboard(text) to authenticated;
 
 -- Generic sync ledger: one row per entity version, per user.
 create table if not exists public.sync_records (

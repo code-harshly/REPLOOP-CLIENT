@@ -1,8 +1,10 @@
 import { create, act } from 'react-test-renderer';
 import { Image } from 'expo-image';
+import { StyleSheet } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ThemeProvider } from '../../theme/tokens';
 import { EXERCISE_LIBRARY } from '../../data/exercises';
+import { safeStorage } from '../../storage/storageAdapter';
 import {
   createQuickWorkoutTemplate,
   getQuickWorkoutExercises,
@@ -14,11 +16,12 @@ const METRICS = {
   insets: { top: 47, left: 0, right: 0, bottom: 34 },
 };
 
-function mountQuickWorkout() {
+async function mountQuickWorkout() {
+  await safeStorage.setItem('reploop_device_theme_mode', 'dark');
   const onClose = jest.fn();
   const onStartWorkout = jest.fn();
   let tree: ReturnType<typeof create> | undefined;
-  act(() => {
+  await act(async () => {
     tree = create(
       <SafeAreaProvider initialMetrics={METRICS}>
         <ThemeProvider>
@@ -31,6 +34,7 @@ function mountQuickWorkout() {
         </ThemeProvider>
       </SafeAreaProvider>
     );
+    await safeStorage.getItem('reploop_device_theme_mode');
   });
   return { tree: tree!, onClose, onStartWorkout };
 }
@@ -70,13 +74,21 @@ describe('QuickWorkoutModal recommendations', () => {
     )).toBe(true);
   });
 
-  it('shows muscle choices, then a suggested workout that can be started', () => {
-    const { tree, onClose, onStartWorkout } = mountQuickWorkout();
+  it('shows themed, rounded muscle photos and starts the suggested workout', async () => {
+    const { tree, onClose, onStartWorkout } = await mountQuickWorkout();
     expect(tree.root.findByProps({ accessibilityLabel: 'Choose Chest' })).toBeTruthy();
     expect(tree.root.findAllByType(Image).length).toBeGreaterThan(0);
     expect(tree.root.findAllByType(Image).some((image) =>
       image.props.source.uri === 'https://exercise-dataset.com/images/flat/bench-press-start.webp'
     )).toBe(true);
+    const chestImage = tree.root.findAllByType(Image).find((image) =>
+      image.props.source.uri === 'https://exercise-dataset.com/images/flat/bench-press-start.webp'
+    );
+    const chestImageStyle = StyleSheet.flatten(chestImage?.props.style);
+    expect(chestImageStyle?.backgroundColor).toBe('#000000');
+    expect(chestImageStyle?.borderRadius).toBe(12);
+    expect(chestImageStyle?.height).toBe(160);
+    expect(chestImage?.props.contentFit).toBe('cover');
     act(() => tree.root.findByProps({ accessibilityLabel: 'Choose Chest' }).props.onPress());
     expect(JSON.stringify(tree.toJSON())).toContain('Bench Press (Barbell)');
     expect(JSON.stringify(tree.toJSON())).toContain('Incline Dumbbell Bench Press');

@@ -185,8 +185,12 @@ export const QuickWorkoutModal: React.FC<QuickWorkoutModalProps> = ({
                       name={featuredExercise.name}
                       images={featuredExercise.images}
                       size={150}
+                      contentFit="cover"
                       style={styles.muscleCardArtFallback}
-                      imageStyle={styles.muscleCardArt}
+                      imageStyle={[
+                        styles.muscleCardArt,
+                        { backgroundColor: tokens.surfaceElevated },
+                      ]}
                     />
                   )}
                   <View style={styles.muscleCardLabel}>
@@ -311,17 +315,15 @@ const styles = StyleSheet.create({
   },
   muscleCardArt: {
     width: '100%',
-    height: 122,
-    borderRadius: 0,
-    backgroundColor: '#FFFFFF',
+    height: 160,
+    borderRadius: 12,
   },
   muscleCardArtFallback: {
     width: '100%',
-    height: 122,
-    borderRadius: 0,
+    height: 160,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#FFFFFF',
   },
   muscleCardLabel: {
     paddingHorizontal: 12,

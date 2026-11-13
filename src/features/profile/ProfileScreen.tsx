@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import { Alert, View, Text, ScrollView, Pressable, Modal } from 'react-native';
-import { Image as ExpoImage } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '../../theme/tokens';
 import { User, Sex, FitnessGoal, ActivityLevel } from '../../types';
@@ -22,6 +21,7 @@ import {
 import { SPACING, BORDER_RADIUS } from '../../theme/spacing';
 import { ChevronLeft, ChevronRight, CheckCircle2, Pencil, AlertCircle, Trash2, Crown } from 'lucide-react-native';
 import { Dialog } from '../../components/ui/Modals';
+import { ProfilePicturePreview } from '../../components/ui/ProfilePicturePreview';
 import { premiumStatus } from '../../lib/premium';
 import { PremiumSheet } from '../explore/PremiumSheet';
 import { LeaderboardSetupScreen, type LeaderboardSetup } from '../leaderboard/LeaderboardSetupScreen';
@@ -53,12 +53,6 @@ const ACTIVITY_LEVELS: { value: ActivityLevel; label: string }[] = [
 ];
 
 const firstNameOf = (name?: string) => name?.trim().split(' ')[0] || 'Athlete';
-
-const initialsOf = (name?: string) => {
-  const first = name?.trim().split(' ')[0] || '';
-  if (!first) return 'RP';
-  return first.slice(0, 2).toUpperCase();
-};
 
 const GOAL_LABELS: Record<FitnessGoal, string> = {
   muscle_gain: 'Muscle Gain',
@@ -292,31 +286,15 @@ const ProfileOverview: React.FC<{
 
         {/* Identity hero */}
         <Card style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
-          <Pressable
-            onPress={() => void handleChangePicture()}
-            disabled={pictureBusy}
-            accessibilityRole="button"
-            accessibilityLabel={user.avatarUrl ? 'Change profile picture' : 'Add profile picture'}
-            style={{
-              width: 72,
-              height: 72,
-              borderRadius: 36,
-              alignItems: 'center',
-              justifyContent: 'center',
-              backgroundColor: tokens.accent,
-              borderWidth: 2,
-              borderColor: tokens.border,
-              overflow: 'hidden',
+          <ProfilePicturePreview
+            avatarUrl={user.avatarUrl}
+            name={user.name}
+            size={72}
+            testID="profile-screen-picture"
+            onPressWithoutImage={() => {
+              if (!pictureBusy) void handleChangePicture();
             }}
-          >
-            {user.avatarUrl ? (
-              <ExpoImage source={{ uri: user.avatarUrl }} style={{ width: '100%', height: '100%' }} contentFit="cover" />
-            ) : (
-              <Text style={{ fontWeight: '800', fontSize: 22, color: tokens.onAccent }}>
-                {initialsOf(user.name)}
-              </Text>
-            )}
-          </Pressable>
+          />
           <View style={{ flex: 1 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
               <Text style={{ fontSize: 20, fontWeight: '800', letterSpacing: -0.3, color: tokens.textPrimary }}>

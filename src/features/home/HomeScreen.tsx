@@ -37,6 +37,7 @@ import {
   Settings,
   LogOut,
 } from 'lucide-react-native';
+import { ProfilePicturePreview } from '../../components/ui/ProfilePicturePreview';
 import { WorkoutPreviewModal } from '../workout/WorkoutPreviewModal';
 import { QuickWorkoutModal } from '../workout/QuickWorkoutModal';
 import { MotivationQuotesModal } from './MotivationQuotesModal';
@@ -867,7 +868,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
           <Pressable
             ref={avatarButtonRef}
+            testID="home-profile-picture"
             onPress={() => setIsMenuOpen(!isMenuOpen)}
+            accessibilityRole="button"
+            accessibilityLabel="Open profile options"
             style={({ pressed }) => [
               styles.avatarButton,
               {
@@ -897,28 +901,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             anchorRef={avatarButtonRef}
             header={
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                <View
-                  style={{
-                    width: 38,
-                    height: 38,
-                    borderRadius: 19,
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    backgroundColor: tokens.accent,
-                  }}
-                >
-                  {user?.avatarUrl ? (
-                    <ExpoImage
-                      source={{ uri: user.avatarUrl }}
-                      style={{ width: 38, height: 38, borderRadius: 19 }}
-                      contentFit="cover"
-                    />
-                  ) : (
-                    <Text style={{ fontWeight: '800', fontSize: 13, color: tokens.onAccent }}>
-                      {getInitials(user?.name)}
-                    </Text>
-                  )}
-                </View>
+                <ProfilePicturePreview
+                  avatarUrl={user?.avatarUrl}
+                  name={user?.name || 'Athlete'}
+                  size={38}
+                  testID="account-menu-profile-picture"
+                />
                 <View style={{ flex: 1 }}>
                   <Text style={{ fontSize: 14, fontWeight: '800', color: tokens.textPrimary }} numberOfLines={1}>
                     {user?.name?.trim() || 'Athlete'}
@@ -1935,6 +1923,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           isOpen={isWorkoutPreviewOpen}
           onClose={() => setIsWorkoutPreviewOpen(false)}
           templates={templates}
+          sessions={sessions}
+          sets={allSets}
           onStartWorkout={handleStartWorkoutTemplate}
         />
         <QuickWorkoutModal
@@ -2016,7 +2006,7 @@ const styles = StyleSheet.create({
   },
   avatarText: {
     fontSize: 16,
-        fontFamily: "Inter",
+    fontFamily: 'Inter',
     fontWeight: '700',
   },
   heroCard: {

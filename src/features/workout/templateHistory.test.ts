@@ -1,6 +1,7 @@
 import {
   getBestSetForExercise,
   getBestSetsByIndex,
+  getPreviousSetsForExercise,
   getRecentSetsForExercise,
   getTemplateExerciseHistory,
   formatSetPair,
@@ -70,7 +71,7 @@ describe('templateHistory', () => {
 
   it('keeps unperformed exercises empty', () => {
     const history = getTemplateExerciseHistory(template(), [], []);
-    expect(history.get('ex_a')).toEqual({ recent: [], recentSession: null, best: null, bestByIndex: [] });
+    expect(history.get('ex_a')).toEqual({ recent: [], recentSession: null, previous: [], best: null, bestByIndex: [] });
     expect(history.get('ex_b')?.recent).toEqual([]);
     expect(formatSetPair(null)).toBeNull();
     expect(formatSetPair({ weightKg: 0, reps: 0 })).toBeNull();
@@ -86,6 +87,22 @@ describe('templateHistory', () => {
     ];
     const best = getBestSetsByIndex('ex_a', sessions, sets);
     expect(best.map((s) => s.id)).toEqual(['s1', 's4']);
+  });
+
+  it('returns the second-most-recent completed performance for comparison', () => {
+    const sessions = [
+      session('old', '2026-01-01T00:00:00.000Z'),
+      session('middle', '2026-02-01T00:00:00.000Z'),
+      session('new', '2026-03-01T00:00:00.000Z'),
+    ];
+    const sets = [
+      set('old-set', 'old', 'ex_a', 1, 15, 8),
+      set('middle-set', 'middle', 'ex_a', 1, 20, 8),
+      set('new-set', 'new', 'ex_a', 1, 22.5, 8),
+    ];
+
+    expect(getPreviousSetsForExercise('ex_a', sessions, sets).map((row) => row.id))
+      .toEqual(['middle-set']);
   });
 
   it('formats pairs like 8x20 in kg and lb', () => {

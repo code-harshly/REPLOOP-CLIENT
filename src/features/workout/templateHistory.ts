@@ -5,6 +5,8 @@ export interface ExerciseHistory {
   recent: LoggedSet[];
   /** Session those recent sets came from. */
   recentSession: WorkoutSession | null;
+  /** Previous completed session sets for comparing actual performance. */
+  previous: LoggedSet[];
   /** Heaviest single set ever (max weightKg, tie-break max reps). */
   best: LoggedSet | null;
   /** Best set per setIndex across all completed sessions (blank where never performed). */
@@ -34,6 +36,22 @@ export function getRecentSetsForExercise(
     if (rows.length > 0) return { sets: rows, session: s };
   }
   return null;
+}
+
+/** Previous completed performance, excluding the most-recent session. */
+export function getPreviousSetsForExercise(
+  exerciseId: string,
+  sessions: WorkoutSession[],
+  sets: LoggedSet[]
+): LoggedSet[] {
+  let mostRecentFound = false;
+  for (const s of completedSorted(sessions)) {
+    const rows = setsFor(sets, s.id, exerciseId);
+    if (rows.length === 0) continue;
+    if (mostRecentFound) return rows;
+    mostRecentFound = true;
+  }
+  return [];
 }
 
 /** Heaviest single set ever logged for one exercise. */
@@ -94,6 +112,7 @@ export function getTemplateExerciseHistory(
     out.set(te.exerciseId, {
       recent: recent ? recent.sets : [],
       recentSession: recent ? recent.session : null,
+      previous: getPreviousSetsForExercise(te.exerciseId, sessions, sets),
       best,
       bestByIndex: getBestSetsByIndex(te.exerciseId, sessions, sets),
     });

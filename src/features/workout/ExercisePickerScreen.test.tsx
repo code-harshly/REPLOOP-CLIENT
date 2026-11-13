@@ -87,6 +87,10 @@ describe('ExercisePickerScreen exercise browsing', () => {
       .toBe('tricep-pushdown');
     expect(EXERCISE_LIBRARY.find((exercise) => exercise.id === 'ex_bb_bench')?.images?.start)
       .toBe('images/flat/bench-press-start.webp');
+    expect(EXERCISE_LIBRARY.find((exercise) => exercise.id === 'ex_chest_supported_row')?.images?.start)
+      .toBe('images/flat/chest-supported-machine-row-start.webp');
+    expect(EXERCISE_LIBRARY.find((exercise) => exercise.id === 'ex_cable_fly_low_high')?.images?.start)
+      .toBe('images/flat/cable-fly-start.webp');
     expect(EXERCISE_LIBRARY.some((exercise) => exercise.name === '90/90 Hold')).toBe(true);
   });
 

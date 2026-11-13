@@ -217,6 +217,24 @@ const legacyRepdbAliases: Record<string, string> = {
   'reverse-curl': 'ex_reverse_curl',
 };
 
+const legacyExerciseImageFallbacks: Record<string, string> = {
+  ex_cable_crossover: 'images/flat/cable-fly-start.webp',
+  ex_cable_fly_low_high: 'images/flat/cable-fly-start.webp',
+  ex_chest_supported_row: 'images/flat/chest-supported-machine-row-start.webp',
+  ex_reverse_pec_deck: 'images/flat/rear-delt-fly-start.webp',
+  ex_straight_bar_pushdown: 'images/flat/tricep-pushdown-start.webp',
+  ex_overhead_db_tricep_ext: 'images/flat/single-arm-dumbbell-overhead-tricep-extension-start.webp',
+  ex_weighted_pushup: 'images/flat/push-up-start.webp',
+  ex_incline_machine_press: 'images/flat/chest-press-machine-start.webp',
+  ex_iso_row_machine: 'images/flat/chest-supported-machine-row-start.webp',
+  ex_power_clean: 'images/flat/hang-power-clean-start.webp',
+  ex_cable_rear_delt_fly: 'images/flat/rear-delt-fly-start.webp',
+  ex_db_step_up: 'images/flat/step-ups-start.webp',
+  ex_single_leg_rdl: 'images/flat/single-leg-rdl-hold-main.webp',
+  ex_tibialis_raise: 'images/flat/kettlebell-tibialis-raise-start.webp',
+  ex_decline_situp: 'images/flat/decline-crunch-start.webp',
+};
+
 const exercisesWithLegacyMatches = repdbRecords.map((record) => ({
   ...record,
   legacyId: record.legacyId ?? legacyRepdbAliases[record.sourceId] ?? null,
@@ -305,10 +323,17 @@ const detailsByLegacyId = new Map(
     .map((record) => [record.legacyId!, repdbDetails(record)])
 );
 
-const legacyExercises = EXISTING_EXERCISE_LIBRARY.map((exercise) => ({
-  ...exercise,
-  ...(detailsByLegacyId.get(exercise.id) ?? {}),
-}));
+const legacyExercises = EXISTING_EXERCISE_LIBRARY.map((exercise) => {
+  const details = detailsByLegacyId.get(exercise.id);
+  const hasRepdbImage = details?.images &&
+    Object.values(details.images).some((image) => Boolean(image));
+  const fallbackImage = legacyExerciseImageFallbacks[exercise.id];
+  return {
+    ...exercise,
+    ...(details ?? {}),
+    ...(!hasRepdbImage && fallbackImage ? { images: { start: fallbackImage } } : {}),
+  };
+});
 
 const repdbExercises: Exercise[] = exercisesWithLegacyMatches
   .filter((record) => !record.legacyId)

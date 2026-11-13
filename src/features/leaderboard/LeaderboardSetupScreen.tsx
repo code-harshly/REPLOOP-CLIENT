@@ -250,11 +250,11 @@ export const LeaderboardSetupScreen: React.FC<Props> = ({
           }}
         />
         <Text style={{ flex: 1, color: tokens.textPrimary, lineHeight: 20 }}>
-          Show my display name and weekly completed-workout count on the leaderboard. I can opt out later.
+          Show my display name, profile photo if I’ve added one, and weekly completed-workout count on the leaderboard. I can opt out later.
         </Text>
       </Pressable>
       <Text style={{ color: tokens.textSecondary, fontSize: 12 }}>
-        Only your display name and weekly workout count are shown. Workout details remain private.
+        Your profile photo is shown only if you’ve added one. Workout details remain private.
       </Text>
       {error && <Text accessibilityRole="alert" style={{ color: tokens.destructive }}>{error}</Text>}
       {submitError && <Text accessibilityRole="alert" style={{ color: tokens.destructive }}>{submitError}</Text>}

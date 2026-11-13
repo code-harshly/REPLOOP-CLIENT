@@ -9,6 +9,7 @@ interface ExerciseThumbnailProps {
   name: string;
   images?: Exercise['images'];
   size?: number;
+  contentFit?: 'contain' | 'cover';
   style?: StyleProp<ViewStyle>;
   imageStyle?: StyleProp<ImageStyle>;
 }
@@ -16,7 +17,7 @@ interface ExerciseThumbnailProps {
 const REPDB_IMAGE_BASE = 'https://exercise-dataset.com/';
 
 /** Uses the RepDB illustration when available, with the pictogram as fallback. */
-export const ExerciseThumbnail = React.memo(({ name, images, size = 40, style, imageStyle }: ExerciseThumbnailProps) => {
+export const ExerciseThumbnail = React.memo(({ name, images, size = 40, contentFit = 'contain', style, imageStyle }: ExerciseThumbnailProps) => {
   const { tokens } = useTheme();
   const [imageFailed, setImageFailed] = React.useState(false);
   const imagePath = images?.main ?? images?.start ?? images?.peak;
@@ -33,7 +34,7 @@ export const ExerciseThumbnail = React.memo(({ name, images, size = 40, style, i
       <Image
         source={{ uri: imageUri }}
         cachePolicy="disk"
-        contentFit="contain"
+        contentFit={contentFit}
         style={[
           styles.image,
           { width: size, height: size },

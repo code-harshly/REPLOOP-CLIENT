@@ -60,7 +60,11 @@ export async function uploadProfilePicture(asset: ImagePickerAsset): Promise<str
       cacheControl: '3600',
       upsert: true,
     });
-  if (uploadError) throw new Error(uploadError.message);
+  if (uploadError) {
+    throw new Error(
+      `Profile picture upload failed: ${uploadError.message}. Verify that supabase/profile_pictures.sql has been applied to this Supabase project.`
+    );
+  }
 
   const { data } = ctx.client.storage.from(PROFILE_PICTURE_BUCKET).getPublicUrl(`${ctx.userId}/avatar`);
   return `${data.publicUrl}?v=${Date.now()}`;
@@ -73,7 +77,11 @@ export async function saveProfilePictureUrl(avatarUrl: string | null): Promise<v
     .from('profiles')
     .update({ avatar_url: avatarUrl, updated_at: new Date().toISOString() })
     .eq('id', ctx.userId);
-  if (error) throw new Error(error.message);
+  if (error) {
+    throw new Error(
+      `Profile picture URL could not be saved: ${error.message}. Verify the profiles RLS policies in supabase/profile_pictures.sql.`
+    );
+  }
 }
 
 export async function removeProfilePicture(): Promise<void> {

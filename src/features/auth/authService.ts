@@ -166,12 +166,14 @@ export async function ensureSupabaseSession(): Promise<SupabaseSessionContext | 
   if (!client) return null;
 
   let accessToken = stored.accessToken;
+  let authenticatedUserId: string;
   if (stored.expiresAt - Date.now() < 60_000) {
     try {
       const { data, error } = await client.auth.refreshSession({ refresh_token: stored.refreshToken });
       if (error || !data.session) return null;
+      authenticatedUserId = data.session.user.id;
       const refreshed: AuthSession = {
-        supabaseUserId: data.session.user.id,
+        supabaseUserId: authenticatedUserId,
         email: data.session.user.email || stored.email,
         accessToken: data.session.access_token,
         refreshToken: data.session.refresh_token,
@@ -185,11 +187,18 @@ export async function ensureSupabaseSession(): Promise<SupabaseSessionContext | 
   } else {
     // Make sure the client holds the stored tokens (fresh app launch).
     try {
-      await client.auth.setSession({ access_token: stored.accessToken, refresh_token: stored.refreshToken });
-    } catch { /* ignore */ }
+      const { data, error } = await client.auth.setSession({
+        access_token: stored.accessToken,
+        refresh_token: stored.refreshToken,
+      });
+      if (error || !data.session) return null;
+      authenticatedUserId = data.session.user.id;
+    } catch {
+      return null;
+    }
   }
   setAccessToken(accessToken);
-  return { client, userId: stored.supabaseUserId, accessToken };
+  return { client, userId: authenticatedUserId, accessToken };
 }
 
 /** Best-effort mirror of the local profile into public.profiles (RLS: own row). */

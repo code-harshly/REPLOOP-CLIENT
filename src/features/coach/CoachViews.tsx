@@ -85,12 +85,6 @@ export function formatSuccessRate(rate: number | null): string {
   return `${Math.round(rate * 100)}%`;
 }
 
-const initialsOf = (name?: string) => {
-  const first = name?.trim().split(' ')[0] || '';
-  if (!first) return 'CO';
-  return first.slice(0, 2).toUpperCase();
-};
-
 /** Unread marker for chat buttons — same green as the nav dot. */
 const CHAT_DOT = {
   position: 'absolute' as const,
@@ -118,6 +112,7 @@ import {
 import { useTheme } from '../../theme/tokens';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BottomSheet } from '../../components/ui/Modals';
+import { ProfilePicturePreview } from '../../components/ui/ProfilePicturePreview';
 
 export const CoachScreen: React.FC<{
   onManageCoach: () => void;
@@ -583,22 +578,11 @@ const CoachCard: React.FC<{
       }}
     >
       <View className="w-full relative items-center pt-5 pb-3" style={{ backgroundColor: tokens.surface }}>
-        <View
-          className="items-center justify-center"
-          style={{
-            width: 64, height: 64, borderRadius: 32,
-            backgroundColor: tokens.accent,
-            overflow: 'hidden',
-          }}
-        >
-          {coach.avatarUrl ? (
-            <ExpoImage source={{ uri: coach.avatarUrl }} style={{ width: 64, height: 64 }} contentFit="cover" />
-          ) : (
-            <Text className="text-xl font-black" style={{ color: tokens.onAccent }}>
-              {initialsOf(coach.name)}
-            </Text>
-          )}
-        </View>
+        <ProfilePicturePreview
+          avatarUrl={coach.avatarUrl}
+          name={coach.name}
+          size={64}
+        />
         <View className="absolute top-3 right-3 bg-black/60 px-2 py-1 rounded-full flex-row items-center">
           {reviewCount > 0 ? (
             <>
@@ -729,18 +713,11 @@ const MyCoachSection: React.FC<{
             style={{ backgroundColor: tokens.surfaceElevated, borderColor: tokens.border }}
           >
             <View className="flex-row items-center">
-              <View
-                className="items-center justify-center"
-                style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: tokens.accent, overflow: 'hidden' }}
-              >
-                {entry.coach.avatarUrl ? (
-                  <ExpoImage source={{ uri: entry.coach.avatarUrl }} style={{ width: 48, height: 48 }} contentFit="cover" />
-                ) : (
-                  <Text className="font-black" style={{ color: tokens.onAccent }}>
-                    {initialsOf(entry.coach.name)}
-                  </Text>
-                )}
-              </View>
+              <ProfilePicturePreview
+                avatarUrl={entry.coach.avatarUrl}
+                name={entry.coach.name}
+                size={48}
+              />
               <View className="flex-1 ml-3">
                 <Text className="font-bold" style={{ color: tokens.textPrimary }} numberOfLines={1}>
                   {entry.coach.name}
@@ -834,18 +811,14 @@ const CoachDetailModal: React.FC<{
 
           <ScrollView className="p-5 flex-1" showsVerticalScrollIndicator={false}>
             <View className="flex-row mb-6">
-              <View
-                className="items-center justify-center rounded-2xl"
-                style={{ width: 96, height: 128, backgroundColor: tokens.accent, overflow: 'hidden' }}
-              >
-                {coach.avatarUrl ? (
-                  <ExpoImage source={{ uri: coach.avatarUrl }} style={{ width: 96, height: 128 }} contentFit="cover" />
-                ) : (
-                  <Text className="text-3xl font-black" style={{ color: tokens.onAccent }}>
-                    {initialsOf(coach.name)}
-                  </Text>
-                )}
-              </View>
+              <ProfilePicturePreview
+                avatarUrl={coach.avatarUrl}
+                name={coach.name}
+                size={96}
+                displayWidth={96}
+                displayHeight={128}
+                displayBorderRadius={16}
+              />
               <View className="flex-1 ml-4">
                 <View className="flex-row items-center mb-1">
                   <Text className="text-xl font-bold mr-2" style={{ color: tokens.textPrimary }}>{coach.name}</Text>

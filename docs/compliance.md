@@ -62,9 +62,10 @@ permission is read-only. Step and sleep data stay on the device and are not
 part of the sync ledger.
 
 Leaderboard participation is opt-in during onboarding and can be withdrawn
-from the leaderboard screen. Only opted-in display names and counts of
-completed workouts for the current Monday–Sunday week are returned by a
-server-side aggregate. Workout names, sets, and other workout details are not
+from the leaderboard screen. Only opted-in display names, selected profile
+photos (when present), and counts of completed workouts for the current
+Monday–Sunday week are returned to other opted-in members of the same cohort by
+a server-side aggregate. Workout names, sets, and other workout details are not
 returned. Gym directory entries are shared and searchable by signed-in users.
 
 The exercise catalog uses the RepDB free-tier dataset and illustrations under

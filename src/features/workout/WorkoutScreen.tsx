@@ -880,6 +880,8 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({
         onClose={() => setIsWorkoutPreviewOpen(false)}
         initialTemplate={previewTemplate}
         templates={templates}
+        sessions={sessions}
+        sets={allSets}
         onStartWorkout={(tmpl) => handleStartSession(tmpl)}
       />
 

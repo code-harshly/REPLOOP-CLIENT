@@ -12,6 +12,7 @@ export interface GymOption {
 export interface LeaderboardEntry {
   rank: number;
   displayName: string;
+  avatarUrl: string | null;
   workouts: number;
   isCurrentUser: boolean;
 }
@@ -47,6 +48,7 @@ interface SettingsRow {
 interface WeeklyLeaderboardRow {
   rank: number | string;
   display_name: string;
+  avatar_url: string | null;
   workouts: number | string;
   is_current_user: boolean;
 }
@@ -55,6 +57,7 @@ interface ProfileUpsert {
   id: string;
   email: string;
   name: string;
+  avatar_url: string | null;
   dob: string | null;
   sex: 'male' | 'female' | null;
   height_cm: number;
@@ -101,6 +104,7 @@ function profileValues(user: User, updatedAt: string): ProfileUpsert {
     id: user.id,
     email: user.email,
     name: user.name,
+    avatar_url: user.avatarUrl ?? null,
     dob: user.dob ?? null,
     sex: user.sex ?? null,
     height_cm: user.heightCm,
@@ -201,12 +205,7 @@ export async function fetchWeeklyLeaderboard(
       { requested_cohort: cohort }
     );
     if (error) throw new Error(error.message);
-    const entries = (data ?? []).map((row) => ({
-      rank: Number(row.rank),
-      displayName: row.display_name,
-      workouts: Number(row.workouts),
-      isCurrentUser: row.is_current_user === true,
-    }));
+    const entries = mapWeeklyLeaderboardRows(data ?? []);
     weeklyLeaderboardCache.set(key, entries);
     return entries;
   })();
@@ -218,6 +217,16 @@ export async function fetchWeeklyLeaderboard(
       weeklyLeaderboardRequests.delete(key);
     }
   }
+}
+
+export function mapWeeklyLeaderboardRows(rows: WeeklyLeaderboardRow[]): LeaderboardEntry[] {
+  return rows.map((row) => ({
+    rank: Number(row.rank),
+    displayName: row.display_name,
+    avatarUrl: row.avatar_url ?? null,
+    workouts: Number(row.workouts),
+    isCurrentUser: row.is_current_user === true,
+  }));
 }
 
 export async function setLeaderboardOptIn(optIn: boolean): Promise<void> {

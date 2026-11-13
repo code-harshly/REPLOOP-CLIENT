@@ -2,15 +2,21 @@ import React, { useState, useMemo } from 'react';
 import { View, Text, StyleSheet, Pressable, ScrollView, Dimensions } from 'react-native';
 import { useTheme } from '../../theme/tokens';
 import { BottomSheet } from '../../components/ui/Modals';
-import { WorkoutTemplate, Exercise } from '../../types';
+import { WorkoutTemplate, Exercise, LoggedSet, WorkoutSession } from '../../types';
 import { EXERCISE_LIBRARY } from '../../data/exercises';
 import { ExercisePickerScreen } from './ExercisePickerScreen';
 import { ExerciseThumbnail } from './ExerciseThumbnail';
+import { localDb } from '../../db/localDb';
+import { kgToLb } from '../../lib/calc';
+import { getTemplateExerciseHistory, sumVolumeKg } from './templateHistory';
+import type { ExerciseHistory } from './templateHistory';
 import {
   Play,
   Clock,
   ChevronDown,
   ArrowUp,
+  ArrowDown,
+  Minus,
   Plus,
   X,
   Dumbbell,
@@ -24,15 +30,15 @@ interface WorkoutPreviewModalProps {
   onClose: () => void;
   initialTemplate?: WorkoutTemplate | null;
   templates: WorkoutTemplate[];
+  sessions: WorkoutSession[];
+  sets: LoggedSet[];
   onStartWorkout: (template: WorkoutTemplate) => void;
 }
 
 interface MuscleVolumeStatus {
   muscle: string;
-  name: string;
-  addedSets: number;
-  currentSets: number;
-  optimalSets: number;
+  plannedSets: number;
+  recentSets: number;
   exercise?: Exercise;
 }
 
@@ -46,14 +52,19 @@ const WEEKDAYS = [
   { day: 'Sunday', routineName: 'Rest & Recovery' },
 ];
 
+const EXERCISE_BY_ID = new Map(EXERCISE_LIBRARY.map((exercise) => [exercise.id, exercise]));
+
 export const WorkoutPreviewModal: React.FC<WorkoutPreviewModalProps> = ({
   isOpen,
   onClose,
   initialTemplate,
   templates,
+  sessions,
+  sets,
   onStartWorkout,
 }) => {
   const { tokens } = useTheme();
+  const weightUnit = localDb.getUser()?.unitPrefs?.weight || 'kg';
 
   const currentDayIndex = new Date().getDay();
   const todayName = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][currentDayIndex];
@@ -95,82 +106,55 @@ export const WorkoutPreviewModal: React.FC<WorkoutPreviewModalProps> = ({
   }, [totalPlannedSets]);
 
   const targetMuscles = useMemo<MuscleVolumeStatus[]>(() => {
-    if (!activeTemplate || activeTemplate.exercises.length === 0) {
-      return [
-        { muscle: 'Front delts', name: 'Front delts', addedSets: 6, currentSets: 4, optimalSets: 18 },
-        { muscle: 'Chest', name: 'Chest', addedSets: 6, currentSets: 6, optimalSets: 18 },
-        { muscle: 'Side delts', name: 'Side delts', addedSets: 4, currentSets: 8, optimalSets: 18 },
-      ];
+    const planned = new Map<string, { sets: number; exercise: Exercise }>();
+    for (const te of activeTemplate?.exercises || []) {
+      const exercise = EXERCISE_BY_ID.get(te.exerciseId);
+      if (!exercise) continue;
+      const muscle = exercise.primaryMuscle;
+      const current = planned.get(muscle);
+      planned.set(muscle, {
+        sets: (current?.sets || 0) + (te.plannedSets || 3),
+        exercise: current?.exercise || exercise,
+      });
     }
 
-    const muscleSetsMap: Record<string, { sets: number; exercise: Exercise }> = {};
+    const completedSessionIds = new Set(
+      sessions
+        .filter((session) => session.status === 'completed' && !session.deletedAt)
+        .map((session) => session.id)
+    );
+    const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
+    const recentSets = new Map<string, number>();
+    for (const set of sets) {
+      if (
+        !completedSessionIds.has(set.sessionId) ||
+        set.deletedAt ||
+        set.completed === false ||
+        set.type === 'warmup'
+      ) continue;
+      const performedAt = new Date(set.performedAt).getTime();
+      if (!Number.isFinite(performedAt) || performedAt < cutoff) continue;
+      const muscle = EXERCISE_BY_ID.get(set.exerciseId)?.primaryMuscle;
+      if (muscle) recentSets.set(muscle, (recentSets.get(muscle) || 0) + 1);
+    }
 
-    activeTemplate.exercises.forEach((te) => {
-      const ex = EXERCISE_LIBRARY.find((e) => e.id === te.exerciseId);
-      if (!ex) return;
-      const primary = ex.primaryMuscle;
-      const sets = te.plannedSets || 3;
-      const primaryEntry = muscleSetsMap[primary];
-      muscleSetsMap[primary] = {
-        sets: (primaryEntry?.sets || 0) + sets,
-        // Keep the first planned movement as the card artwork so the preview
-        // represents the actual workout, rather than a generic muscle SVG.
-        exercise: primaryEntry?.exercise || ex,
-      };
-
-      ex.secondaryMuscles.forEach((sm: string) => {
-        const secondaryEntry = muscleSetsMap[sm];
-        muscleSetsMap[sm] = {
-          sets: (secondaryEntry?.sets || 0) + Math.ceil(sets * 0.5),
-          exercise: secondaryEntry?.exercise || ex,
-        };
-      });
-    });
-
-    const results: MuscleVolumeStatus[] = [];
-    const entries = Object.entries(muscleSetsMap).sort((a, b) => b[1].sets - a[1].sets);
-
-    entries.slice(0, 4).forEach(([muscle, entry]) => {
-      let displayName = muscle;
-      if (muscle.toLowerCase() === 'shoulders') {
-        displayName = 'Front delts';
-      }
-      results.push({
-        muscle: displayName,
-        name: displayName,
-        addedSets: entry.sets,
-        currentSets: 4,
-        optimalSets: 18,
+    return [...planned.entries()]
+      .sort((a, b) => b[1].sets - a[1].sets)
+      .slice(0, 4)
+      .map(([muscle, entry]) => ({
+        muscle,
+        plannedSets: entry.sets,
+        recentSets: recentSets.get(muscle) || 0,
         exercise: entry.exercise,
-      });
-    });
+      }));
+  }, [activeTemplate, sessions, sets]);
 
-    if (results.length === 1) {
-      results.push({
-        muscle: 'Side delts',
-        name: 'Side delts',
-        addedSets: 4,
-        currentSets: 6,
-        optimalSets: 18,
-      });
-    }
-
-    return results;
-  }, [activeTemplate]);
-
-  const progressiveOverloadHints = useMemo(() => {
-    return {
-      ex_bb_bench: '↑ 2.5 kg',
-      ex_incline_db_bench: '↑ 1.0 kg',
-      ex_overhead_press: '↑ 2.5 kg',
-      ex_db_lateral_raise: '↑ 1.0 kg',
-      ex_bb_squat: '↑ 5.0 kg',
-      ex_bb_deadlift: '↑ 5.0 kg',
-      ex_rdl: '↑ 2.5 kg',
-      ex_pull_up: '↑ 1 rep',
-      ex_bb_bent_row: '↑ 2.5 kg',
-    };
-  }, []);
+  const exerciseHistory = useMemo(
+    () => activeTemplate
+      ? getTemplateExerciseHistory(activeTemplate, sessions, sets)
+      : new Map<string, ExerciseHistory>(),
+    [activeTemplate, sessions, sets]
+  );
 
   const handleStart = () => {
     if (activeTemplate) {
@@ -223,9 +207,15 @@ export const WorkoutPreviewModal: React.FC<WorkoutPreviewModalProps> = ({
         scroll={false}
         header={
           <View style={styles.header}>
-            <View style={styles.headerLeft}>
-              <Text style={[styles.headerTitle, { color: tokens.textPrimary }]}>Today's workout</Text>
+            <View style={styles.headerRow}>
+              <View style={styles.headerLeft}>
+                <Text style={[styles.headerTitle, { color: tokens.textPrimary }]}>Today's workout</Text>
+              </View>
               <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Workout day: ${selectedDay}`}
+                accessibilityState={{ expanded: isDayDropdownOpen }}
+                testID="workout-day-picker"
                 onPress={() => setIsDayDropdownOpen(!isDayDropdownOpen)}
                 style={[styles.dayPicker, { backgroundColor: tokens.surfaceElevated, borderColor: tokens.border }]}
               >
@@ -233,11 +223,30 @@ export const WorkoutPreviewModal: React.FC<WorkoutPreviewModalProps> = ({
                 <ChevronDown size={14} color={tokens.textSecondary} />
               </Pressable>
 
-              {isDayDropdownOpen && (
-                <View style={[styles.dropdownMenu, { backgroundColor: tokens.surfaceElevated, borderColor: tokens.border }]}>
-                  {WEEKDAYS.map((w) => (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Close workout preview"
+                onPress={onClose}
+                style={[styles.closeBtn, { backgroundColor: tokens.surfaceElevated }]}
+              >
+                <X size={20} color={tokens.textSecondary} />
+              </Pressable>
+            </View>
+
+            {isDayDropdownOpen && (
+              <View
+                testID="workout-day-options"
+                style={[styles.dropdownMenu, { backgroundColor: tokens.surface, borderColor: tokens.border }]}
+              >
+                {WEEKDAYS.map((w) => {
+                  const selected = selectedDay === w.day;
+                  return (
                     <Pressable
                       key={w.day}
+                      testID={`workout-day-option-${w.day.toLowerCase()}`}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Select ${w.day}, ${w.routineName}`}
+                      accessibilityState={{ selected }}
                       onPress={() => {
                         setSelectedDay(w.day);
                         setIsDayDropdownOpen(false);
@@ -248,22 +257,21 @@ export const WorkoutPreviewModal: React.FC<WorkoutPreviewModalProps> = ({
                       }}
                       style={[
                         styles.dropdownItem,
-                        { backgroundColor: selectedDay === w.day ? tokens.surfaceElevated : 'transparent' }
+                        {
+                          backgroundColor: selected ? tokens.accent : tokens.surfaceElevated,
+                          borderColor: selected ? tokens.accent : tokens.border,
+                        }
                       ]}
                     >
-                      <Text style={[styles.dropdownItemText, { color: selectedDay === w.day ? tokens.accent : tokens.textPrimary }]}>
+                      <Text style={[styles.dropdownItemText, { color: selected ? tokens.onAccent : tokens.textPrimary }]}>
                         {w.day}
                       </Text>
-                      <Text style={[styles.dropdownItemSub, { color: tokens.textSecondary }]}>{w.routineName}</Text>
+                      <Text style={[styles.dropdownItemSub, { color: selected ? tokens.onAccent : tokens.textSecondary }]}>{w.routineName}</Text>
                     </Pressable>
-                  ))}
-                </View>
-              )}
-            </View>
-
-            <Pressable onPress={onClose} style={[styles.closeBtn, { backgroundColor: tokens.surfaceElevated }]}>
-              <X size={20} color={tokens.textSecondary} />
-            </Pressable>
+                  );
+                })}
+              </View>
+            )}
           </View>
         }
       >
@@ -279,15 +287,11 @@ export const WorkoutPreviewModal: React.FC<WorkoutPreviewModalProps> = ({
           </View>
 
           <ScrollView style={styles.contentScroll} contentContainerStyle={styles.contentPadding}>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.muscleScroll}>
-              {targetMuscles.map((tm, idx) => {
-                const totalDots = 18;
-                const filledDots = Math.min(tm.currentSets, totalDots);
-                const addingDots = Math.min(tm.addedSets, totalDots - filledDots);
-
-                return (
+            {targetMuscles.length > 0 && (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.muscleScroll}>
+                {targetMuscles.map((tm) => (
                   <View
-                    key={tm.muscle + idx}
+                    key={tm.muscle}
                     style={[styles.muscleCard, { backgroundColor: tokens.surfaceElevated, borderColor: tokens.border }]}
                   >
                     <View
@@ -297,49 +301,24 @@ export const WorkoutPreviewModal: React.FC<WorkoutPreviewModalProps> = ({
                       ]}
                     >
                       <ExerciseThumbnail
-                        name={tm.exercise?.name || tm.name}
+                        name={tm.exercise?.name || tm.muscle}
                         images={tm.exercise?.images}
                         size={68}
                         imageStyle={styles.exerciseArtworkImage}
                       />
                     </View>
 
-                    <Text style={[styles.muscleName, { color: tokens.textPrimary }]}>{tm.name}</Text>
-                    <View style={styles.muscleStatus}>
-                      <View style={[styles.arrowCircle, { backgroundColor: tokens.border }]}>
-                        <ArrowUp size={10} color={tokens.textPrimary} />
-                      </View>
-                      <Text style={[styles.muscleStatusText, { color: tokens.textSecondary }]}>Growing</Text>
-                    </View>
-
-                    <View style={styles.dotsContainer}>
-                      <View style={styles.dotsRow}>
-                        {Array.from({ length: totalDots }).map((_, dIdx) => (
-                          <View
-                            key={dIdx}
-                            style={[
-                              styles.dot,
-                              {
-                                backgroundColor: dIdx < filledDots + addingDots && dIdx >= filledDots
-                                  ? tokens.accent
-                                  : dIdx < filledDots
-                                  ? tokens.textPrimary
-                                  : tokens.border,
-                              }
-                            ]}
-                          />
-                        ))}
-                      </View>
-                      <View style={styles.dotLabels}>
-                        <Text style={[styles.dotLabel, { color: tokens.textSecondary }]}>0</Text>
-                        <Text style={[styles.dotLabel, { color: tokens.accent }]}>+{tm.addedSets}</Text>
-                        <Text style={[styles.dotLabel, { color: tokens.textSecondary }]}>{tm.optimalSets}</Text>
-                      </View>
-                    </View>
+                    <Text style={[styles.muscleName, { color: tokens.textPrimary }]}>{tm.muscle}</Text>
+                    <Text style={[styles.muscleMetric, { color: tokens.textSecondary }]}>
+                      {tm.plannedSets} planned {tm.plannedSets === 1 ? 'set' : 'sets'}
+                    </Text>
+                    <Text style={[styles.muscleMetric, { color: tokens.textSecondary }]}>
+                      {tm.recentSets} {tm.recentSets === 1 ? 'set' : 'sets'} · last 7 days
+                    </Text>
                   </View>
-                );
-              })}
-            </ScrollView>
+                ))}
+              </ScrollView>
+            )}
 
             <View style={styles.exerciseHeader}>
               <Text style={[styles.exerciseHeaderText, { color: tokens.textSecondary }]}>
@@ -354,8 +333,35 @@ export const WorkoutPreviewModal: React.FC<WorkoutPreviewModalProps> = ({
             <View style={styles.exerciseList}>
               {activeTemplate?.exercises && activeTemplate.exercises.length > 0 ? (
                 activeTemplate.exercises.map((te, index) => {
-                  const ex = EXERCISE_LIBRARY.find((e) => e.id === te.exerciseId);
-                  const overloadHint = progressiveOverloadHints[te.exerciseId as keyof typeof progressiveOverloadHints] || (index === 0 ? '2.5 kg' : null);
+                  const ex = EXERCISE_BY_ID.get(te.exerciseId);
+                  const history = exerciseHistory.get(te.exerciseId);
+                  const recent = (history?.recent || [])
+                    .filter((set) => set.type !== 'warmup' && set.completed !== false);
+                  const previous = (history?.previous || [])
+                    .filter((set) => set.type !== 'warmup' && set.completed !== false);
+                  const recentVolume = sumVolumeKg(recent);
+                  const previousVolume = sumVolumeKg(previous);
+                  const compareReps = recentVolume === 0 && previousVolume === 0;
+                  const currentMeasure = compareReps
+                    ? recent.reduce((total, set) => total + set.reps, 0)
+                    : recentVolume;
+                  const previousMeasure = compareReps
+                    ? previous.reduce((total, set) => total + set.reps, 0)
+                    : previousVolume;
+                  const trendPercent = previous.length > 0 && previousMeasure > 0
+                    ? Math.round(((currentMeasure - previousMeasure) / previousMeasure) * 100)
+                    : null;
+                  const trendLabel = trendPercent === null
+                    ? null
+                    : `${trendPercent > 0 ? '+' : ''}${trendPercent}% ${compareReps ? 'reps' : 'volume'}`;
+                  const lastSet = recent[0];
+                  const lastPerformance = lastSet
+                    ? lastSet.weightKg > 0
+                      ? `Last: ${lastSet.reps} × ${weightUnit === 'lb'
+                        ? Math.round(kgToLb(lastSet.weightKg) * 10) / 10
+                        : lastSet.weightKg} ${weightUnit}`
+                      : `Last: ${lastSet.reps} reps`
+                    : 'No history yet';
 
                   return (
                     <View key={te.id || index} style={[styles.exerciseItem, { backgroundColor: tokens.surfaceElevated, borderColor: tokens.border }]}>
@@ -370,10 +376,25 @@ export const WorkoutPreviewModal: React.FC<WorkoutPreviewModalProps> = ({
                         <Text style={[styles.exerciseItemName, { color: tokens.textPrimary }]} numberOfLines={1}>
                           {ex?.name || 'Exercise'}
                         </Text>
-                        {overloadHint && (
-                          <View style={[styles.overloadBadge, { backgroundColor: tokens.surfaceElevated, borderColor: tokens.border, borderWidth: 1 }]}>
-                            <ArrowUp size={10} color={tokens.textSecondary} />
-                            <Text style={[styles.overloadText, { color: tokens.textSecondary }]}>{overloadHint}</Text>
+                        <Text style={[styles.performanceText, { color: tokens.textSecondary }]} numberOfLines={1}>
+                          {lastPerformance}
+                        </Text>
+                        {trendLabel !== null && (
+                          <View style={[styles.overloadBadge, { backgroundColor: tokens.surfaceElevated, borderColor: tokens.border }]}>
+                            {trendPercent === 0 ? (
+                              <Minus size={10} color={tokens.textSecondary} />
+                            ) : (trendPercent ?? 0) > 0 ? (
+                              <ArrowUp size={10} color={tokens.success} />
+                            ) : (
+                              <ArrowDown size={10} color={tokens.destructive} />
+                            )}
+                            <Text style={[styles.overloadText, {
+                              color: trendPercent === 0
+                                ? tokens.textSecondary
+                                : (trendPercent ?? 0) > 0 ? tokens.success : tokens.destructive,
+                            }]}>
+                              {trendLabel} vs last time
+                            </Text>
                           </View>
                         )}
                       </View>
@@ -421,19 +442,19 @@ export const WorkoutPreviewModal: React.FC<WorkoutPreviewModalProps> = ({
 
 const styles = StyleSheet.create({
   header: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
     paddingHorizontal: 20,
     paddingTop: 8,
-    zIndex: 100,
+    paddingBottom: 8,
+    gap: 10,
+  },
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
   },
   headerLeft: {
     flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    zIndex: 100,
+    justifyContent: 'center',
   },
   headerTitle: {
     fontSize: 22,
@@ -453,29 +474,31 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   dropdownMenu: {
-    position: 'absolute',
-    top: 40,
-    left: 0,
-    width: 180,
-    borderRadius: 20,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    padding: 8,
+    borderRadius: 16,
     borderWidth: 1,
-    paddingVertical: 4,
-    zIndex: 100,
-    elevation: 10,
   },
   dropdownItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
+    flexBasis: '48%',
+    flexGrow: 1,
+    minHeight: 42,
+    justifyContent: 'center',
+    gap: 2,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 12,
+    borderWidth: 1,
   },
   dropdownItemText: {
-    fontSize: 13,
-    fontWeight: '700',
+    fontSize: 12,
+    fontWeight: '800',
   },
   dropdownItemSub: {
     fontSize: 10,
+    fontWeight: '600',
   },
   closeBtn: {
     width: 32,
@@ -513,13 +536,13 @@ const styles = StyleSheet.create({
   },
   muscleScroll: {
     paddingLeft: 20,
-    marginBottom: 24,
+    marginBottom: 20,
   },
   muscleCard: {
-    width: 148,
-    borderRadius: 24,
+    width: 164,
+    borderRadius: 20,
     borderWidth: 1,
-    padding: 16,
+    padding: 12,
     marginRight: 12,
   },
   exerciseArtwork: {
@@ -540,46 +563,12 @@ const styles = StyleSheet.create({
   muscleName: {
     fontSize: 14,
     fontWeight: '800',
+    marginBottom: 5,
   },
-  muscleStatus: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    marginTop: 2,
-  },
-  arrowCircle: {
-    width: 14,
-    height: 14,
-    borderRadius: 7,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  muscleStatusText: {
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  dotsContainer: {
-    marginTop: 12,
-  },
-  dotsRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: 2,
-  },
-  dot: {
-    width: 5,
-    height: 5,
-    borderRadius: 2.5,
-  },
-  dotLabels: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginTop: 4,
-  },
-  dotLabel: {
+  muscleMetric: {
     fontSize: 10,
     fontWeight: '600',
-    fontFamily: 'monospace',
+    marginTop: 3,
   },
   exerciseHeader: {
     flexDirection: 'row',
@@ -616,9 +605,9 @@ const styles = StyleSheet.create({
   },
   exerciseItemLeft: {
     flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
+    alignItems: 'flex-start',
+    gap: 3,
+    marginHorizontal: 10,
   },
   exerciseThumbnailFallback: {
     borderRadius: 12,
@@ -632,16 +621,21 @@ const styles = StyleSheet.create({
   exerciseItemName: {
     fontSize: 14,
     fontWeight: '700',
-    maxWidth: '60%',
+    maxWidth: '100%',
+  },
+  performanceText: {
+    fontSize: 10,
+    fontWeight: '600',
   },
   overloadBadge: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
     paddingHorizontal: 8,
-    paddingVertical: 2,
+    paddingVertical: 3,
     borderRadius: 10,
     borderWidth: 1,
+    marginTop: 2,
   },
   overloadText: {
     fontSize: 10,

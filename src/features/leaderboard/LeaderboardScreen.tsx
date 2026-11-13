@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { ChevronLeft, Trophy } from 'lucide-react-native';
+import { ChevronLeft, Sparkles, Trophy } from 'lucide-react-native';
 import { useTheme } from '../../theme/tokens';
 import { localDb } from '../../db/localDb';
 import { Button } from '../../components/ui/BasicComponents';
@@ -13,6 +13,7 @@ import {
   type LeaderboardEntry,
 } from './leaderboardService';
 import { LeaderboardSetupScreen, type LeaderboardSetup } from './LeaderboardSetupScreen';
+import { LeaderboardRankings } from './LeaderboardRankings';
 
 interface Props {
   onBack: () => void;
@@ -178,7 +179,7 @@ export const LeaderboardScreen: React.FC<Props> = ({ onBack }) => {
         </Pressable>
         <View style={{ flex: 1 }}>
           <Text style={{ color: tokens.textPrimary, fontSize: 22, fontWeight: '800' }}>Leaderboard</Text>
-          <Text style={{ color: tokens.textSecondary, marginTop: 2 }}>Weekly completed workouts</Text>
+          <Text style={{ color: tokens.textSecondary, marginTop: 2 }}>Your week. Your crew. Your climb.</Text>
         </View>
         <Trophy size={23} color={tokens.accent} />
       </View>
@@ -208,9 +209,12 @@ export const LeaderboardScreen: React.FC<Props> = ({ onBack }) => {
         })}
       </View>
 
-      <Text style={{ color: tokens.textSecondary, textAlign: 'center', marginTop: 12 }}>
-        This week (Mon–Sun) · {weekRangeLabel()}
-      </Text>
+      <View style={{ alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 12 }}>
+        <Sparkles size={14} color={tokens.premium ?? tokens.accent} />
+        <Text style={{ color: tokens.textSecondary, fontSize: 12, fontWeight: '700' }}>
+          THIS WEEK · {weekRangeLabel().toUpperCase()}
+        </Text>
+      </View>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={user?.leaderboardGymId ? 'Change gym' : 'Choose a gym'}
@@ -247,7 +251,7 @@ export const LeaderboardScreen: React.FC<Props> = ({ onBack }) => {
             Join the leaderboard?
           </Text>
           <Text style={{ color: tokens.textSecondary, textAlign: 'center', lineHeight: 21 }}>
-            Your display name and number of completed workouts this week will be visible to other opted-in members. Workout details stay private.
+            Your display name, profile photo if you’ve added one, and weekly completed-workout count will be visible to opted-in members in your group. Workout details stay private.
           </Text>
           {cohort === 'gym' && !user?.leaderboardGymId && (
             <Text style={{ color: tokens.destructive, textAlign: 'center' }}>
@@ -270,35 +274,23 @@ export const LeaderboardScreen: React.FC<Props> = ({ onBack }) => {
           {loading && <ActivityIndicator color={tokens.accent} />}
           {error && <Text accessibilityRole="alert" style={{ color: tokens.destructive }}>{error}</Text>}
           {!loading && !error && entries.length === 0 && (
-            <Text style={{ color: tokens.textSecondary, textAlign: 'center', paddingVertical: 30 }}>
-              No opted-in members in this leaderboard yet.
-            </Text>
-          )}
-          {entries.map((entry) => (
-            <View
-              key={`${entry.rank}-${entry.displayName}`}
-              style={{
-                padding: 16,
-                borderRadius: 16,
-                borderWidth: 1,
-                borderColor: entry.isCurrentUser ? tokens.accent : tokens.border,
-                backgroundColor: tokens.surface,
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 14,
-              }}
-            >
-              <Text style={{ color: tokens.accent, fontSize: 18, fontWeight: '900', width: 38 }}>
-                #{entry.rank}
+            <View style={{ alignItems: 'center', gap: 10, paddingVertical: 34 }}>
+              <Trophy size={34} color={tokens.textDisabled} />
+              <Text style={{ color: tokens.textPrimary, fontSize: 15, fontWeight: '800', textAlign: 'center' }}>
+                Your podium is waiting
               </Text>
-              <Text numberOfLines={1} style={{ color: tokens.textPrimary, fontWeight: '700', flex: 1 }}>
-                {entry.displayName}{entry.isCurrentUser ? ' (You)' : ''}
-              </Text>
-              <Text style={{ color: tokens.textSecondary, fontWeight: '700' }}>
-                {entry.workouts} {entry.workouts === 1 ? 'workout' : 'workouts'}
+              <Text style={{ color: tokens.textSecondary, textAlign: 'center', lineHeight: 20 }}>
+                As more athletes opt in, you’ll see the weekly race take shape here.
               </Text>
             </View>
-          ))}
+          )}
+          {entries.length > 0 && (
+            <LeaderboardRankings
+              entries={entries}
+              currentUserAvatarUrl={user?.avatarUrl}
+              tokens={tokens}
+            />
+          )}
           <Pressable
             onPress={() => void toggleOptIn()}
             disabled={updatingOptIn}
