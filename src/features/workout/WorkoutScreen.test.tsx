@@ -1,15 +1,21 @@
 import { create, act } from 'react-test-renderer';
-import { StyleSheet, Text, TextInput } from 'react-native';
+import { Modal, StyleSheet, Text, TextInput } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ThemeProvider } from '../../theme/tokens';
-import { WorkoutScreen, getAssignedTemplates, getLiveLinkedCoachIds } from './WorkoutScreen';
+import {
+  WorkoutScreen,
+  getAssignedTemplates,
+  getLiveLinkedCoachIds,
+  shouldRequestFirstWorkoutFeedback,
+} from './WorkoutScreen';
 import { GlassToggle } from '../../components/ui/GlassToggle';
 import { Button, Card, Input } from '../../components/ui/BasicComponents';
 import { Dialog } from '../../components/ui/Modals';
 import { ExercisePickerScreen } from './ExercisePickerScreen';
+import { ActiveWorkoutView } from './ActiveWorkoutView';
 import { EXERCISE_LIBRARY } from '../../data/exercises';
 import { localDb } from '../../db/localDb';
-import type { WorkoutTemplate, User } from '../../types';
+import type { WorkoutSession, WorkoutTemplate, User } from '../../types';
 
 // syncEngine pulls in NetInfo, whose native module crashes bare Jest workers.
 jest.mock('../../sync/syncEngine', () => ({
@@ -54,6 +60,21 @@ function makeTemplate(
     updatedAt: now,
     deletedAt: deletedAt ?? null,
     assignedBy: assignedBy ?? null,
+  };
+}
+
+function makeSession(id: string, status: WorkoutSession['status'], name = 'Test Workout'): WorkoutSession {
+  const now = new Date().toISOString();
+  return {
+    id,
+    userId: 'u1',
+    name,
+    startedAt: now,
+    endedAt: status === 'completed' ? now : undefined,
+    durationSeconds: status === 'completed' ? 1200 : 0,
+    status,
+    createdAt: now,
+    updatedAt: now,
   };
 }
 
@@ -108,6 +129,53 @@ describe('getAssignedTemplates', () => {
 
   it('returns empty when nothing is assigned', () => {
     expect(getAssignedTemplates([makeTemplate('t1', 'Mine')])).toEqual([]);
+  });
+});
+
+describe('shouldRequestFirstWorkoutFeedback', () => {
+  it('asks only when this is the first non-deleted completed workout', () => {
+    expect(shouldRequestFirstWorkoutFeedback([], 'active')).toBe(true);
+    expect(
+      shouldRequestFirstWorkoutFeedback(
+        [{ id: 'active', status: 'in_progress' }, { id: 'old', status: 'completed' }],
+        'active'
+      )
+    ).toBe(false);
+    expect(
+      shouldRequestFirstWorkoutFeedback(
+        [{ id: 'old', status: 'completed', deletedAt: '2025-01-01T00:00:00.000Z' }],
+        'active'
+      )
+    ).toBe(true);
+  });
+});
+
+describe('WorkoutScreen first-completion feedback', () => {
+  it('opens the feedback screen after saving a first workout', () => {
+    localDb.upsertSession(makeSession('active', 'in_progress', 'First Workout'));
+    const tree = mountScreen();
+
+    act(() => {
+      tree.root.findByType(ActiveWorkoutView).props.onFinishSession();
+    });
+
+    const feedbackModal = tree.root.findAllByType(Modal).find((modal) => modal.props.visible);
+    expect(feedbackModal).toBeTruthy();
+    expect(textOf(tree)).toContain('How was your workout');
+    act(() => tree.unmount());
+  });
+
+  it('does not open feedback again after a previous completed workout', () => {
+    localDb.upsertSession(makeSession('previous', 'completed'));
+    localDb.upsertSession(makeSession('active', 'in_progress'));
+    const tree = mountScreen();
+
+    act(() => {
+      tree.root.findByType(ActiveWorkoutView).props.onFinishSession();
+    });
+
+    expect(tree.root.findAllByType(Modal).some((modal) => modal.props.visible)).toBe(false);
+    act(() => tree.unmount());
   });
 });
 

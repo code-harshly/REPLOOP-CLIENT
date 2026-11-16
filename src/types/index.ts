@@ -59,6 +59,12 @@ export interface User {
   leaderboardGymName?: string;
   leaderboardGymCity?: string;
   leaderboardOptIn?: boolean;
+  onboardingPlan?: {
+    goalType: 'cut' | 'maintain' | 'recomp' | 'bulk';
+    targetWeightKg: number;
+    lossPace: 'steady' | 'balanced' | 'focused';
+    autoAdjustCalories: boolean;
+  };
   dobSet?: boolean;
   sexSet?: boolean;
   createdAt: string;

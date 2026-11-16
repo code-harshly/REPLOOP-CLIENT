@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef, startTransition } from 'react';
 import { View, StyleSheet, Text, BackHandler, AppState } from 'react-native';
-import { Image as ExpoImage } from 'expo-image';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { Apple } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '../src/theme/tokens';
 import { FloatingNav, TabId } from '../src/components/nav/FloatingNav';
@@ -18,8 +19,13 @@ import { LeaderboardScreen } from '../src/features/leaderboard/LeaderboardScreen
 import { ExploreScreen } from '../src/features/explore/ExploreScreen';
 import { ProfileScreen } from '../src/features/profile/ProfileScreen';
 import { AuthModal } from '../src/features/auth/AuthModal';
-import { OnboardingFlow } from '../src/features/onboarding/OnboardingFlow';
+import { ReploopOnboarding } from '../src/features/welcome/ReploopOnboarding';
 import { hasCompletedOnboarding } from '../src/features/onboarding/onboardingService';
+import { OnboardingDemo } from '../src/features/onboardingDemo/OnboardingDemo';
+import {
+  getInitialOnboardingProfile,
+  submitNewOnboarding,
+} from '../src/features/onboardingDemo/onboardingPersistence';
 import { getStoredSession, signOut } from '../src/features/auth/authService';
 import { fetchHasUnreadCoachMessages, subscribeMyMessages } from '../src/features/mycoach/myCoachService';
 import { localDb } from '../src/db/localDb';
@@ -31,9 +37,6 @@ import { WeeklyStepsProvider } from '../src/lib/useWeeklySteps';
 import { User, WorkoutSession, MealSlot } from '../src/types';
 
 export default function MainApp() {
-  // TESTING ONLY — set true to force onboarding open on every boot.
-  // Production behavior (false): one-time flow after signup only.
-  const TEST_ALWAYS_SHOW_ONBOARDING = false;
   const { tokens } = useTheme();
   const [user, setUser] = useState<User | null>(localDb.getUser());
   const [currentTab, setCurrentTab] = useState<TabId>('home');
@@ -156,7 +159,7 @@ export default function MainApp() {
     if (!isCoachChatOpen && !isMyCoachOpen) refreshCoachDot();
   }, [isCoachChatOpen, isMyCoachOpen, refreshCoachDot]);
 
-  // Boot: restore persisted session (works offline) or force login.
+  // Boot: restore a persisted session (works offline), otherwise show welcome.
   // No demo seed user — first launch requires online login.
   // Onboarding guard: newly signed-up users (profileCompleted=false and no
   // local flag) are forced through the one-time flow; afterwards they route
@@ -172,20 +175,11 @@ export default function MainApp() {
           setIsAuthOpen(false);
           // Opportunistic sync (no-op when offline)
           syncEngine.triggerSync('app_boot');
-          if (TEST_ALWAYS_SHOW_ONBOARDING) {
-            setIsOnboardingOpen(true);
-          } else {
-            const done = await hasCompletedOnboarding();
-            if (!done) setIsOnboardingOpen(true);
-          }
-        } else if (session && !localUser) {
-          // Session exists but namespaced store empty (reinstall) — force login to rebuild
-          setIsAuthOpen(true);
-        } else {
-          setIsAuthOpen(true);
+          const done = await hasCompletedOnboarding();
+          if (!done) setIsOnboardingOpen(true);
         }
-      } catch {
-        setIsAuthOpen(true);
+      } catch (error) {
+        console.warn('[app] session restore failed; showing welcome screen:', error);
       } finally {
         setIsBooting(false);
       }
@@ -223,19 +217,15 @@ export default function MainApp() {
       clearThreadSnapshots();
     } catch { /* ignore */ }
     setUser(null);
-    setIsAuthOpen(true);
+    setIsAuthOpen(false);
   };
 
   const handleAuthSuccess = async (u: User) => {
     setUser(u);
     setIsAuthOpen(false);
-    // Force newly signed-up users through onboarding once (dashboard after).
-    if (TEST_ALWAYS_SHOW_ONBOARDING) {
-      setIsOnboardingOpen(true);
-    } else {
-      const done = await hasCompletedOnboarding();
-      if (!done) setIsOnboardingOpen(true);
-    }
+    // Newly signed-up users complete onboarding once before reaching Home.
+    const done = await hasCompletedOnboarding();
+    if (!done) setIsOnboardingOpen(true);
   };
 
   const isOverlayOpen = isSettingsOpen || isMuscleAnalysisOpen || isLeaderboardOpen || isAiChatOpen || isExploreOpen || isProfileOpen || isAddFoodOpen || isMyCoachOpen || isCoachChatOpen || isOnboardingOpen;
@@ -288,21 +278,22 @@ export default function MainApp() {
   // Gate the app behind auth (offline OK if session was persisted)
   if (!user) {
     return (
-      <SafeAreaView style={[styles.root, { backgroundColor: '#000000' }]} edges={['top', 'left', 'right']}>
-        <View style={styles.bootWrap}>
-          <ExpoImage
-            source={require('../assets/splash.png')}
-            style={{ width: 96, height: 96, borderRadius: 22, marginBottom: 16 }}
-            contentFit="contain"
-            accessibilityLabel="REPLOOP logo"
-          />
-          <Text style={[styles.bootTitle, { color: '#FFFFFF' }]}>Welcome to REPLOOP</Text>
-          <Text style={[styles.bootText, { color: '#A0A0A0' }]}>
-            Sign in (internet required once) to start. Afterwards the app works fully offline.
-          </Text>
-        </View>
-        <AuthModal isOpen={isAuthOpen || !user} onClose={() => {}} onSuccess={handleAuthSuccess} />
-      </SafeAreaView>
+      <GestureHandlerRootView style={{ flex: 1, backgroundColor: '#000000' }}>
+        <ReploopOnboarding
+          logoSource={require('../assets/splash.png')}
+          theme="dark"
+          googleIcon={<Text style={{ color: '#00b4d8', fontSize: 18, fontWeight: '800' }}>G</Text>}
+          appleIcon={<Apple size={18} color="#111113" />}
+          onContinueWithGoogle={() => setIsAuthOpen(true)}
+          onContinueWithApple={() => setIsAuthOpen(true)}
+          onContinueWithEmail={() => setIsAuthOpen(true)}
+        />
+        <AuthModal
+          isOpen={isAuthOpen}
+          onClose={() => setIsAuthOpen(false)}
+          onSuccess={handleAuthSuccess}
+        />
+      </GestureHandlerRootView>
     );
   }
 
@@ -459,8 +450,17 @@ export default function MainApp() {
         onConfirm={() => BackHandler.exitApp()}
         cancelText="Stay"
       />
-      {/* One-time post-signup onboarding (TEST flag forces every boot) */}
-      <OnboardingFlow isOpen={isOnboardingOpen} onDone={() => setIsOnboardingOpen(false)} />
+      {isOnboardingOpen ? (
+        <OnboardingDemo
+          isOpen
+          initialProfile={getInitialOnboardingProfile(user)}
+          onClose={() => setIsOnboardingOpen(false)}
+          onSave={async (profile) => {
+            await submitNewOnboarding(profile);
+            setIsOnboardingOpen(false);
+          }}
+        />
+      ) : null}
     </SafeAreaView>
   );
 }
@@ -481,21 +481,5 @@ const styles = StyleSheet.create({
   overlay: {
     ...StyleSheet.absoluteFill,
     zIndex: 10,
-  },
-  bootWrap: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 32,
-    gap: 8,
-  },
-  bootTitle: {
-    fontSize: 22,
-    fontWeight: '800',
-  },
-  bootText: {
-    fontSize: 13,
-    textAlign: 'center',
-    lineHeight: 19,
   },
 });

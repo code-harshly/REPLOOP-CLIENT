@@ -724,13 +724,31 @@ describe('body measurements (coach weight graph)', () => {
   // fabricate 80/178 placeholder defaults.
   it('adopts a pulled user row when the local store has no user', () => {
     expect(localDb.getUser()).toBeNull();
-    const cloud = { ...makeUser('u1', 'Alex'), weightKg: 85, heightCm: 182 };
+    const cloud: User = {
+      ...makeUser('u1', 'Alex'),
+      weightKg: 85,
+      heightCm: 182,
+      leaderboardCohort: 'gym',
+      leaderboardGymId: 'gym-uuid',
+      leaderboardGymName: 'City Gym',
+      leaderboardGymCity: 'Toronto',
+      leaderboardOptIn: true,
+      onboardingPlan: {
+        goalType: 'cut',
+        targetWeightKg: 70,
+        lossPace: 'focused',
+        autoAdjustCalories: false,
+      },
+    };
     localDb.applyPullRows([
       { entity: 'user', data: cloud, serverSeq: 9, deletedAt: null },
     ]);
     expect(localDb.getUser()?.weightKg).toBe(85);
     expect(localDb.getUser()?.heightCm).toBe(182);
     expect(localDb.getUser()?.name).toBe('Alex');
+    expect(localDb.getUser()?.leaderboardGymId).toBe('gym-uuid');
+    expect(localDb.getUser()?.leaderboardOptIn).toBe(true);
+    expect(localDb.getUser()?.onboardingPlan).toEqual(cloud.onboardingPlan);
   });
 
   it('ignores a malformed pulled user row when the store has no user', () => {

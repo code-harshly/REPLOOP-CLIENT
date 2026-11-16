@@ -467,7 +467,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
                     />
                   </View>
 
-                  <Button onPress={() => void handlePendingSocialContinue()} fullWidth size="md">
+                  <Button
+                    onPress={() => void handlePendingSocialContinue()}
+                    fullWidth
+                    size="md"
+                    variant="secondary"
+                    style={styles.whiteFormButton}
+                    textColor="#111113"
+                  >
                     {socialBusy ? 'Please wait…' : 'Continue'}
                   </Button>
 
@@ -556,7 +563,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
                 </Text>
               )}
 
-              <Button onPress={handleSubmit} fullWidth size="md">
+              <Button
+                onPress={handleSubmit}
+                fullWidth
+                size="md"
+                variant="secondary"
+                style={styles.whiteFormButton}
+                textColor="#111113"
+              >
                 {submitting ? 'Please wait…' : mode === 'signup' ? 'Sign Up' : 'Sign In'}
               </Button>
 
@@ -569,62 +583,70 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
                 </Text>
               </Pressable>
 
-              <View style={styles.dividerRow}>
-                <View style={[styles.dividerLine, { backgroundColor: tokens.border }]} />
-                <Text style={[styles.dividerText, { color: tokens.textSecondary }]}>or</Text>
-                <View style={[styles.dividerLine, { backgroundColor: tokens.border }]} />
-              </View>
+              {Platform.OS !== 'android' || mode !== 'signup' ? (
+                <>
+                  <View style={styles.dividerRow}>
+                    <View style={[styles.dividerLine, { backgroundColor: tokens.border }]} />
+                    <Text style={[styles.dividerText, { color: tokens.textSecondary }]}>or</Text>
+                    <View style={[styles.dividerLine, { backgroundColor: tokens.border }]} />
+                  </View>
 
-              {appleAvailable && Platform.OS === 'ios' ? (
-                <AppleAuthentication.AppleAuthenticationButton
-                  buttonType={AppleAuthentication.AppleAuthenticationButtonType.SIGN_IN}
-                  buttonStyle={AppleAuthentication.AppleAuthenticationButtonStyle.BLACK}
-                  cornerRadius={12}
-                  style={styles.appleButton}
-                  onPress={() => void handleSocial('apple')}
-                />
-              ) : null}
-              {appleAvailable && Platform.OS === 'ios' && socialBusy === 'apple' ? (
-                <Text style={[styles.hint, { color: tokens.textSecondary, textAlign: 'center' }]}>
-                  Waiting for Apple…
-                </Text>
-              ) : null}
+                  {appleAvailable && Platform.OS === 'ios' ? (
+                    <AppleAuthentication.AppleAuthenticationButton
+                      buttonType={AppleAuthentication.AppleAuthenticationButtonType.SIGN_IN}
+                      buttonStyle={AppleAuthentication.AppleAuthenticationButtonStyle.WHITE}
+                      cornerRadius={12}
+                      style={styles.appleButton}
+                      onPress={() => void handleSocial('apple')}
+                    />
+                  ) : null}
+                  {appleAvailable && Platform.OS === 'ios' && socialBusy === 'apple' ? (
+                    <Text style={[styles.hint, { color: tokens.textSecondary, textAlign: 'center' }]}>
+                      Waiting for Apple…
+                    </Text>
+                  ) : null}
 
-              <Pressable
-                onPress={() => void handleSocial('google')}
-                disabled={socialBusy !== null || submitting}
-                style={[
-                  styles.googleButton,
-                  { opacity: socialBusy !== null || submitting ? 0.6 : 1 },
-                ]}
-              >
-                <Text style={styles.googleG}>G</Text>
-                <Text style={styles.googleLabel}>
-                  {socialBusy === 'google'
-                    ? 'Please wait…'
-                    : mode === 'signup'
-                      ? 'Sign up with Google'
-                      : 'Continue with Google'}
-                </Text>
-              </Pressable>
-              {Platform.OS === 'ios' && appleChecked && !appleAvailable ? (
-                <Pressable
-                  onPress={() => void handleSocial('apple')}
-                  disabled={socialBusy !== null || submitting}
-                  style={[
-                    styles.appleFallbackButton,
-                    { borderColor: tokens.border, opacity: socialBusy !== null || submitting ? 0.6 : 1 },
-                  ]}
-                >
-                  <Apple size={18} color={tokens.textPrimary} />
-                  <Text style={[styles.appleFallbackLabel, { color: tokens.textPrimary }]}>
-                    {socialBusy === 'apple'
-                      ? 'Please wait…'
-                      : mode === 'signup'
-                        ? 'Sign up with Apple'
-                        : 'Continue with Apple'}
-                  </Text>
-                </Pressable>
+                  <Pressable
+                    onPress={() => void handleSocial('google')}
+                    disabled={socialBusy !== null || submitting}
+                    style={[
+                      styles.googleButton,
+                      { opacity: socialBusy !== null || submitting ? 0.6 : 1 },
+                    ]}
+                  >
+                    <Text style={styles.googleG}>G</Text>
+                    <Text style={styles.googleLabel}>
+                      {socialBusy === 'google'
+                        ? 'Please wait…'
+                        : mode === 'signup'
+                          ? 'Sign up with Google'
+                          : 'Continue with Google'}
+                    </Text>
+                  </Pressable>
+                  {Platform.OS === 'ios' && appleChecked && !appleAvailable ? (
+                    <Pressable
+                      onPress={() => void handleSocial('apple')}
+                      disabled={socialBusy !== null || submitting}
+                      style={[
+                        styles.appleFallbackButton,
+                        {
+                          backgroundColor: '#FFFFFF',
+                          borderColor: tokens.border,
+                          opacity: socialBusy !== null || submitting ? 0.6 : 1,
+                        },
+                      ]}
+                    >
+                      <Apple size={18} color="#111113" />
+                      <Text style={[styles.appleFallbackLabel, { color: '#111113' }]}>
+                        {socialBusy === 'apple'
+                          ? 'Please wait…'
+                          : mode === 'signup'
+                            ? 'Sign up with Apple'
+                            : 'Continue with Apple'}
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </>
               ) : null}
                 </>
               )}
@@ -844,10 +866,15 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     backgroundColor: '#FFFFFF',
   },
+  whiteFormButton: {
+    marginTop: -8,
+    backgroundColor: '#FFFFFF',
+    borderColor: '#D4D4D8',
+  },
   googleG: {
     fontSize: 18,
     fontWeight: '900',
-    color: '#4285F4',
+    color: '#00b4d8',
   },
   googleLabel: {
     fontSize: 15,

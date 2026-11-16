@@ -6,6 +6,7 @@ import {
   ScrollView,
   Pressable,
   BackHandler,
+  Modal,
   RefreshControl,
   Keyboard,
   KeyboardAvoidingView,
@@ -56,6 +57,19 @@ import { canCreateTemplate } from '../../lib/premium';
 import { PremiumSheet } from '../explore/PremiumSheet';
 import { ExercisePickerScreen } from './ExercisePickerScreen';
 import { ExerciseThumbnail } from './ExerciseThumbnail';
+import { ReploopFeedbackScreen } from '../feedback/ReploopFeedbackScreen';
+
+export function shouldRequestFirstWorkoutFeedback(
+  sessions: Pick<WorkoutSession, 'id' | 'status' | 'deletedAt'>[],
+  activeSessionId: string
+): boolean {
+  return !sessions.some(
+    (session) =>
+      session.id !== activeSessionId &&
+      session.status === 'completed' &&
+      !session.deletedAt
+  );
+}
 
 /** Templates assigned by the coach (synced rows stamped with assignedBy). */
 export function getAssignedTemplates(templates: WorkoutTemplate[]): WorkoutTemplate[] {
@@ -84,7 +98,7 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({
   onOpenExplore,
   onTemplateEditorVisibilityChange,
 }) => {
-  const { tokens } = useTheme();
+  const { tokens, resolvedMode } = useTheme();
   const insets = useSafeAreaInsets();
 
   // Top Section: 'templates' | 'coach'
@@ -118,6 +132,8 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({
   const [showTemplateDiscardConfirm, setShowTemplateDiscardConfirm] = useState(false);
   const [exercisePickerOpen, setExercisePickerOpen] = useState(false);
   const [showPremium, setShowPremium] = useState(false);
+  const [feedbackWorkoutName, setFeedbackWorkoutName] = useState('');
+  const [showWorkoutFeedback, setShowWorkoutFeedback] = useState(false);
   const [isWorkoutPreviewOpen, setIsWorkoutPreviewOpen] = useState(false);
   const [previewTemplate, setPreviewTemplate] = useState<WorkoutTemplate | null>(null);
   // Full-screen template detail (ActiveWorkoutView-style, read-only).
@@ -314,6 +330,10 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({
 
   const confirmEndSession = () => {
     if (!activeSession) return;
+    const shouldAskForFeedback = shouldRequestFirstWorkoutFeedback(
+      localDb.getSessions(),
+      activeSession.id
+    );
     const now = new Date().toISOString();
     const duration = Math.max(1, Math.floor((new Date(now).getTime() - new Date(activeSession.startedAt).getTime()) / 1000));
 
@@ -327,6 +347,10 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({
 
     localDb.upsertSession(updated);
     setActiveSession(null);
+    if (shouldAskForFeedback) {
+      setFeedbackWorkoutName(activeSession.name);
+      setShowWorkoutFeedback(true);
+    }
   };
 
   const confirmDiscardSession = () => {
@@ -903,6 +927,19 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({
           setDeleteTarget(null);
         }}
       />
+      <Modal
+        visible={showWorkoutFeedback}
+        animationType="slide"
+        presentationStyle="fullScreen"
+        onRequestClose={() => setShowWorkoutFeedback(false)}
+      >
+        <ReploopFeedbackScreen
+          workoutName={feedbackWorkoutName}
+          themeMode={resolvedMode}
+          onClose={() => setShowWorkoutFeedback(false)}
+          onContinue={() => setShowWorkoutFeedback(false)}
+        />
+      </Modal>
     </Screen>
   );
 };

@@ -172,6 +172,11 @@ export async function submitOnboarding(payload: OnboardingPayload): Promise<User
     ...user,
     heightCm: Math.round(payload.heightCm),
     weightKg: Math.round(payload.weightKg * 10) / 10,
+    unitPrefs: {
+      ...user.unitPrefs,
+      height: payload.heightUnit === 'ft-in' ? 'ft' : 'cm',
+      weight: payload.weightUnit === 'lbs' ? 'lb' : 'kg',
+    },
     fitnessLevel: payload.fitnessLevel,
     fitnessGoal: PRIMARY_GOAL_TO_FITNESS_GOAL[payload.primaryGoal],
     activityLevel: payload.activityLevel,
@@ -180,17 +185,21 @@ export async function submitOnboarding(payload: OnboardingPayload): Promise<User
     leaderboardGymName: payload.leaderboardGymName ?? '',
     leaderboardGymCity: payload.leaderboardGymCity ?? '',
     leaderboardOptIn: payload.leaderboardOptIn,
+    ...(payload.planDetails ? { onboardingPlan: payload.planDetails } : {}),
     profileCompleted: true,
     updatedAt: now,
   };
   localDb.setUser(updated);
 
-  const dietProfile = buildDietProfileFromOnboarding(updated, {
+  const calculatedDietProfile = buildDietProfileFromOnboarding(updated, {
     primaryGoal: payload.primaryGoal,
     activityLevel: payload.activityLevel,
     heightCm: payload.heightCm,
     weightKg: payload.weightKg,
   });
+  const dietProfile = payload.dietTargets
+    ? { ...calculatedDietProfile, ...payload.dietTargets }
+    : calculatedDietProfile;
   localDb.saveDietProfile(dietProfile);
 
   // Beginners get the simple full-body template instead of PPL.

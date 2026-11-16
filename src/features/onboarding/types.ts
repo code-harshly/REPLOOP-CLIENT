@@ -1,4 +1,10 @@
-import type { ActivityLevel, DietGoal, FitnessLevel } from '../../types';
+import type {
+  ActivityLevel,
+  DietGoal,
+  DietProfile,
+  FitnessLevel,
+  User,
+} from '../../types';
 
 export type { FitnessLevel };
 export type PrimaryGoal = 'weight_loss' | 'muscle_gain' | 'maintenance';
@@ -24,6 +30,11 @@ export interface OnboardingPayload {
   leaderboardGymName?: string;
   leaderboardGymCity?: string;
   leaderboardOptIn: boolean;
+  planDetails?: NonNullable<User['onboardingPlan']>;
+  dietTargets?: Pick<
+    DietProfile,
+    'calorieTarget' | 'proteinG' | 'carbsG' | 'fatG'
+  >;
 }
 
 export type OnboardingDraft = Partial<OnboardingPayload> & {

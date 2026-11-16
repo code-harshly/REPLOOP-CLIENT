@@ -228,6 +228,22 @@ function coercePulledUser(id: string, data: any): User | null {
     if (!Number.isFinite(weightKg) || weightKg <= 0) return null;
     if (!Number.isFinite(heightCm) || heightCm <= 0) return null;
     const now = new Date().toISOString();
+    const rawPlan = data.onboardingPlan;
+    const onboardingPlan =
+      rawPlan &&
+      typeof rawPlan === 'object' &&
+      ['cut', 'maintain', 'recomp', 'bulk'].includes(rawPlan.goalType) &&
+      Number.isFinite(Number(rawPlan.targetWeightKg)) &&
+      Number(rawPlan.targetWeightKg) > 0 &&
+      ['steady', 'balanced', 'focused'].includes(rawPlan.lossPace) &&
+      typeof rawPlan.autoAdjustCalories === 'boolean'
+        ? {
+            goalType: rawPlan.goalType,
+            targetWeightKg: Number(rawPlan.targetWeightKg),
+            lossPace: rawPlan.lossPace,
+            autoAdjustCalories: rawPlan.autoAdjustCalories,
+          }
+        : undefined;
     return {
       id,
       email: typeof data.email === 'string' ? data.email : '',
@@ -243,6 +259,24 @@ function coercePulledUser(id: string, data: any): User | null {
       fitnessLevel: data.fitnessLevel,
       activityLevel: data.activityLevel,
       profileCompleted: data.profileCompleted === true,
+      leaderboardCohort:
+        data.leaderboardCohort === 'gym' || data.leaderboardCohort === 'home'
+          ? data.leaderboardCohort
+          : undefined,
+      leaderboardGymId:
+        typeof data.leaderboardGymId === 'string'
+          ? data.leaderboardGymId
+          : null,
+      leaderboardGymName:
+        typeof data.leaderboardGymName === 'string'
+          ? data.leaderboardGymName
+          : '',
+      leaderboardGymCity:
+        typeof data.leaderboardGymCity === 'string'
+          ? data.leaderboardGymCity
+          : '',
+      leaderboardOptIn: data.leaderboardOptIn === true,
+      ...(onboardingPlan ? { onboardingPlan } : {}),
       dobSet: data.dobSet === true,
       sexSet: data.sexSet === true,
       createdAt: typeof data.createdAt === 'string' ? data.createdAt : now,
