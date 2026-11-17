@@ -40,19 +40,19 @@ const render = (ui: React.ReactElement) => {
   return tree;
 };
 
-const GREEN = '#22C55E';
+const CYAN = '#00B4D8';
 
 describe('Button', () => {
   it('keeps a caller-supplied accent fill', () => {
     const tree = render(
-      <Button style={{ backgroundColor: GREEN, borderColor: GREEN }} textColor="#000000">
+      <Button style={{ backgroundColor: CYAN, borderColor: CYAN }} textColor="#000000">
         Quick Start
       </Button>
     );
     const view = host(tree.toJSON())[0];
     const style = flat(view.props.style);
-    expect(style.backgroundColor).toBe(GREEN);
-    expect(style.borderColor).toBe(GREEN);
+    expect(style.backgroundColor).toBe(CYAN);
+    expect(style.borderColor).toBe(CYAN);
   });
 
   it('is a real laid-out box, not a collapsed one', () => {

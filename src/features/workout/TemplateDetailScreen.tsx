@@ -81,7 +81,7 @@ export const TemplateDetailScreen: React.FC<TemplateDetailScreenProps> = ({
         <Pressable
           onPress={() => onStartWorkout(template)}
           accessibilityLabel="Start workout"
-          style={[styles.startButton, { backgroundColor: '#22C55E' }]}
+          style={[styles.startButton, { backgroundColor: '#00B4D8' }]}
         >
           <Play size={14} color="#000000" />
           <Text style={styles.startButtonText}>Start</Text>
@@ -197,7 +197,7 @@ export const TemplateDetailScreen: React.FC<TemplateDetailScreenProps> = ({
         <Pressable
           onPress={() => onStartWorkout(template)}
           accessibilityLabel="Start workout"
-          style={[styles.bottomStart, { backgroundColor: '#22C55E' }]}
+          style={[styles.bottomStart, { backgroundColor: '#00B4D8' }]}
         >
           <Play size={16} color="#000000" />
           <Text style={styles.bottomStartText}>Start Workout</Text>

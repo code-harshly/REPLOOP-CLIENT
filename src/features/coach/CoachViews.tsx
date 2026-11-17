@@ -622,7 +622,7 @@ const CoachCard: React.FC<{
               onPress={onConnect}
               disabled={busy}
               className="flex-1 py-2 rounded-xl flex-row items-center justify-center"
-              style={{ backgroundColor: '#22C55E', opacity: busy ? 0.6 : 1 }}
+              style={{ backgroundColor: '#00B4D8', opacity: busy ? 0.6 : 1 }}
             >
               <UserPlus size={12} color="#000000" />
               <Text className="text-[10px] font-bold ml-1" style={{ color: '#000000' }}>
@@ -906,7 +906,7 @@ const CoachDetailModal: React.FC<{
               <Pressable
                 onPress={onMessage}
                 className="py-3 rounded-xl border flex-row items-center justify-center mb-3"
-                style={{ backgroundColor: '#22C55E', borderColor: '#22C55E' }}
+                style={{ backgroundColor: '#00B4D8', borderColor: '#00B4D8' }}
               >
                 <MessageCircle size={16} color="#000000" />
                 <Text className="ml-2 font-bold text-xs" style={{ color: '#000000' }}>Message</Text>
@@ -918,7 +918,7 @@ const CoachDetailModal: React.FC<{
                   onPress={onConnect}
                   disabled={busy}
                   className="flex-1 py-3 rounded-xl flex-row items-center justify-center"
-                  style={{ backgroundColor: '#22C55E', opacity: busy ? 0.6 : 1 }}
+                  style={{ backgroundColor: '#00B4D8', opacity: busy ? 0.6 : 1 }}
                 >
                   <UserPlus size={16} color="#000000" />
                   <Text className="ml-2 font-bold text-xs" style={{ color: '#000000' }}>Connect</Text>
@@ -1062,7 +1062,7 @@ const ConnectSheet: React.FC<{
           onPress={handleSend}
           disabled={busy}
           className="py-3 rounded-xl flex-row items-center justify-center"
-          style={{ backgroundColor: '#22C55E', opacity: busy ? 0.6 : 1 }}
+          style={{ backgroundColor: '#00B4D8', opacity: busy ? 0.6 : 1 }}
         >
           <Text className="font-bold text-xs" style={{ color: '#000000' }}>
             {busy ? 'Sending…' : 'Send Request'}
@@ -1948,7 +1948,7 @@ const AiChatThread: React.FC<ReturnType<typeof useAiChat> & {
                   <Pressable
                     onPress={onGetMembership}
                     accessibilityLabel="Get Membership"
-                    style={{ marginTop: 12, backgroundColor: '#22C55E', borderRadius: 999, paddingVertical: 10, paddingHorizontal: 16, alignItems: 'center' }}
+                    style={{ marginTop: 12, backgroundColor: '#00B4D8', borderRadius: 999, paddingVertical: 10, paddingHorizontal: 16, alignItems: 'center' }}
                   >
                     <Text style={{ color: '#000000', fontSize: 14, fontWeight: '800' }}>Get Membership</Text>
                   </Pressable>

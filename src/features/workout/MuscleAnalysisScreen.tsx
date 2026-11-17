@@ -841,7 +841,7 @@ export const MuscleAnalysisScreen: React.FC<MuscleAnalysisScreenProps> = ({ onBa
       paddingVertical: 12,
       borderRadius: 12,
       alignItems: 'center',
-      backgroundColor: '#22C55E',
+      backgroundColor: '#00B4D8',
     },
     startButtonText: {
       fontSize: 14,

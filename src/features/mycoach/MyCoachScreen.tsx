@@ -333,7 +333,7 @@ export const MyCoachScreen: React.FC<MyCoachScreenProps> = ({ onBack, onOpenChat
                   <Button
                     size="sm"
                     onPress={() => onOpenChat(link.coachId, cards[link.coachId]?.name || 'Coach')}
-                    style={{ backgroundColor: '#22C55E', borderColor: '#22C55E' }}
+                    style={{ backgroundColor: '#00B4D8', borderColor: '#00B4D8' }}
                     textColor="#000000"
                   >
                     <MessageCircle size={14} color="#000000" />
@@ -520,7 +520,7 @@ export const MyCoachScreen: React.FC<MyCoachScreenProps> = ({ onBack, onOpenChat
                 fullWidth
                 onPress={openRequestForm}
                 disabled={busy}
-                style={{ backgroundColor: '#22C55E', borderColor: '#22C55E' }}
+                style={{ backgroundColor: '#00B4D8', borderColor: '#00B4D8' }}
                 textColor="#000000"
               >
                 Request Pairing
@@ -590,7 +590,7 @@ export const MyCoachScreen: React.FC<MyCoachScreenProps> = ({ onBack, onOpenChat
             fullWidth
             onPress={handleRequest}
             disabled={busy}
-            style={{ backgroundColor: '#22C55E', borderColor: '#22C55E' }}
+            style={{ backgroundColor: '#00B4D8', borderColor: '#00B4D8' }}
             textColor="#000000"
           >
             {busy ? 'Sending…' : 'Send Request'}

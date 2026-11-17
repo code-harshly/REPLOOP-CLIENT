@@ -442,7 +442,7 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({
           onPress={onOpenExplore}
           size="sm"
           icon={<Compass size={14} color="#000000" />}
-          style={{ backgroundColor: '#22C55E', borderColor: '#22C55E' }}
+          style={{ backgroundColor: '#00B4D8', borderColor: '#00B4D8' }}
           textColor="#000000"
         >
           Explore
@@ -602,7 +602,7 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({
                       fullWidth
                       onPress={() => handleOpenPreview(tmpl)}
                       icon={<Play size={15} color="#000000" />}
-                      style={{ backgroundColor: '#22C55E', borderColor: '#22C55E' }}
+                      style={{ backgroundColor: '#00B4D8', borderColor: '#00B4D8' }}
                       textColor="#000000"
                     >
                       Start Workout
@@ -692,7 +692,7 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({
                       fullWidth
                       onPress={() => handleOpenPreview(tmpl)}
                       icon={<Play size={15} color="#000000" />}
-                      style={{ backgroundColor: '#22C55E', borderColor: '#22C55E' }}
+                      style={{ backgroundColor: '#00B4D8', borderColor: '#00B4D8' }}
                       textColor="#000000"
                     >
                       Start Workout

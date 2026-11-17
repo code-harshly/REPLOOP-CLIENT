@@ -328,7 +328,7 @@ export const DietScreen: React.FC<DietScreenProps> = ({ onOpenAddFood, onOpenExp
             fullWidth
             size="lg"
             icon={<Plus size={20} color="#000000" />}
-            style={[styles.addMealButton, { backgroundColor: '#22C55E', borderColor: '#22C55E' }]}
+            style={[styles.addMealButton, { backgroundColor: '#00B4D8', borderColor: '#00B4D8' }]}
             textColor="#000000"
           >
             Add Meal

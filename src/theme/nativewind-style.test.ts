@@ -14,7 +14,7 @@ import path from 'node:path';
  * NativeWind, which turned a previously-inert className into an active
  * StyledComponent and made the bug live: every `Button`, every pressable `Card`,
  * and the quote-preview tile collapsed to zero-height transparent boxes, so the
- * green Quick Start buttons simply vanished. No build error, no runtime warning.
+ * cyan Quick Start buttons simply vanished. No build error, no runtime warning.
  *
  * The fix in each case is to track pressed state with `useState` and pass an
  * array style. This test keeps anyone from reintroducing the function form.

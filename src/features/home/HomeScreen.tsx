@@ -1069,7 +1069,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 onPress={onNavigateToWorkout}
                 size="md"
                 icon={<Play size={16} color="#000000" fill="#000000" />}
-                style={[styles.heroButton, { backgroundColor: '#22C55E', borderColor: '#22C55E' }]}
+                style={[styles.heroButton, { backgroundColor: '#00B4D8', borderColor: '#00B4D8' }]}
                 textColor="#000000"
               >
                 Resume Workout
@@ -1100,7 +1100,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   onPress={() => setIsQuickWorkoutOpen(true)}
                   size="md"
                   icon={<Play size={15} color="#000000" fill="#000000" />}
-                  style={{ flex: 1, backgroundColor: '#22C55E', borderColor: '#22C55E' }}
+                  style={{ flex: 1, backgroundColor: '#00B4D8', borderColor: '#00B4D8' }}
                   textColor="#000000"
                 >
                   Quick Start
@@ -1338,26 +1338,65 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               )) : null)}
           </View>
 
-          <Button
-            fullWidth
-            size="lg"
-            onPress={onOpenMuscleAnalysis}
-            icon={<ChevronRight size={18} color="#0A0A0A" strokeWidth={2.4} />}
-            style={{ backgroundColor: '#FFFFFF', borderColor: tokens.border, marginTop: 12 }}
-            textColor="#0A0A0A"
-          >
-            Analysis
-          </Button>
-          <Button
-            fullWidth
-            size="lg"
-            onPress={onOpenLeaderboard}
-            icon={<ChevronRight size={18} color="#0A0A0A" strokeWidth={2.4} />}
-            style={{ backgroundColor: '#FFFFFF', borderColor: tokens.border, marginTop: 12 }}
-            textColor="#0A0A0A"
-          >
-            Leaderboard
-          </Button>
+          <View style={styles.homeShortcutRow}>
+            <Pressable
+              onPress={onOpenMuscleAnalysis}
+              accessibilityRole="button"
+              accessibilityLabel="Open analysis"
+              style={({ pressed }) => [
+                styles.homeShortcutCard,
+                {
+                  backgroundColor: tokens.surfaceElevated,
+                  borderColor: tokens.border,
+                  opacity: pressed ? 0.82 : 1,
+                },
+              ]}
+            >
+              <View style={styles.homeShortcutTop}>
+                <View style={styles.homeShortcutIcon}>
+                  <TrendingUp size={18} color="#00B4D8" strokeWidth={2.3} />
+                </View>
+                <ChevronRight size={17} color={tokens.textSecondary} />
+              </View>
+              <View>
+                <Text style={[styles.homeShortcutTitle, { color: tokens.textPrimary }]}>
+                  Analysis
+                </Text>
+                <Text style={[styles.homeShortcutSubtitle, { color: tokens.textSecondary }]}>
+                  Muscle balance & progress
+                </Text>
+              </View>
+            </Pressable>
+
+            <Pressable
+              onPress={onOpenLeaderboard}
+              accessibilityRole="button"
+              accessibilityLabel="Open leaderboard"
+              style={({ pressed }) => [
+                styles.homeShortcutCard,
+                {
+                  backgroundColor: tokens.surfaceElevated,
+                  borderColor: tokens.border,
+                  opacity: pressed ? 0.82 : 1,
+                },
+              ]}
+            >
+              <View style={styles.homeShortcutTop}>
+                <View style={styles.homeShortcutIcon}>
+                  <Trophy size={18} color="#00B4D8" strokeWidth={2.3} />
+                </View>
+                <ChevronRight size={17} color={tokens.textSecondary} />
+              </View>
+              <View>
+                <Text style={[styles.homeShortcutTitle, { color: tokens.textPrimary }]}>
+                  Leaderboard
+                </Text>
+                <Text style={[styles.homeShortcutSubtitle, { color: tokens.textSecondary }]}>
+                  Weekly standings & gyms
+                </Text>
+              </View>
+            </Pressable>
+          </View>
         </View>
 
         {/* Quote card moved above — see section 2 */}
@@ -2193,6 +2232,44 @@ const styles = StyleSheet.create({
   prCardsGrid: {
     flexDirection: 'row',
     gap: 8,
+  },
+  homeShortcutRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 4,
+  },
+  homeShortcutCard: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 116,
+    justifyContent: 'space-between',
+    padding: 14,
+    borderRadius: BORDER_RADIUS.lg,
+    borderWidth: 1,
+  },
+  homeShortcutTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  homeShortcutIcon: {
+    width: 36,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 12,
+    backgroundColor: 'rgba(0,180,216,0.14)',
+  },
+  homeShortcutTitle: {
+    fontSize: 15,
+    fontWeight: '800',
+    letterSpacing: -0.2,
+  },
+  homeShortcutSubtitle: {
+    marginTop: 3,
+    fontSize: 11,
+    lineHeight: 15,
+    fontWeight: '500',
   },
   prCard: {
     flex: 1,

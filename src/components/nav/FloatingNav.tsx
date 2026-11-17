@@ -381,7 +381,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: 'transparent',
   },
-  /** New-activity dot: same green as the chat buttons. */
+  /** New-activity indicator for unread coach messages. */
   dot: {
     position: 'absolute',
     top: 6,
