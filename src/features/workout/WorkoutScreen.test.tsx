@@ -13,13 +13,17 @@ import { Button, Card, Input } from '../../components/ui/BasicComponents';
 import { Dialog } from '../../components/ui/Modals';
 import { ExercisePickerScreen } from './ExercisePickerScreen';
 import { ActiveWorkoutView } from './ActiveWorkoutView';
+import { WorkoutCompletionScreen } from './WorkoutCompletionScreen';
 import { EXERCISE_LIBRARY } from '../../data/exercises';
 import { localDb } from '../../db/localDb';
-import type { WorkoutSession, WorkoutTemplate, User } from '../../types';
+import type { LoggedSet, WorkoutSession, WorkoutTemplate, User } from '../../types';
 
 // syncEngine pulls in NetInfo, whose native module crashes bare Jest workers.
 jest.mock('../../sync/syncEngine', () => ({
   syncEngine: { triggerSync: jest.fn(() => Promise.resolve({ success: true, syncedCount: 0 })) },
+}));
+jest.mock('expo-audio', () => ({
+  useAudioPlayer: () => ({ volume: 1, play: jest.fn() }),
 }));
 
 const METRICS = {
@@ -81,6 +85,9 @@ function makeSession(id: string, status: WorkoutSession['status'], name = 'Test 
 function mountScreen(
   onOpenExplore: () => void = () => {},
   onTemplateEditorVisibilityChange?: (visible: boolean) => void,
+  onCompletionVisibilityChange?: (visible: boolean) => void,
+  onAskAiAboutExercise?: (prompt: string) => void,
+  onCreateWorkoutWithAi?: (prompt: string) => void,
 ): ReturnType<typeof create> {
   let tree: ReturnType<typeof create> | undefined;
   act(() => {
@@ -90,6 +97,9 @@ function mountScreen(
           <WorkoutScreen
             onOpenExplore={onOpenExplore}
             onTemplateEditorVisibilityChange={onTemplateEditorVisibilityChange}
+            onCompletionVisibilityChange={onCompletionVisibilityChange}
+            onAskAiAboutExercise={onAskAiAboutExercise}
+            onCreateWorkoutWithAi={onCreateWorkoutWithAi}
           />
         </ThemeProvider>
       </SafeAreaProvider>
@@ -151,21 +161,82 @@ describe('shouldRequestFirstWorkoutFeedback', () => {
 });
 
 describe('WorkoutScreen first-completion feedback', () => {
-  it('opens the feedback screen after saving a first workout', () => {
+  it('shows a contextual post-workout trend insight and routes its prompt to AI', () => {
+    const now = new Date().toISOString();
+    const exercise = EXERCISE_LIBRARY[0];
+    const previousSessions = [
+      makeSession('trend-previous-1', 'completed', 'Push Day'),
+      makeSession('trend-previous-2', 'completed', 'Push Day'),
+    ];
+    previousSessions.forEach((previous, index) => {
+      localDb.upsertSession(previous);
+      localDb.upsertSet({
+        id: `trend-previous-set-${index}`,
+        userId: 'u1',
+        sessionId: previous.id,
+        exerciseId: exercise.id,
+        setIndex: 1,
+        weightKg: 100 + index * 10,
+        reps: 10,
+        type: 'working',
+        completed: true,
+        performedAt: now,
+        createdAt: now,
+        updatedAt: now,
+      });
+    });
+    const active = makeSession('active', 'in_progress', 'Push Day');
+    localDb.upsertSession(active);
+    localDb.upsertSet({
+      id: 'trend-active-set',
+      userId: 'u1',
+      sessionId: active.id,
+      exerciseId: exercise.id,
+      setIndex: 1,
+      weightKg: 50,
+      reps: 8,
+      type: 'working',
+      completed: true,
+      performedAt: now,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    const openAiChat = jest.fn();
+    const tree = mountScreen(() => {}, undefined, undefined, openAiChat);
+    act(() => tree.root.findByType(ActiveWorkoutView).props.onFinishSession());
+
+    expect(textOf(tree)).toContain('Your volume is below your recent average.');
+    act(() => {
+      tree.root
+        .findByProps({ accessibilityLabel: 'Ask AI: session trend for Push Day' })
+        .props.onPress();
+    });
+    expect(openAiChat.mock.calls[0][0]).toContain('Workout diagnostic: volume / intensity dip');
+    expect(openAiChat.mock.calls[0][0]).toContain('Current completed sets:');
+    act(() => tree.unmount());
+  });
+
+  it('shows the completion screen before feedback after saving a first workout', () => {
+    const navigationVisibility: boolean[] = [];
     localDb.upsertSession(makeSession('active', 'in_progress', 'First Workout'));
-    const tree = mountScreen();
+    const tree = mountScreen(() => {}, undefined, (visible) => navigationVisibility.push(visible));
 
     act(() => {
       tree.root.findByType(ActiveWorkoutView).props.onFinishSession();
     });
 
+    expect(textOf(tree)).toContain('Nice work!');
+    expect(navigationVisibility).toEqual([true]);
+    act(() => tree.root.findByType(WorkoutCompletionScreen).props.onDone());
+    expect(navigationVisibility).toEqual([true, false]);
     const feedbackModal = tree.root.findAllByType(Modal).find((modal) => modal.props.visible);
     expect(feedbackModal).toBeTruthy();
     expect(textOf(tree)).toContain('How was your workout');
     act(() => tree.unmount());
   });
 
-  it('does not open feedback again after a previous completed workout', () => {
+  it('does not ask for feedback again after a previous completed workout', () => {
     localDb.upsertSession(makeSession('previous', 'completed'));
     localDb.upsertSession(makeSession('active', 'in_progress'));
     const tree = mountScreen();
@@ -174,7 +245,187 @@ describe('WorkoutScreen first-completion feedback', () => {
       tree.root.findByType(ActiveWorkoutView).props.onFinishSession();
     });
 
+    expect(textOf(tree)).toContain('Nice work!');
+    act(() => tree.root.findByType(WorkoutCompletionScreen).props.onDone());
     expect(tree.root.findAllByType(Modal).some((modal) => modal.props.visible)).toBe(false);
+    act(() => tree.unmount());
+  });
+});
+
+describe('ActiveWorkoutView weight entry', () => {
+  it('updates untouched later sets as a multi-digit weight is entered', () => {
+    const now = new Date().toISOString();
+    const session = makeSession('active', 'in_progress');
+    const exerciseId = EXERCISE_LIBRARY[0].id;
+    localDb.upsertSession(session);
+    [1, 2, 3].forEach((setIndex) => {
+      const set: LoggedSet = {
+        id: `set-${setIndex}`,
+        userId: 'u1',
+        sessionId: session.id,
+        exerciseId,
+        setIndex,
+        weightKg: 0,
+        reps: 8,
+        type: 'working',
+        completed: false,
+        performedAt: now,
+        createdAt: now,
+        updatedAt: now,
+      };
+      localDb.upsertSet(set);
+    });
+
+    const tree = mountScreen();
+    const weightInputs = () =>
+      tree.root
+        .findAllByType(TextInput)
+        .filter((input) => input.props.keyboardType === 'decimal-pad');
+
+    act(() => weightInputs()[0].props.onChangeText('6'));
+    expect(localDb.getSets(session.id).map((set) => set.weightKg)).toEqual([6, 6, 6]);
+
+    act(() => weightInputs()[0].props.onChangeText('60'));
+    expect(localDb.getSets(session.id).map((set) => set.weightKg)).toEqual([60, 60, 60]);
+    act(() => tree.unmount());
+  });
+});
+
+describe('ActiveWorkoutView plateau prompt', () => {
+  it('shows the AI prompt after five matching workout loads below Add Set and opens a contextual chat', () => {
+    const now = new Date().toISOString();
+    const exercise = EXERCISE_LIBRARY[0];
+    const previousSessions = Array.from({ length: 4 }, (_, index) =>
+      makeSession(`past-${index}`, 'completed', 'Push Day')
+    );
+    previousSessions.forEach((previous, index) => {
+      localDb.upsertSession(previous);
+      localDb.upsertSet({
+        id: `past-set-${index}`,
+        userId: 'u1',
+        sessionId: previous.id,
+        exerciseId: exercise.id,
+        setIndex: 1,
+        weightKg: 80,
+        reps: 8,
+        type: 'working',
+        completed: true,
+        performedAt: now,
+        createdAt: now,
+        updatedAt: now,
+      });
+    });
+
+    const active = makeSession('active', 'in_progress', 'Push Day');
+    localDb.upsertSession(active);
+    localDb.upsertSet({
+      id: 'active-set',
+      userId: 'u1',
+      sessionId: active.id,
+      exerciseId: exercise.id,
+      setIndex: 1,
+      weightKg: 80,
+      reps: 8,
+      type: 'working',
+      completed: true,
+      performedAt: now,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    const openAiChat = jest.fn();
+    const tree = mountScreen(() => {}, undefined, undefined, openAiChat);
+    expect(textOf(tree)).toContain('Stuck at 80 kg for 5 sessions?');
+
+    const renderedTree = JSON.stringify(tree.toJSON());
+    expect(renderedTree.indexOf(`Add Set for ${exercise.name}`)).toBeLessThan(
+      renderedTree.indexOf(`workout-diagnostic-weight_plateau-${exercise.id}`),
+    );
+
+    act(() => {
+      tree.root
+        .findByProps({ accessibilityLabel: `Ask AI: weight plateau for ${exercise.name}` })
+        .props.onPress();
+    });
+    expect(openAiChat).toHaveBeenCalledWith(
+      expect.stringContaining(`Exercise: ${exercise.name}`),
+    );
+    expect(openAiChat.mock.calls[0][0]).toContain('same top working weight of 80 kg for 5 consecutive sessions');
+    expect(openAiChat.mock.calls[0][0]).toContain('Set 1: 80 kg × 8 reps');
+    act(() => tree.unmount());
+  });
+
+  it('shows a weight-drop AI prompt using the latest completed exercise performance', () => {
+    const now = new Date().toISOString();
+    const exercise = EXERCISE_LIBRARY[0];
+    const previous = makeSession('previous', 'completed', 'Push Day');
+    const active = makeSession('active', 'in_progress', 'Push Day');
+    localDb.upsertSession(previous);
+    localDb.upsertSession(active);
+    [previous, active].forEach((session, index) => {
+      localDb.upsertSet({
+        id: `drop-set-${index}`,
+        userId: 'u1',
+        sessionId: session.id,
+        exerciseId: exercise.id,
+        setIndex: 1,
+        weightKg: index === 0 ? 50 : 45,
+        reps: 8,
+        type: 'working',
+        completed: true,
+        performedAt: now,
+        createdAt: now,
+        updatedAt: now,
+      });
+    });
+
+    const openAiChat = jest.fn();
+    const tree = mountScreen(() => {}, undefined, undefined, openAiChat);
+    expect(textOf(tree)).toContain(`Weight dropped on ${exercise.name} today (50 kg → 45 kg).`);
+
+    act(() => {
+      tree.root
+        .findByProps({ accessibilityLabel: `Ask AI: load drop for ${exercise.name}` })
+        .props.onPress();
+    });
+    expect(openAiChat.mock.calls[0][0]).toContain(
+      `top working weight dropped from 50 kg to 45 kg`,
+    );
+    expect(openAiChat.mock.calls[0][0]).toContain('Set 1: 45 kg × 8 reps');
+    act(() => tree.unmount());
+  });
+
+  it('shows a rep-falloff diagnostic after completed same-weight sets', () => {
+    const now = new Date().toISOString();
+    const exercise = EXERCISE_LIBRARY[0];
+    const active = makeSession('rep-falloff-active', 'in_progress', 'Push Day');
+    localDb.upsertSession(active);
+    [12, 9, 6].forEach((reps, index) => {
+      localDb.upsertSet({
+        id: `rep-falloff-set-${index}`,
+        userId: 'u1',
+        sessionId: active.id,
+        exerciseId: exercise.id,
+        setIndex: index + 1,
+        weightKg: 50,
+        reps,
+        type: 'working',
+        completed: true,
+        performedAt: now,
+        createdAt: now,
+        updatedAt: now,
+      });
+    });
+
+    const openAiChat = jest.fn();
+    const tree = mountScreen(() => {}, undefined, undefined, openAiChat);
+    expect(textOf(tree)).toContain(`Sharp rep drop across sets on ${exercise.name} (12 → 9 → 6).`);
+    act(() => {
+      tree.root
+        .findByProps({ accessibilityLabel: `Ask AI: set fatigue for ${exercise.name}` })
+        .props.onPress();
+    });
+    expect(openAiChat.mock.calls[0][0]).toContain('Set 2: 50 kg × 9 reps');
     act(() => tree.unmount());
   });
 });
@@ -255,15 +506,23 @@ describe('WorkoutScreen template editor (meal-style builder)', () => {
     });
   }
 
+  function chooseCreateNewTemplate(tree: ReturnType<typeof create>) {
+    const newTemplateButton = tree.root
+      .findAllByType(Button)
+      .find((button) => button.props.children === 'New Template');
+    expect(newTemplateButton).toBeTruthy();
+    act(() => newTemplateButton!.props.onPress());
+
+    const createTemplateOption = tree.root
+      .findAllByType(Button)
+      .find((button) => button.props.children === 'Create New Template');
+    expect(createTemplateOption).toBeTruthy();
+    act(() => createTemplateOption!.props.onPress());
+  }
+
   function openEditor(tree: ReturnType<typeof create>) {
     clearTemplates();
-    const newBtn = tree.root
-      .findAllByType(Button)
-      .find((b) => JSON.stringify(b.props.children).includes('New Template'));
-    expect(newBtn).toBeTruthy();
-    act(() => {
-      newBtn!.props.onPress();
-    });
+    chooseCreateNewTemplate(tree);
     const nameInput = tree.root
       .findAllByType(Input)
       .find((i) => i.props.label === 'Template Name');
@@ -364,10 +623,7 @@ describe('WorkoutScreen template editor (meal-style builder)', () => {
   it('keeps the new-template title after entering a name', () => {
     const tree = mountScreen();
     clearTemplates();
-    const newBtn = tree.root
-      .findAllByType(Button)
-      .find((b) => JSON.stringify(b.props.children).includes('New Template'));
-    act(() => newBtn!.props.onPress());
+    chooseCreateNewTemplate(tree);
     const nameInput = tree.root.findAllByType(Input).find((input) => input.props.label === 'Template Name');
     act(() => nameInput!.props.onChange('Push Day'));
 
@@ -406,12 +662,7 @@ describe('WorkoutScreen template editor (meal-style builder)', () => {
   it('keeps Save disabled until the template has a name', () => {
     const tree = mountScreen();
     clearTemplates();
-    const newBtn = tree.root
-      .findAllByType(Button)
-      .find((b) => JSON.stringify(b.props.children).includes('New Template'));
-    act(() => {
-      newBtn!.props.onPress();
-    });
+    chooseCreateNewTemplate(tree);
     const saveBtn = tree.root
       .findAllByType(Button)
       .find((b) => b.props.children === 'Save');
@@ -424,12 +675,7 @@ describe('WorkoutScreen template editor (meal-style builder)', () => {
   it('opens the template editor as a full-page screen with a back action', () => {
     const tree = mountScreen();
     clearTemplates();
-    const newBtn = tree.root
-      .findAllByType(Button)
-      .find((b) => JSON.stringify(b.props.children).includes('New Template'));
-    act(() => {
-      newBtn!.props.onPress();
-    });
+    chooseCreateNewTemplate(tree);
 
     expect(tree.root.findByProps({ testID: 'template-builder-screen' })).toBeTruthy();
     expect(tree.root.findByProps({ accessibilityLabel: 'Back to templates' })).toBeTruthy();
@@ -444,10 +690,7 @@ describe('WorkoutScreen template editor (meal-style builder)', () => {
   it('shows a discard confirmation when leaving a changed template', () => {
     const tree = mountScreen();
     clearTemplates();
-    const newBtn = tree.root
-      .findAllByType(Button)
-      .find((b) => JSON.stringify(b.props.children).includes('New Template'));
-    act(() => newBtn!.props.onPress());
+    chooseCreateNewTemplate(tree);
     const nameInput = tree.root.findAllByType(Input).find((input) => input.props.label === 'Template Name');
     act(() => nameInput!.props.onChange('Push Day'));
 
@@ -472,11 +715,8 @@ describe('WorkoutScreen template editor (meal-style builder)', () => {
     const visibilityChanges: boolean[] = [];
     const tree = mountScreen(() => {}, (visible) => visibilityChanges.push(visible));
     clearTemplates();
-    const newBtn = tree.root
-      .findAllByType(Button)
-      .find((b) => JSON.stringify(b.props.children).includes('New Template'));
 
-    act(() => newBtn!.props.onPress());
+    chooseCreateNewTemplate(tree);
     expect(visibilityChanges).toEqual([true]);
 
     act(() => tree.root.findByProps({ accessibilityLabel: 'Back to templates' }).props.onPress());
@@ -487,11 +727,8 @@ describe('WorkoutScreen template editor (meal-style builder)', () => {
   it('keeps Save in the fixed template header and the editor scroll safe content', () => {
     const tree = mountScreen();
     clearTemplates();
-    const newBtn = tree.root
-      .findAllByType(Button)
-      .find((b) => JSON.stringify(b.props.children).includes('New Template'));
 
-    act(() => newBtn!.props.onPress());
+    chooseCreateNewTemplate(tree);
 
     const header = tree.root.findByProps({ testID: 'template-builder-header' });
     const fields = tree.root.findByProps({ testID: 'template-builder-fields' });
@@ -544,10 +781,7 @@ describe('WorkoutScreen template editor (meal-style builder)', () => {
   it('places the exercise picker above the full-page template editor', () => {
     const tree = mountScreen();
     clearTemplates();
-    const newBtn = tree.root
-      .findAllByType(Button)
-      .find((b) => JSON.stringify(b.props.children).includes('New Template'));
-    act(() => newBtn!.props.onPress());
+    chooseCreateNewTemplate(tree);
     const emptyExercises = tree.root.findByProps({ testID: 'template-empty-exercises' });
     expect(emptyExercises).toBeTruthy();
     act(() => emptyExercises.props.onPress());
@@ -581,6 +815,41 @@ describe('WorkoutScreen template editor (meal-style builder)', () => {
 });
 
 describe('WorkoutScreen Explore entry', () => {
+  it('offers template, empty-workout, and AI options from New Template', () => {
+    const tree = mountScreen();
+    const newTemplate = tree.root
+      .findAllByType(Button)
+      .find((button) => button.props.children === 'New Template');
+
+    expect(textOf(tree)).not.toContain('Empty Workout');
+    act(() => newTemplate?.props.onPress?.());
+    expect(textOf(tree)).toContain('Create New Template');
+    expect(textOf(tree)).toContain('Start Empty Workout');
+    expect(textOf(tree)).toContain('Create with AI');
+
+    const startEmptyWorkout = tree.root.findAllByType(Button)
+      .find((button) => button.props.children === 'Start Empty Workout');
+    act(() => startEmptyWorkout?.props.onPress?.());
+    expect(localDb.getActiveSession()?.name).toBe('Log Workout');
+    act(() => tree.unmount());
+  });
+
+  it('opens AI chat with a workout-template prompt from the create options', () => {
+    const prompts: string[] = [];
+    const tree = mountScreen(undefined, undefined, undefined, undefined, (prompt) => prompts.push(prompt));
+    const newTemplate = tree.root.findAllByType(Button)
+      .find((button) => button.props.children === 'New Template');
+    act(() => newTemplate?.props.onPress?.());
+
+    const createWithAi = tree.root.findAllByType(Button)
+      .find((button) => button.props.children === 'Create with AI');
+    act(() => createWithAi?.props.onPress?.());
+
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain('create a workout template in REPLOOP');
+    act(() => tree.unmount());
+  });
+
   it('opens Explore from the header button instead of Quick Start', () => {
     let opened = 0;
     const tree = mountScreen(() => { opened += 1; });

@@ -102,6 +102,18 @@ export function expiryForPlan(planId: PremiumPlanId, from: Date = new Date()): s
   return d.toISOString();
 }
 
+/** Start an advance renewal when the current dated plan is still active. */
+export function nextPremiumTermStart(
+  user: Pick<User, 'premiumPlan' | 'premiumExpiresAt'> | null | undefined,
+  from: Date = new Date()
+): Date {
+  const status = premiumStatus(user, from);
+  if (status.state === 'active' && status.planId !== 'lifetime' && status.expiresAt) {
+    return new Date(status.expiresAt);
+  }
+  return from;
+}
+
 // ── Coach membership tiers (client seats) ──────────────────────
 // Free: up to 3 active clients. Standard (4–5 clients): ₹2,000/month or
 // ₹20,000/year. Pro (6+ clients): ₹5,000/month or ₹50,000/year.

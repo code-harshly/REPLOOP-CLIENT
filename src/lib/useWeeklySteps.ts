@@ -45,6 +45,14 @@ const sameDateValues = (days: DaySteps[], steps: DaySteps[]) => {
   }));
 };
 
+export const mergeLiveStepReading = (currentTotal: number, liveSteps: number, previousLiveSteps: number) => {
+  const stepDelta = Math.max(0, liveSteps - previousLiveSteps);
+  return {
+    total: Math.max(currentTotal + stepDelta, currentTotal),
+    previousLiveSteps: liveSteps,
+  };
+};
+
 const maxDateValues = (days: DaySteps[], steps: DaySteps[]) => {
   const values = new Map(steps.map((day) => [day.date, day.steps]));
   return days.map((day) => ({
@@ -86,6 +94,7 @@ function useWeeklyStepsState(): WeeklyStepsValue {
   const [stepGoal, setStepGoalState] = useState(cachedGoal ?? STEP_GOAL);
   const weekRef = useRef(weeklySteps);
   const liveBaseRef = useRef(weeklySteps[6]?.steps ?? 0);
+  const lastLiveStepCountRef = useRef(0);
   const persistTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const healthAccessRef = useRef(false);
   const refreshTotalsRef = useRef<() => Promise<void>>(async () => {});
@@ -185,6 +194,7 @@ function useWeeklyStepsState(): WeeklyStepsValue {
 
     const startPedometer = () => {
       if (!mounted || !sensorAvailable || !pedometer || subscription) return;
+      lastLiveStepCountRef.current = 0;
       liveBaseRef.current = weekRef.current[6]?.steps ?? 0;
       try {
         subscription = pedometer.watchStepCount((result) => {
@@ -196,10 +206,18 @@ function useWeeklyStepsState(): WeeklyStepsValue {
             updateWeek(newWeek);
             liveBaseRef.current = newWeek[6].steps;
           }
-          const total = liveBaseRef.current + (result.steps ?? 0);
-          const next = weekRef.current.map((day, index) =>
-            index === weekRef.current.length - 1
-              ? { ...day, steps: Math.max(day.steps, total) }
+
+          const nextReading = mergeLiveStepReading(
+            liveBaseRef.current,
+            Number.isFinite(result.steps) ? result.steps : 0,
+            lastLiveStepCountRef.current,
+          );
+          lastLiveStepCountRef.current = nextReading.previousLiveSteps;
+          liveBaseRef.current = nextReading.total;
+
+          const next = currentWeek.map((day, index) =>
+            index === currentWeek.length - 1
+              ? { ...day, steps: Math.max(day.steps, nextReading.total) }
               : day
           );
           updateWeek(next);

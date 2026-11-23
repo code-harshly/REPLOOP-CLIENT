@@ -191,7 +191,7 @@ describe('OnboardingFlow leaderboard setup', () => {
     });
     const payload = mockSubmit.mock.calls[0][0];
     expect(payload).toMatchObject({
-      leaderboardCohort: 'home',
+      leaderboardCohort: 'gym',
       leaderboardGymId: null,
       leaderboardOptIn: false,
     });
@@ -206,7 +206,7 @@ describe('OnboardingFlow leaderboard setup', () => {
     });
     await pressByTextAsync(tree.root, 'Complete setup');
     expect(mockSubmit.mock.calls[0][0].leaderboardOptIn).toBe(true);
-    expect(mockSubmit.mock.calls[0][0].leaderboardCohort).toBe('home');
+    expect(mockSubmit.mock.calls[0][0].leaderboardCohort).toBe('gym');
   });
 
   it('review screen summarizes level, goal, activity and targets', async () => {

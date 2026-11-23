@@ -28,6 +28,9 @@ import {
   Trash2,
   Trophy,
 } from 'lucide-react-native';
+import { getActiveWorkoutDiagnostics, type WorkoutDiagnostic } from './workoutDiagnostics';
+import { WorkoutDiagnosticCard } from './WorkoutDiagnosticCard';
+import { useWorkoutDiagnosticCooldowns } from './useWorkoutDiagnosticCooldowns';
 
 interface ActiveWorkoutViewProps {
   session: WorkoutSession;
@@ -38,6 +41,7 @@ interface ActiveWorkoutViewProps {
   onDiscardSession: () => void;
   onMinimize: () => void;
   elapsedSeconds: number;
+  onAskAiAboutExercise?: (prompt: string) => void;
 }
 
 const SET_TYPE_OPTIONS: { value: SetType; label: string }[] = [
@@ -123,6 +127,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
   onFinishSession,
   onDiscardSession,
   elapsedSeconds,
+  onAskAiAboutExercise,
 }) => {
   const { tokens } = useTheme();
 
@@ -130,6 +135,8 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
   const user = localDb.getUser();
   const [weightUnit, setWeightUnit] = useState<'kg' | 'lb'>(user?.unitPrefs?.weight || 'kg');
   const [weightDrafts, setWeightDrafts] = useState<Record<string, string>>({});
+  const autoFilledWeightSetIds = React.useRef(new Set<string>());
+  const { isCoolingDown, suppress } = useWorkoutDiagnosticCooldowns(session.userId);
 
   // Exercise notes state: { [exerciseId]: string }
   const [exerciseNotes, setExerciseNotes] = useState<Record<string, string>>(() => {
@@ -189,6 +196,24 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
     });
     return ids;
   }, [session, templates, currentSets]);
+
+  const activeDiagnostics = useMemo(() => {
+    const diagnostics = new Map<string, WorkoutDiagnostic[]>();
+    activeExerciseIds.forEach((exerciseId) => {
+      const exercise = EXERCISE_LIBRARY.find((item) => item.id === exerciseId);
+      if (!exercise) return;
+      const exerciseDiagnostics = getActiveWorkoutDiagnostics(
+        exerciseId,
+        exercise.name,
+        session.id,
+        allSessions,
+        allSets,
+        weightUnit,
+      );
+      if (exerciseDiagnostics.length > 0) diagnostics.set(exerciseId, exerciseDiagnostics);
+    });
+    return diagnostics;
+  }, [activeExerciseIds, session.id, allSessions, allSets, weightUnit]);
 
   const handleConfirmFinish = () => {
     onFinishSession();
@@ -315,7 +340,7 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
   };
 
   const handleUpdateSet = (setId: string, updates: Partial<LoggedSet>) => {
-    const existing = currentSets.find((s) => s.id === setId);
+    const existing = localDb.getSets(session.id).find((s) => s.id === setId);
     if (!existing) return;
     const updatedAt = new Date().toISOString();
     const updated: LoggedSet = {
@@ -330,8 +355,22 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
     }
     localDb.upsertSet(updated);
     if (updates.weightKg != null) {
-      carryWeightToFollowingSets(currentSets, setId, updates.weightKg, updatedAt)
-        .forEach((set) => localDb.upsertSet(set));
+      autoFilledWeightSetIds.current.delete(setId);
+      const propagatedSets = carryWeightToFollowingSets(
+        localDb.getSets(session.id),
+        setId,
+        updates.weightKg,
+        updatedAt,
+        autoFilledWeightSetIds.current,
+      );
+      propagatedSets.forEach((set) => {
+        localDb.upsertSet(set);
+        if (set.weightKg === 0) {
+          autoFilledWeightSetIds.current.delete(set.id);
+        } else {
+          autoFilledWeightSetIds.current.add(set.id);
+        }
+      });
     }
   };
 
@@ -553,6 +592,13 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
               ? templates.find((t) => t.id === session.templateId)
               : undefined;
             const prescription = sourceTemplate?.exercises.find((te) => te.exerciseId === exId);
+            const exerciseDiagnostics = activeDiagnostics.get(exId) ?? [];
+            const diagnostic = exerciseDiagnostics.find(
+              (item) => !isCoolingDown(item.type, item.cooldownScopeId),
+            );
+            const suppressExerciseDiagnostics = () => {
+              exerciseDiagnostics.forEach((item) => suppress(item.type, item.cooldownScopeId));
+            };
 
             return (
               <View key={exId} style={[styles.exerciseCard, { backgroundColor: tokens.surface, borderColor: tokens.border }]}>
@@ -741,11 +787,24 @@ export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
                 {/* Add Set Button */}
                 <Pressable
                   onPress={() => handleAddSet(exId)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Add Set for ${exercise.name}`}
                   style={[styles.addSetRow, { backgroundColor: tokens.surfaceElevated, borderColor: ACTION_BLUE }]}
                 >
                   <Plus size={16} color={ACTION_BLUE} />
                   <Text style={[styles.addSetText, { color: ACTION_BLUE }]}>Add Set</Text>
                 </Pressable>
+                {diagnostic ? (
+                  <WorkoutDiagnosticCard
+                    diagnostic={diagnostic}
+                    accessibilityPrefix={exercise.name}
+                    onDismiss={suppressExerciseDiagnostics}
+                    onFix={() => {
+                      suppressExerciseDiagnostics();
+                      onAskAiAboutExercise?.(diagnostic.prompt);
+                    }}
+                  />
+                ) : null}
               </View>
             );
           })
@@ -1015,7 +1074,7 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     padding: 16,
-    paddingBottom: 100,
+    paddingBottom: 120,
   },
   emptyCard: {
     padding: 32,

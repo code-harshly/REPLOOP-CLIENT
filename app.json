@@ -38,6 +38,24 @@
         }
       ],
       [
+        "expo-camera",
+        {
+          "cameraPermission": "REPLOOP uses the camera to create a branded post-workout selfie.",
+          "microphonePermission": false,
+          "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "REPLOOP needs photo access to save your post-workout selfie.",
+          "savePhotosPermission": "REPLOOP saves your branded post-workout selfie to your gallery.",
+          "granularPermissions": [
+            "photo"
+          ]
+        }
+      ],
+      [
         "expo-sensors",
         {
           "motionPermission": "Allow REPLOOP to count your steps and track daily activity."
@@ -90,7 +108,8 @@
       ],
       "expo-web-browser",
       "expo-sharing",
-      "expo-image"
+      "expo-image",
+      "expo-audio"
     ],
     "experiments": {
       "typedRoutes": true

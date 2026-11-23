@@ -1,6 +1,7 @@
 import React, { useState, useRef, useMemo, useEffect, useCallback } from 'react';
-import { Alert, AppState, View, Text, ScrollView, Pressable, TextInput, Dimensions, RefreshControl, Animated, type ScrollViewInstance } from 'react-native';
+import { Alert, AppState, View, Text, ScrollView, Pressable, TextInput, Dimensions, RefreshControl, Animated, StatusBar, type ScrollViewInstance } from 'react-native';
 import { Image as ExpoImage } from 'expo-image';
+import { LinearGradient } from 'expo-linear-gradient';
 import { localDb, generateId } from '../../db/localDb';
 import { toLocalDateKey } from '../../lib/dates';
 import { syncEngine } from '../../sync/syncEngine';
@@ -622,7 +623,7 @@ const CoachCard: React.FC<{
               onPress={onConnect}
               disabled={busy}
               className="flex-1 py-2 rounded-xl flex-row items-center justify-center"
-              style={{ backgroundColor: '#00B4D8', opacity: busy ? 0.6 : 1 }}
+              style={{ backgroundColor: '#22C55E', opacity: busy ? 0.6 : 1 }}
             >
               <UserPlus size={12} color="#000000" />
               <Text className="text-[10px] font-bold ml-1" style={{ color: '#000000' }}>
@@ -753,10 +754,10 @@ const MyCoachSection: React.FC<{
                 <Pressable
                   onPress={() => onOpenChat(entry.coach.id, entry.coach.name)}
                   className="flex-1 py-2 rounded-xl flex-row items-center justify-center"
-                  style={{ backgroundColor: tokens.accent }}
+                  style={{ backgroundColor: tokens.success }}
                 >
-                  <MessageCircle size={14} color={tokens.onAccent} />
-                  <Text className="text-xs font-bold ml-1" style={{ color: tokens.onAccent }}>
+                  <MessageCircle size={14} color="#091317" />
+                  <Text className="text-xs font-bold ml-1" style={{ color: '#091317' }}>
                     Chat
                   </Text>
                   {hasUnread ? (
@@ -906,7 +907,7 @@ const CoachDetailModal: React.FC<{
               <Pressable
                 onPress={onMessage}
                 className="py-3 rounded-xl border flex-row items-center justify-center mb-3"
-                style={{ backgroundColor: '#00B4D8', borderColor: '#00B4D8' }}
+                style={{ backgroundColor: '#22C55E', borderColor: '#22C55E' }}
               >
                 <MessageCircle size={16} color="#000000" />
                 <Text className="ml-2 font-bold text-xs" style={{ color: '#000000' }}>Message</Text>
@@ -918,7 +919,7 @@ const CoachDetailModal: React.FC<{
                   onPress={onConnect}
                   disabled={busy}
                   className="flex-1 py-3 rounded-xl flex-row items-center justify-center"
-                  style={{ backgroundColor: '#00B4D8', opacity: busy ? 0.6 : 1 }}
+                  style={{ backgroundColor: '#22C55E', opacity: busy ? 0.6 : 1 }}
                 >
                   <UserPlus size={16} color="#000000" />
                   <Text className="ml-2 font-bold text-xs" style={{ color: '#000000' }}>Connect</Text>
@@ -1062,7 +1063,7 @@ const ConnectSheet: React.FC<{
           onPress={handleSend}
           disabled={busy}
           className="py-3 rounded-xl flex-row items-center justify-center"
-          style={{ backgroundColor: '#00B4D8', opacity: busy ? 0.6 : 1 }}
+          style={{ backgroundColor: '#22C55E', opacity: busy ? 0.6 : 1 }}
         >
           <Text className="font-bold text-xs" style={{ color: '#000000' }}>
             {busy ? 'Sending…' : 'Send Request'}
@@ -1407,7 +1408,7 @@ const TypingDots: React.FC<{ color: string }> = ({ color }) => {
   );
 };
 
-const useAiChat = () => {
+const useAiChat = (initialPrompt?: string) => {
   const [chatStore, setChatStore] = useState<AiChatStore>(() => {
     const conversation = createAiConversation();
     return {
@@ -1416,7 +1417,7 @@ const useAiChat = () => {
       activeChatDay: aiChatDay(),
     };
   });
-  const [input, setInput] = useState('');
+  const [input, setInput] = useState(initialPrompt ?? '');
   const [isLoading, setIsLoading] = useState(false);
   const [isStreamingReply, setIsStreamingReply] = useState(false);
   const [liveAssistantReply, setLiveAssistantReply] = useState<{
@@ -1829,7 +1830,10 @@ const AiChatThread: React.FC<ReturnType<typeof useAiChat> & {
   showChatActions = true,
   chatVisible = true,
 }) => {
-  const { tokens } = useTheme();
+  const { tokens, resolvedMode } = useTheme();
+  const aiSurface = resolvedMode === 'dark' ? 'rgba(6, 20, 25, 0.94)' : '#F8FAFC';
+  const composerSurface = resolvedMode === 'dark' ? aiSurface : '#F4F6F8';
+  const aiBorder = 'rgba(0, 180, 216, 0.22)';
   const scrollRef = useRef<ScrollViewInstance>(null);
   const scrollToEnd = (animated = true) => scrollRef.current?.scrollToEnd({ animated });
 
@@ -1938,9 +1942,9 @@ const AiChatThread: React.FC<ReturnType<typeof useAiChat> & {
                   paddingVertical: 10,
                   borderRadius: 18,
                   borderTopLeftRadius: 6,
-                  backgroundColor: tokens.surfaceElevated,
+                  backgroundColor: aiSurface,
                   borderWidth: 1,
-                  borderColor: tokens.border,
+                  borderColor: aiBorder,
                 }}
               >
                 <AiReplyBody content={m.content} color={tokens.textPrimary} />
@@ -1965,7 +1969,7 @@ const AiChatThread: React.FC<ReturnType<typeof useAiChat> & {
               contentFit="contain"
               accessibilityLabel="REPLOOP AI avatar"
             />
-            <View style={{ paddingHorizontal: 14, paddingVertical: 12, borderRadius: 18, borderTopLeftRadius: 6, backgroundColor: tokens.surfaceElevated, borderWidth: 1, borderColor: tokens.border }}>
+            <View style={{ paddingHorizontal: 14, paddingVertical: 12, borderRadius: 18, borderTopLeftRadius: 6, backgroundColor: aiSurface, borderWidth: 1, borderColor: aiBorder }}>
               <TypingDots color={tokens.textSecondary} />
             </View>
           </View>
@@ -1980,8 +1984,8 @@ const AiChatThread: React.FC<ReturnType<typeof useAiChat> & {
             alignItems: 'flex-end',
             borderRadius: 22,
             borderWidth: 1,
-            borderColor: tokens.border,
-            backgroundColor: tokens.surfaceElevated,
+            borderColor: aiBorder,
+            backgroundColor: composerSurface,
             paddingLeft: 14,
             paddingRight: 6,
             paddingVertical: 6,
@@ -2000,7 +2004,7 @@ const AiChatThread: React.FC<ReturnType<typeof useAiChat> & {
           <Pressable
             onPress={handleSend}
             disabled={!input.trim() || isLoading}
-            style={{ width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: '#000000', opacity: !input.trim() || isLoading ? 0.45 : 1 }}
+            style={{ width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: resolvedMode === 'dark' ? '#000000' : '#E5F8FC', opacity: !input.trim() || isLoading ? 0.45 : 1 }}
           >
             <ExpoImage
               source={require('../../../assets/splash.png')}
@@ -2058,14 +2062,46 @@ const ChatBody: React.FC<{
 
 export const AiChatScreen: React.FC<{
   onBack: () => void;
-}> = ({ onBack }) => {
-  const { tokens } = useTheme();
+  initialPrompt?: string;
+}> = ({ onBack, initialPrompt }) => {
+  const { tokens, resolvedMode } = useTheme();
+  const headerControlSurface = resolvedMode === 'light' ? '#F8FAFC' : tokens.surfaceElevated;
+  const headerControlBorder = resolvedMode === 'light' ? '#E7EDF2' : tokens.border;
   const insets = useSafeAreaInsets();
-  const chat = useAiChat();
+  const chat = useAiChat(initialPrompt);
   const [showPremium, setShowPremium] = useState(false);
 
   return (
     <View style={{ flex: 1, backgroundColor: tokens.bg }}>
+      <StatusBar
+        barStyle={resolvedMode === 'dark' ? 'light-content' : 'dark-content'}
+      />
+      <LinearGradient
+        pointerEvents="none"
+        colors={resolvedMode === 'dark'
+          ? [
+              'rgba(0, 180, 216, 0.13)',
+              'rgba(0, 180, 216, 0.08)',
+              'rgba(0, 180, 216, 0.025)',
+              'rgba(0, 0, 0, 0)',
+            ]
+          : [
+              'rgba(0, 180, 216, 0.1)',
+              'rgba(0, 180, 216, 0.06)',
+              'rgba(0, 180, 216, 0.02)',
+              'rgba(255, 255, 255, 0)',
+            ]}
+        locations={[0, 0.3, 0.68, 1]}
+        start={{ x: 0.5, y: 0 }}
+        end={{ x: 0.5, y: 1 }}
+        style={{
+          position: 'absolute',
+          top: 0,
+          left: 0,
+          right: 0,
+          height: '58%',
+        }}
+      />
       {/* Header */}
       <View
         testID="ai-chat-header"
@@ -2076,8 +2112,8 @@ export const AiChatScreen: React.FC<{
           // Parent SafeAreaView already applies the notch inset — no extra top padding here.
           paddingTop: 4,
           paddingBottom: 10,
-          borderBottomWidth: 1,
-          borderBottomColor: tokens.border,
+          borderBottomWidth: resolvedMode === 'light' ? 0.5 : 1,
+          borderBottomColor: resolvedMode === 'light' ? 'rgba(10,10,10,0.05)' : tokens.border,
           gap: 8,
         }}
       >
@@ -2090,9 +2126,9 @@ export const AiChatScreen: React.FC<{
             borderRadius: 20,
             alignItems: 'center',
             justifyContent: 'center',
-            backgroundColor: tokens.surfaceElevated,
+            backgroundColor: headerControlSurface,
             borderWidth: 1,
-            borderColor: tokens.border,
+            borderColor: headerControlBorder,
           }}
         >
           <ChevronLeft size={20} color={tokens.textPrimary} />
@@ -2136,8 +2172,8 @@ export const AiChatScreen: React.FC<{
             borderRadius: 19,
             paddingHorizontal: 9,
             borderWidth: 1,
-            borderColor: tokens.border,
-            backgroundColor: tokens.surfaceElevated,
+            borderColor: headerControlBorder,
+            backgroundColor: headerControlSurface,
             opacity: chat.isLoading ? 0.5 : 1,
           }}
         >
@@ -2163,8 +2199,8 @@ export const AiChatScreen: React.FC<{
             borderRadius: 19,
             paddingHorizontal: 9,
             borderWidth: 1,
-            borderColor: tokens.border,
-            backgroundColor: tokens.surfaceElevated,
+            borderColor: headerControlBorder,
+            backgroundColor: headerControlSurface,
             opacity: chat.isLoading ? 0.5 : 1,
           }}
         >

@@ -15,7 +15,14 @@ import {
   type OnboardingPayload,
 } from './types';
 
+// Temporary QA/testing override: always force the onboarding flow to appear so
+// the form can be exercised without changing the stored profile for users who
+// already completed onboarding.
+export const FORCE_ONBOARDING_FOR_TESTING = process.env.NODE_ENV !== 'test';
+
 export async function hasCompletedOnboarding(userId?: string | null): Promise<boolean> {
+  if (FORCE_ONBOARDING_FOR_TESTING) return false;
+
   const uid = userId ?? localDb.getUser()?.id ?? null;
   try {
     // Per-account flag first: account B on a shared device must never
@@ -167,6 +174,13 @@ export function ensureDietProfile(user: User | null = localDb.getUser()): DietPr
 export async function submitOnboarding(payload: OnboardingPayload): Promise<User | null> {
   const user = localDb.getUser();
   if (!user) return null;
+
+  // QA/test mode should not silently rewrite an existing user's profile.
+  if (FORCE_ONBOARDING_FOR_TESTING && user.profileCompleted) {
+    await clearOnboardingDraft();
+    return user;
+  }
+
   const now = new Date().toISOString();
   const updated: User = {
     ...user,

@@ -5,6 +5,7 @@ import {
   countBillableTemplates,
   expiryForPlan,
   isPremiumUser,
+  nextPremiumTermStart,
   premiumStatus,
   type PremiumPlanId,
 } from './premium';
@@ -100,6 +101,30 @@ describe('canCreateTemplate', () => {
 describe('expiryForPlan', () => {
   it('returns null for lifetime', () => {
     expect(expiryForPlan('lifetime')).toBeNull();
+  });
+
+  describe('nextPremiumTermStart', () => {
+    const now = new Date('2026-09-30T00:00:00.000Z');
+
+    it('starts an advance renewal at the current plan expiry', () => {
+      expect(
+        nextPremiumTermStart(
+          user({ premiumPlan: 'monthly', premiumExpiresAt: '2026-10-23T12:00:00.000Z' }),
+          now
+        )
+      ).toEqual(new Date('2026-10-23T12:00:00.000Z'));
+    });
+
+    it('starts now for expired, free, or lifetime plans', () => {
+      expect(
+        nextPremiumTermStart(
+          user({ premiumPlan: 'monthly', premiumExpiresAt: '2026-09-01T00:00:00.000Z' }),
+          now
+        )
+      ).toEqual(now);
+      expect(nextPremiumTermStart(user(), now)).toEqual(now);
+      expect(nextPremiumTermStart(user({ premiumPlan: 'lifetime' }), now)).toEqual(now);
+    });
   });
 
   it('adds a month / year from the start date', () => {

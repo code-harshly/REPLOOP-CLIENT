@@ -42,6 +42,8 @@ interface CardProps {
   errors: ValidationErrors;
   isActive: boolean;
   showValidationAlert?: boolean;
+  accentColor?: string;
+  controlColor?: string;
   onChange: (patch: Partial<OnboardingProfile>) => void;
 }
 
@@ -55,7 +57,13 @@ const FONT_SANS = Platform.select({
   default: undefined,
 });
 
-export function HeightCard({ profile, errors, isActive, onChange }: CardProps) {
+export function HeightCard({
+  profile,
+  errors,
+  isActive,
+  controlColor = '#90E0EF',
+  onChange,
+}: CardProps) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
 
@@ -111,7 +119,7 @@ export function HeightCard({ profile, errors, isActive, onChange }: CardProps) {
           }}
           style={({ pressed }) => [
             styles.stepperBtn,
-            isActive ? styles.stepperBtnActive : styles.stepperBtnInactive,
+            isActive ? { backgroundColor: controlColor } : styles.stepperBtnInactive,
             (!isActive || profile.heightCm <= HEIGHT_BOUNDS_CM.min) &&
               styles.disabledOpacity,
             pressed && isActive && styles.pressedScale,
@@ -163,7 +171,7 @@ export function HeightCard({ profile, errors, isActive, onChange }: CardProps) {
           }}
           style={({ pressed }) => [
             styles.stepperBtn,
-            isActive ? styles.stepperBtnActive : styles.stepperBtnInactive,
+            isActive ? { backgroundColor: controlColor } : styles.stepperBtnInactive,
             (!isActive || profile.heightCm >= HEIGHT_BOUNDS_CM.max) &&
               styles.disabledOpacity,
             pressed && isActive && styles.pressedScale,
@@ -190,6 +198,7 @@ export function HeightCard({ profile, errors, isActive, onChange }: CardProps) {
               }
               offLabel="cm"
               onLabel="ft"
+              accentColor={controlColor}
               ariaLabel="Toggle height unit between centimeters and feet"
             />
           ) : (
@@ -219,7 +228,10 @@ export function HeightCard({ profile, errors, isActive, onChange }: CardProps) {
         <View
           style={[
             styles.optInCheckbox,
-            profile.leaderboardOptIn && styles.optInCheckboxChecked,
+            profile.leaderboardOptIn && {
+              backgroundColor: controlColor,
+              borderColor: controlColor,
+            },
           ]}
         >
           {profile.leaderboardOptIn ? (
@@ -235,7 +247,13 @@ export function HeightCard({ profile, errors, isActive, onChange }: CardProps) {
   );
 }
 
-export function WeightCard({ profile, errors, isActive, onChange }: CardProps) {
+export function WeightCard({
+  profile,
+  errors,
+  isActive,
+  controlColor = '#90E0EF',
+  onChange,
+}: CardProps) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
 
@@ -300,7 +318,7 @@ export function WeightCard({ profile, errors, isActive, onChange }: CardProps) {
           }}
           style={({ pressed }) => [
             styles.stepperBtn,
-            isActive ? styles.stepperBtnActive : styles.stepperBtnInactive,
+            isActive ? { backgroundColor: controlColor } : styles.stepperBtnInactive,
             (!isActive || profile.weightKg <= WEIGHT_BOUNDS_KG.min) &&
               styles.disabledOpacity,
             pressed && isActive && styles.pressedScale,
@@ -352,7 +370,7 @@ export function WeightCard({ profile, errors, isActive, onChange }: CardProps) {
           }}
           style={({ pressed }) => [
             styles.stepperBtn,
-            isActive ? styles.stepperBtnActive : styles.stepperBtnInactive,
+            isActive ? { backgroundColor: controlColor } : styles.stepperBtnInactive,
             (!isActive || profile.weightKg >= WEIGHT_BOUNDS_KG.max) &&
               styles.disabledOpacity,
             pressed && isActive && styles.pressedScale,
@@ -379,6 +397,7 @@ export function WeightCard({ profile, errors, isActive, onChange }: CardProps) {
               }
               offLabel="kg"
               onLabel="lbs"
+              accentColor={controlColor}
               ariaLabel="Toggle weight unit between kilograms and pounds"
             />
           ) : (
@@ -395,7 +414,13 @@ export function WeightCard({ profile, errors, isActive, onChange }: CardProps) {
   );
 }
 
-export function ActivityCard({ profile, isActive, onChange }: CardProps) {
+export function ActivityCard({
+  profile,
+  isActive,
+  accentColor = '#00B4D8',
+  controlColor = '#90E0EF',
+  onChange,
+}: CardProps) {
   const currentIndex = ACTIVITY_OPTIONS.findIndex(
     (item) => item.id === profile.activityLevel
   );
@@ -433,7 +458,7 @@ export function ActivityCard({ profile, isActive, onChange }: CardProps) {
           accessibilityState={{ disabled: !isActive || currentIndex <= 0 }}
           style={({ pressed }) => [
             styles.compactStepperBtn,
-            isActive ? styles.stepperBtnActive : styles.stepperBtnInactive,
+            isActive ? { backgroundColor: controlColor } : styles.stepperBtnInactive,
             (!isActive || currentIndex <= 0) && styles.disabledOpacity,
             pressed && isActive && styles.pressedScale,
           ]}
@@ -460,7 +485,7 @@ export function ActivityCard({ profile, isActive, onChange }: CardProps) {
           }}
           style={({ pressed }) => [
             styles.compactStepperBtn,
-            isActive ? styles.stepperBtnActive : styles.stepperBtnInactive,
+            isActive ? { backgroundColor: controlColor } : styles.stepperBtnInactive,
             (!isActive || currentIndex >= ACTIVITY_OPTIONS.length - 1) &&
               styles.disabledOpacity,
             pressed && isActive && styles.pressedScale,
@@ -488,7 +513,7 @@ export function ActivityCard({ profile, isActive, onChange }: CardProps) {
               style={[
                 styles.activityChipBtn,
                 selected
-                  ? styles.chipSelected
+                  ? [styles.chipSelected, { borderColor: accentColor }]
                   : isActive
                     ? styles.chipUnselected
                     : styles.chipInactiveCard,
@@ -498,7 +523,7 @@ export function ActivityCard({ profile, isActive, onChange }: CardProps) {
                 style={[
                   styles.chipLabel,
                   selected
-                    ? styles.chipLabelSelected
+                    ? [styles.chipLabelSelected, { color: controlColor }]
                     : isActive
                       ? styles.chipLabelUnselected
                       : styles.chipLabelInactiveCard,
@@ -518,6 +543,8 @@ export function TargetGoalCard({
   profile,
   errors,
   isActive,
+  accentColor = '#00B4D8',
+  controlColor = '#90E0EF',
   onChange,
 }: CardProps) {
   const effectiveTargetKg =
@@ -614,7 +641,7 @@ export function TargetGoalCard({
                 style={[
                   styles.goalOptionBtn,
                   selected
-                    ? styles.chipSelected
+                    ? [styles.chipSelected, { borderColor: accentColor }]
                     : isActive
                       ? styles.chipUnselected
                       : styles.chipInactiveCard,
@@ -624,7 +651,7 @@ export function TargetGoalCard({
                   style={[
                     styles.chipLabel,
                     selected
-                      ? styles.chipLabelSelected
+                      ? [styles.chipLabelSelected, { color: controlColor }]
                       : isActive
                         ? styles.chipLabelUnselected
                         : styles.chipLabelInactiveCard,
@@ -656,7 +683,7 @@ export function TargetGoalCard({
           }}
           style={({ pressed }) => [
             styles.compactStepperBtn,
-            isActive ? styles.stepperBtnActive : styles.stepperBtnInactive,
+            isActive ? { backgroundColor: controlColor } : styles.stepperBtnInactive,
             (!isActive ||
               isMaintain ||
               profile.targetWeightKg <= MIN_TARGET_WEIGHT_KG) &&
@@ -693,7 +720,7 @@ export function TargetGoalCard({
           }}
           style={({ pressed }) => [
             styles.compactStepperBtn,
-            isActive ? styles.stepperBtnActive : styles.stepperBtnInactive,
+            isActive ? { backgroundColor: controlColor } : styles.stepperBtnInactive,
             (!isActive ||
               isMaintain ||
               profile.targetWeightKg >= WEIGHT_BOUNDS_KG.max) &&
@@ -739,7 +766,7 @@ export function TargetGoalCard({
                     style={[
                       styles.paceOptionBtn,
                       selected
-                        ? styles.chipSelected
+                        ? [styles.chipSelected, { borderColor: accentColor }]
                         : isActive
                           ? styles.chipUnselected
                           : styles.chipInactiveCard,
@@ -749,7 +776,7 @@ export function TargetGoalCard({
                       style={[
                         styles.chipLabel,
                         selected
-                          ? styles.chipLabelSelected
+                          ? [styles.chipLabelSelected, { color: controlColor }]
                           : isActive
                             ? styles.chipLabelUnselected
                             : styles.chipLabelInactiveCard,
@@ -786,6 +813,7 @@ export function TargetGoalCard({
               <SquircleToggle
                 mode="binary"
                 checked={profile.autoAdjustCalories}
+                accentColor={controlColor}
                 onToggle={() =>
                   onChange({
                     autoAdjustCalories: !profile.autoAdjustCalories,
@@ -813,6 +841,8 @@ export function LeaderboardCard({
   errors,
   isActive,
   showValidationAlert = false,
+  accentColor = '#00B4D8',
+  controlColor = '#90E0EF',
   onChange,
 }: CardProps) {
   const [searchQuery, setSearchQuery] = useState(profile.gymName);
@@ -941,7 +971,6 @@ export function LeaderboardCard({
         >
           {(
             [
-              { id: 'home', label: 'Home' },
               { id: 'gym', label: 'Gym' },
             ] as const
           ).map((mode) => {
@@ -957,7 +986,7 @@ export function LeaderboardCard({
                 style={[
                   styles.modeOptionBtn,
                   selected
-                    ? styles.chipSelected
+                    ? [styles.chipSelected, { borderColor: accentColor }]
                     : isActive
                       ? styles.chipUnselected
                       : styles.chipInactiveCard,
@@ -967,7 +996,7 @@ export function LeaderboardCard({
                   style={[
                     styles.modeOptionLabel,
                     selected
-                      ? styles.chipLabelSelected
+                      ? [styles.chipLabelSelected, { color: controlColor }]
                       : isActive
                         ? styles.chipLabelUnselected
                         : styles.chipLabelInactiveCard,
@@ -991,7 +1020,7 @@ export function LeaderboardCard({
             ]}
           >
             <SearchIcon
-              color={isActive ? 'rgba(9,19,23,0.72)' : 'rgba(255,255,255,0.55)'}
+              color={isActive ? accentColor : 'rgba(255,255,255,0.55)'}
               size={14}
             />
             <TextInput
@@ -1052,7 +1081,7 @@ export function LeaderboardCard({
                   style={[
                     styles.gymRowBtn,
                     selected
-                      ? styles.chipSelected
+                      ? [styles.chipSelected, { borderColor: accentColor }]
                       : isActive
                         ? styles.chipUnselected
                         : styles.chipInactiveCard,
@@ -1064,7 +1093,7 @@ export function LeaderboardCard({
                       style={[
                         styles.gymRowName,
                         selected
-                          ? styles.chipLabelSelected
+                          ? [styles.chipLabelSelected, { color: controlColor }]
                           : isActive
                             ? styles.chipLabelUnselected
                             : styles.chipLabelInactiveCard,
@@ -1077,7 +1106,7 @@ export function LeaderboardCard({
                       style={[
                         styles.gymRowMeta,
                         selected
-                          ? styles.gymRowMetaSelected
+                          ? [styles.gymRowMetaSelected, { color: controlColor }]
                           : isActive
                             ? styles.gymRowMetaActive
                             : styles.gymRowMetaInactive,
@@ -1086,12 +1115,12 @@ export function LeaderboardCard({
                       {gym.city}
                     </Text>
                   </View>
-                  {selected ? <CheckIcon color="#00B4D8" size={12} /> : null}
+                  {selected ? <CheckIcon color={controlColor} size={12} /> : null}
                 </Pressable>
               );
             })}
             {isSearching ? (
-              <ActivityIndicator color={isActive ? '#00B4D8' : '#FFFFFF'} />
+              <ActivityIndicator color={isActive ? accentColor : '#FFFFFF'} />
             ) : null}
           </ScrollView>
 
@@ -1120,6 +1149,7 @@ export function LeaderboardCard({
                 accessibilityLabel={`Add ${trimmedQuery} in ${cityQuery}`}
                 style={[
                   styles.createGymButton,
+                  { backgroundColor: controlColor },
                   (isCreating || cityQuery.trim().length < 2) &&
                     styles.disabledCreateGymButton,
                 ]}
@@ -1153,38 +1183,7 @@ export function LeaderboardCard({
             </Text>
           )}
         </View>
-      ) : (
-        <View style={styles.homeLeagueWrap}>
-          <View
-            style={[
-              styles.homeLeagueBox,
-              isActive ? styles.homeBoxActive : styles.chipInactiveCard,
-            ]}
-          >
-            <Text
-              style={[
-                styles.homeLeagueTitle,
-                isActive ? styles.chipLabelUnselected : styles.chipLabelInactiveCard,
-              ]}
-            >
-              Home Training League
-            </Text>
-            <Text
-              style={[
-                styles.homeLeagueBody,
-                isActive ? styles.homeBodyActive : styles.chipLabelInactiveCard,
-              ]}
-            >
-              Compete on daily streaks, bodyweight targets, and consistency from
-              home.
-            </Text>
-          </View>
-
-          <Text style={[styles.leaderboardFootHint, { color: mutedColor }]}>
-            Switch to Gym to search local gym boards
-          </Text>
-        </View>
-      )}
+      ) : null}
     </View>
   );
 }

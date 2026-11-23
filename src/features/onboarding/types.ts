@@ -25,7 +25,7 @@ export interface OnboardingPayload {
   activityLevel: ActivityLevel;
   /** Resolved from signup dob, not asked again */
   age: number;
-  leaderboardCohort: 'gym' | 'home';
+  leaderboardCohort: 'gym';
   leaderboardGymId: string | null;
   leaderboardGymName?: string;
   leaderboardGymCity?: string;

@@ -12,9 +12,10 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import { DARK_THEME } from '../../theme/tokens';
+import { useTheme } from '../../theme/tokens';
 import { LockedInSummary } from './components/LockedInSummary';
 import { LockInSlider } from './components/LockInSlider';
+import { ONBOARDING_CARD_PALETTES } from './components/cardPalette';
 import {
   ActivityCard,
   HeightCard,
@@ -51,7 +52,13 @@ export function OnboardingDemo({
   onSave,
 }: OnboardingDemoProps) {
   const { width } = useWindowDimensions();
+  const { tokens, resolvedMode } = useTheme();
+  const isDark = resolvedMode === 'dark';
   const isDesktop = width >= 1024;
+  const blueprintSurface = isDark ? '#151A1E' : '#F8FAFC';
+  const blueprintBorder = isDark ? 'rgba(255,255,255,0.1)' : '#E5E7EB';
+  const blueprintRowDivider = isDark ? 'rgba(255,255,255,0.08)' : '#E5E7EB';
+  const cyanTextColor = isDark ? '#00B4D8' : '#007A93';
 
   const [profile, setProfile] = useState<OnboardingProfile>(() => ({
     ...DEFAULT_ONBOARDING_PROFILE,
@@ -136,6 +143,8 @@ export function OnboardingDemo({
           profile={profile}
           errors={errors}
           isActive={isActive}
+          accentColor={ONBOARDING_CARD_PALETTES.height.accent}
+          controlColor={ONBOARDING_CARD_PALETTES.height.control}
           onChange={handlePatchProfile}
         />
       ),
@@ -148,6 +157,8 @@ export function OnboardingDemo({
           profile={profile}
           errors={errors}
           isActive={isActive}
+          accentColor={ONBOARDING_CARD_PALETTES.weight.accent}
+          controlColor={ONBOARDING_CARD_PALETTES.weight.control}
           onChange={handlePatchProfile}
         />
       ),
@@ -160,6 +171,8 @@ export function OnboardingDemo({
           profile={profile}
           errors={errors}
           isActive={isActive}
+          accentColor={ONBOARDING_CARD_PALETTES.activity.accent}
+          controlColor={ONBOARDING_CARD_PALETTES.activity.control}
           onChange={handlePatchProfile}
         />
       ),
@@ -172,6 +185,8 @@ export function OnboardingDemo({
           profile={profile}
           errors={errors}
           isActive={isActive}
+          accentColor={ONBOARDING_CARD_PALETTES.goal.accent}
+          controlColor={ONBOARDING_CARD_PALETTES.goal.control}
           onChange={handlePatchProfile}
         />
       ),
@@ -185,6 +200,8 @@ export function OnboardingDemo({
           errors={errors}
           isActive={isActive}
           showValidationAlert={Boolean(lockError)}
+          accentColor={ONBOARDING_CARD_PALETTES.leaderboard.accent}
+          controlColor={ONBOARDING_CARD_PALETTES.leaderboard.control}
           onChange={handlePatchProfile}
         />
       ),
@@ -254,12 +271,7 @@ export function OnboardingDemo({
       index: 4,
       number: '05',
       title: 'Leaderboard',
-      value:
-        profile.leaderboardMode === 'home'
-          ? 'Home'
-          : profile.gymName
-            ? profile.gymName
-            : 'Select gym',
+      value: profile.gymName ? profile.gymName : 'Select gym',
       error: lockError ? errors.gymName : undefined,
     },
   ];
@@ -270,9 +282,11 @@ export function OnboardingDemo({
       animationType="slide"
       onRequestClose={onClose}
     >
-      <GestureHandlerRootView style={styles.rootView}>
-        <SafeAreaView style={styles.safeArea}>
-          <StatusBar barStyle="light-content" />
+      <GestureHandlerRootView
+        style={[styles.rootView, { backgroundColor: tokens.bg }]}
+      >
+        <SafeAreaView style={[styles.safeArea, { backgroundColor: tokens.bg }]}>
+          <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
           <ScrollView
             scrollEnabled={lockedIn}
             bounces={lockedIn}
@@ -283,7 +297,6 @@ export function OnboardingDemo({
               <LockedInSummary
                 profile={profile}
                 plan={plan}
-                onUpdateProfile={handlePatchProfile}
                 onEdit={() => setLockedIn(false)}
                 onSave={handleSave}
                 isSaving={isSaving}
@@ -320,13 +333,15 @@ export function OnboardingDemo({
                       <Text
                         style={[
                           styles.stageLinkText,
+                          { color: tokens.textSecondary },
                           !isScreenTwo && !isScreenThree && styles.stageLinkActive,
+                          !isScreenTwo && !isScreenThree && { color: cyanTextColor },
                         ]}
                       >
                         1. Body
                       </Text>
                     </Pressable>
-                    <Text style={styles.dotSep}>·</Text>
+                    <Text style={[styles.dotSep, { color: tokens.textSecondary }]}>·</Text>
                     <Pressable
                       onPress={() => setActiveIndex(2)}
                       accessibilityRole="button"
@@ -336,13 +351,15 @@ export function OnboardingDemo({
                       <Text
                         style={[
                           styles.stageLinkText,
+                          { color: tokens.textSecondary },
                           isScreenTwo && styles.stageLinkActive,
+                          isScreenTwo && { color: cyanTextColor },
                         ]}
                       >
                         2. Goal
                       </Text>
                     </Pressable>
-                    <Text style={styles.dotSep}>·</Text>
+                    <Text style={[styles.dotSep, { color: tokens.textSecondary }]}>·</Text>
                     <Pressable
                       onPress={() => setActiveIndex(4)}
                       accessibilityRole="button"
@@ -352,19 +369,24 @@ export function OnboardingDemo({
                       <Text
                         style={[
                           styles.stageLinkText,
+                          { color: tokens.textSecondary },
                           isScreenThree && styles.stageLinkActive,
+                          isScreenThree && { color: cyanTextColor },
                         ]}
                       >
                         3. Leaderboard
                       </Text>
                     </Pressable>
                   </View>
-                  <Text style={styles.counterText}>
+                  <Text style={[styles.counterText, { color: tokens.textSecondary }]}>
                     {activeIndex + 1} / {cards.length}
                   </Text>
                 </View>
 
-                <Text accessibilityRole="header" style={styles.heroHeadline}>
+                <Text
+                  accessibilityRole="header"
+                  style={[styles.heroHeadline, { color: tokens.textPrimary }]}
+                >
                   {isScreenThree
                     ? 'Pick your training leaderboard'
                     : isScreenTwo
@@ -405,7 +427,7 @@ export function OnboardingDemo({
                     }
                     style={styles.nextLinkBtn}
                   >
-                    <Text style={styles.nextLinkText}>
+                    <Text style={[styles.nextLinkText, { color: tokens.textSecondary }]}>
                       {activeIndex === 1
                         ? 'Next screen: Activity & Goal'
                         : activeIndex === 3
@@ -414,7 +436,7 @@ export function OnboardingDemo({
                     </Text>
                     <ArrowIcon
                       direction="right"
-                      color="rgba(255,255,255,0.75)"
+                      color={tokens.textSecondary}
                       size={13}
                     />
                   </Pressable>
@@ -433,19 +455,31 @@ export function OnboardingDemo({
                 accessibilityLabel="Live fitness profile preview"
                 style={styles.blueprintCol}
               >
-                <View style={styles.blueprintCard}>
-                  <View style={styles.blueprintHeader}>
+                <View
+                  style={[
+                    styles.blueprintCard,
+                    { backgroundColor: blueprintSurface, borderColor: blueprintBorder },
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.blueprintHeader,
+                      { borderBottomColor: blueprintBorder },
+                    ]}
+                  >
                     <View>
-                      <Text style={styles.mutedMeta}>
+                      <Text style={[styles.mutedMeta, { color: tokens.textSecondary }]}>
                         Live Fitness Blueprint
                       </Text>
-                      <Text style={styles.blueprintTitle}>
+                      <Text style={[styles.blueprintTitle, { color: tokens.textPrimary }]}>
                         Goal: {goalOption.blueprintTitle}
                       </Text>
                     </View>
                     <View style={styles.alignRight}>
-                      <Text style={styles.mutedMeta}>Daily target</Text>
-                      <Text style={styles.blueprintCalories}>
+                      <Text style={[styles.mutedMeta, { color: tokens.textSecondary }]}>
+                        Daily target
+                      </Text>
+                      <Text style={[styles.blueprintCalories, { color: cyanTextColor }]}>
                         {plan.dailyCalories.toLocaleString()} kcal
                       </Text>
                     </View>
@@ -462,14 +496,18 @@ export function OnboardingDemo({
                           accessibilityLabel={`${step.number}. ${step.title} ${step.value}`}
                           style={[
                             styles.stepRow,
-                            idx > 0 && styles.stepRowDivider,
+                            idx > 0 && [
+                              styles.stepRowDivider,
+                              { borderTopColor: blueprintRowDivider },
+                            ],
                           ]}
                         >
                           <View style={styles.stepRowLeft}>
                             <Text
                               style={[
                                 styles.stepNum,
-                                isCurrent && styles.cyanText,
+                                { color: tokens.textSecondary },
+                                isCurrent && { color: cyanTextColor },
                               ]}
                             >
                               {step.number}.
@@ -477,7 +515,7 @@ export function OnboardingDemo({
                             <Text
                               style={[
                                 styles.stepTitle,
-                                isCurrent && styles.whiteText,
+                                { color: isCurrent ? tokens.textPrimary : tokens.textSecondary },
                               ]}
                             >
                               {step.title}
@@ -487,10 +525,10 @@ export function OnboardingDemo({
                             style={[
                               styles.stepValue,
                               step.error
-                                ? styles.errorColor
+                                ? { color: isDark ? '#FCA5A5' : '#B42318' }
                                 : isCurrent
-                                  ? styles.cyanText
-                                  : styles.whiteText,
+                                  ? { color: cyanTextColor }
+                                  : { color: tokens.textPrimary },
                             ]}
                           >
                             {step.value}
@@ -500,16 +538,25 @@ export function OnboardingDemo({
                     })}
                   </View>
 
-                  <View style={styles.blueprintFooter}>
+                  <View
+                    style={[
+                      styles.blueprintFooter,
+                      { borderTopColor: blueprintBorder },
+                    ]}
+                  >
                     <View style={styles.footerStat}>
-                      <Text style={styles.mutedMeta}>Maintenance</Text>
-                      <Text style={styles.footerStatVal}>
+                      <Text style={[styles.mutedMeta, { color: tokens.textSecondary }]}>
+                        Maintenance
+                      </Text>
+                      <Text style={[styles.footerStatVal, { color: tokens.textPrimary }]}>
                         {plan.tdee.toLocaleString()} kcal
                       </Text>
                     </View>
                     <View style={styles.footerStat}>
-                      <Text style={styles.mutedMeta}>Est. timeline</Text>
-                      <Text style={styles.footerStatVal}>
+                      <Text style={[styles.mutedMeta, { color: tokens.textSecondary }]}>
+                        Est. timeline
+                      </Text>
+                      <Text style={[styles.footerStatVal, { color: tokens.textPrimary }]}>
                         {errors.targetWeightKg
                           ? 'Invalid target'
                           : profile.goalType === 'maintain'
@@ -520,10 +567,14 @@ export function OnboardingDemo({
                       </Text>
                     </View>
                     <View style={styles.footerStat}>
-                      <Text style={styles.mutedMeta}>Current BMI</Text>
+                      <Text style={[styles.mutedMeta, { color: tokens.textSecondary }]}>
+                        Current BMI
+                      </Text>
                       <View style={styles.bmiInline}>
-                        <Text style={styles.footerStatVal}>{plan.bmi}</Text>
-                        <Text style={styles.bmiCategoryText}>
+                        <Text style={[styles.footerStatVal, { color: tokens.textPrimary }]}>
+                          {plan.bmi}
+                        </Text>
+                        <Text style={[styles.bmiCategoryText, { color: tokens.textSecondary }]}>
                           {plan.bmiCategory}
                         </Text>
                       </View>
@@ -554,12 +605,10 @@ const FONT_SANS = Platform.select({
 const styles = StyleSheet.create({
   rootView: {
     flex: 1,
-    backgroundColor: DARK_THEME.bg,
   },
   safeArea: {
     flex: 1,
     minHeight: '100%',
-    backgroundColor: DARK_THEME.bg,
   },
   scrollContent: {
     flexGrow: 1,
@@ -622,21 +671,18 @@ const styles = StyleSheet.create({
     fontFamily: FONT_SANS,
     fontSize: 12,
     fontWeight: '500',
-    color: 'rgba(255,255,255,0.58)',
   },
   stageLinkActive: {
     fontWeight: '700',
     color: '#00B4D8',
   },
   dotSep: {
-    color: 'rgba(255,255,255,0.4)',
     fontSize: 12,
   },
   counterText: {
     fontFamily: FONT_SANS,
     fontSize: 12,
     fontWeight: '500',
-    color: 'rgba(255,255,255,0.48)',
     fontVariant: ['tabular-nums'],
   },
   heroHeadline: {
@@ -645,7 +691,6 @@ const styles = StyleSheet.create({
     fontSize: 36,
     lineHeight: 40,
     fontWeight: '700',
-    color: '#FFFFFF',
   },
   deckSpacing: {
     marginVertical: 22,
@@ -673,7 +718,6 @@ const styles = StyleSheet.create({
     fontFamily: FONT_SANS,
     fontSize: 12,
     fontWeight: '600',
-    color: 'rgba(255,255,255,0.75)',
   },
   blueprintCol: {
     flex: 1,
@@ -699,14 +743,12 @@ const styles = StyleSheet.create({
     fontFamily: FONT_SANS,
     fontSize: 12,
     fontWeight: '500',
-    color: 'rgba(255,255,255,0.52)',
   },
   blueprintTitle: {
     marginTop: 4,
     fontFamily: FONT_DISPLAY,
     fontSize: 24,
     fontWeight: '700',
-    color: '#FFFFFF',
   },
   alignRight: {
     alignItems: 'flex-end',
@@ -729,7 +771,6 @@ const styles = StyleSheet.create({
   },
   stepRowDivider: {
     borderTopWidth: 1,
-    borderTopColor: 'rgba(255,255,255,0.08)',
   },
   stepRowLeft: {
     flexDirection: 'row',
@@ -740,14 +781,12 @@ const styles = StyleSheet.create({
     fontFamily: FONT_SANS,
     fontSize: 12,
     fontWeight: '600',
-    color: 'rgba(255,255,255,0.42)',
     fontVariant: ['tabular-nums'],
   },
   stepTitle: {
     fontFamily: FONT_SANS,
     fontSize: 14,
     fontWeight: '500',
-    color: 'rgba(255,255,255,0.72)',
   },
   stepValue: {
     fontFamily: FONT_DISPLAY,
@@ -758,17 +797,10 @@ const styles = StyleSheet.create({
   cyanText: {
     color: '#00B4D8',
   },
-  whiteText: {
-    color: '#FFFFFF',
-  },
-  errorColor: {
-    color: '#FCA5A5',
-  },
   blueprintFooter: {
     marginTop: 16,
     paddingTop: 20,
     borderTopWidth: 1,
-    borderTopColor: 'rgba(255,255,255,0.1)',
     flexDirection: 'row',
     gap: 16,
   },
@@ -780,7 +812,6 @@ const styles = StyleSheet.create({
     fontFamily: FONT_DISPLAY,
     fontSize: 18,
     fontWeight: '600',
-    color: '#FFFFFF',
     fontVariant: ['tabular-nums'],
   },
   bmiInline: {
@@ -792,6 +823,5 @@ const styles = StyleSheet.create({
     fontFamily: FONT_SANS,
     fontSize: 12,
     fontWeight: '500',
-    color: 'rgba(255,255,255,0.6)',
   },
 });

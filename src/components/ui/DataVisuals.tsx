@@ -3,6 +3,8 @@ import { View, Text, Pressable, StyleSheet } from 'react-native';
 import { Svg, Circle, Line, Polyline, G, Text as SvgText } from 'react-native-svg';
 import { useTheme } from '../../theme/tokens';
 
+const GRAPH_LINE_COLOR = '#00B4D8';
+
 export const ProgressRing: React.FC<{
   size?: number;
   strokeWidth?: number;
@@ -178,7 +180,7 @@ export const PRLineChart: React.FC<{
         {data.length > 1 && (
           <Polyline
             fill="none"
-            stroke={tokens.accent}
+            stroke={GRAPH_LINE_COLOR}
             strokeWidth="2.5"
             strokeLinecap="round"
             strokeLinejoin="round"
@@ -197,7 +199,7 @@ export const PRLineChart: React.FC<{
                 cy={cy}
                 r={4}
                 fill={tokens.bg}
-                stroke={tokens.accent}
+                stroke={GRAPH_LINE_COLOR}
                 strokeWidth={2.5}
               />
               <SvgText

@@ -33,6 +33,15 @@ function ThemedStack() {
   );
 }
 
+function ThemedRoot() {
+  const { tokens } = useTheme();
+  return (
+    <SafeAreaProvider style={{ flex: 1, backgroundColor: tokens.bg }}>
+      <ThemedStack />
+    </SafeAreaProvider>
+  );
+}
+
 export default function RootLayout() {
   const [isReady, setIsReady] = useState(false);
 
@@ -59,10 +68,8 @@ export default function RootLayout() {
   if (!isReady) return null;
 
   return (
-    <SafeAreaProvider style={{ backgroundColor: '#000000' }}>
-      <ThemeProvider>
-        <ThemedStack />
-      </ThemeProvider>
-    </SafeAreaProvider>
+    <ThemeProvider>
+      <ThemedRoot />
+    </ThemeProvider>
   );
 }

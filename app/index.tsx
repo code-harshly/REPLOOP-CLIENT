@@ -11,6 +11,8 @@ import { WorkoutScreen } from '../src/features/workout/WorkoutScreen';
 import { DietScreen } from '../src/features/diet/DietScreen';
 import { AddFoodScreen } from '../src/features/diet/AddFoodScreen';
 import { CoachScreen, AiChatScreen } from '../src/features/coach/CoachViews';
+import { AiOnboardingFlow } from '../src/features/coach/aiOnboarding/AiOnboardingFlow';
+import { PremiumSheet } from '../src/features/explore/PremiumSheet';
 import { SettingsScreen } from '../src/features/settings/SettingsScreen';
 import { MyCoachScreen } from '../src/features/mycoach/MyCoachScreen';
 import { CoachChatScreen } from '../src/features/mycoach/CoachChatScreen';
@@ -29,16 +31,19 @@ import {
 import { getStoredSession, signOut } from '../src/features/auth/authService';
 import { fetchHasUnreadCoachMessages, subscribeMyMessages } from '../src/features/mycoach/myCoachService';
 import { localDb } from '../src/db/localDb';
+import { isPremiumUser } from '../src/lib/premium';
 import { syncEngine } from '../src/sync/syncEngine';
 import { Dialog } from '../src/components/ui/Modals';
 import { resolveHardwareBackTarget } from '../src/lib/backNav';
 import { toLocalDateKey } from '../src/lib/dates';
 import { WeeklyStepsProvider } from '../src/lib/useWeeklySteps';
-import { User, WorkoutSession, MealSlot } from '../src/types';
+import { User, MealSlot } from '../src/types';
 
 export default function MainApp() {
   const { tokens } = useTheme();
   const [user, setUser] = useState<User | null>(localDb.getUser());
+  const [appOpenGeneration, setAppOpenGeneration] = useState(0);
+  const previousAppState = useRef(AppState.currentState);
   const [currentTab, setCurrentTab] = useState<TabId>('home');
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isMuscleAnalysisOpen, setIsMuscleAnalysisOpen] = useState(false);
@@ -49,6 +54,9 @@ export default function MainApp() {
   const isCoachChatOpen = coachChatCtx !== null;
   const [isAuthOpen, setIsAuthOpen] = useState(false);
   const [isAiChatOpen, setIsAiChatOpen] = useState(false);
+  const [aiChatInitialPrompt, setAiChatInitialPrompt] = useState<string | null>(null);
+  const [isAiOnboardingOpen, setIsAiOnboardingOpen] = useState(false);
+  const [isAiPaywallOpen, setIsAiPaywallOpen] = useState(false);
   const [exploreCtx, setExploreCtx] = useState<{ tab: 'workouts' | 'meals'; date: string } | null>(null);
   const isExploreOpen = exploreCtx !== null;
   const [addFoodCtx, setAddFoodCtx] = useState<{ slot: MealSlot; date: string } | null>(null);
@@ -58,9 +66,23 @@ export default function MainApp() {
   // Green nav dot: an unread coach message exists. Realtime insert lights it
   // live; opening the chat (mark-read) or foregrounding recomputes it.
   const [hasCoachUnread, setHasCoachUnread] = useState(false);
-  const [activeSession, setActiveSession] = useState<WorkoutSession | null>(localDb.getActiveSession());
   const [isTemplateEditorOpen, setIsTemplateEditorOpen] = useState(false);
+  const [isWorkoutCompletionOpen, setIsWorkoutCompletionOpen] = useState(false);
   const [showExitConfirm, setShowExitConfirm] = useState(false);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (nextState) => {
+      const previousState = previousAppState.current;
+      previousAppState.current = nextState;
+      if (
+        nextState === 'active' &&
+        (previousState === 'background' || previousState === 'inactive')
+      ) {
+        setAppOpenGeneration((generation) => generation + 1);
+      }
+    });
+    return () => sub.remove();
+  }, []);
 
   // Mount-only-active: only the selected tab is mounted. This keeps tab
   // switches fast on low-end Android (Expo Go) — hidden tabs unmount so
@@ -71,8 +93,8 @@ export default function MainApp() {
   // (the stutter felt on Android). Reading state through refs keeps the
   // identity stable — listing the states as deps would mint a new callback
   // every switch and defeat the memo.
-  const tabSelectState = useRef({ currentTab, isSettingsOpen, isMuscleAnalysisOpen, isLeaderboardOpen, isAiChatOpen, exploreCtx, isProfileOpen, addFoodCtx, isMyCoachOpen, coachChatCtx, isOnboardingOpen });
-  tabSelectState.current = { currentTab, isSettingsOpen, isMuscleAnalysisOpen, isLeaderboardOpen, isAiChatOpen, exploreCtx, isProfileOpen, addFoodCtx, isMyCoachOpen, coachChatCtx, isOnboardingOpen };
+  const tabSelectState = useRef({ currentTab, isSettingsOpen, isMuscleAnalysisOpen, isLeaderboardOpen, isAiChatOpen, isAiOnboardingOpen, exploreCtx, isProfileOpen, addFoodCtx, isMyCoachOpen, coachChatCtx, isOnboardingOpen });
+  tabSelectState.current = { currentTab, isSettingsOpen, isMuscleAnalysisOpen, isLeaderboardOpen, isAiChatOpen, isAiOnboardingOpen, exploreCtx, isProfileOpen, addFoodCtx, isMyCoachOpen, coachChatCtx, isOnboardingOpen };
   const handleSelectTab = useCallback((tab: TabId) => {
     const s = tabSelectState.current;
     // Re-selecting the active tab with no overlay open is a no-op — bail
@@ -85,6 +107,7 @@ export default function MainApp() {
       !s.isMuscleAnalysisOpen &&
       !s.isLeaderboardOpen &&
       !s.isAiChatOpen &&
+      !s.isAiOnboardingOpen &&
       !s.exploreCtx &&
       !s.isProfileOpen &&
       !s.addFoodCtx &&
@@ -100,6 +123,8 @@ export default function MainApp() {
     setIsMuscleAnalysisOpen(false);
     setIsLeaderboardOpen(false);
     setIsAiChatOpen(false);
+    setAiChatInitialPrompt(null);
+    setIsAiOnboardingOpen(false);
     setExploreCtx(null);
     setIsProfileOpen(false);
     setIsMyCoachOpen(false);
@@ -113,7 +138,26 @@ export default function MainApp() {
     });
   }, []);
 
-  const handleOpenAiSheet = useCallback(() => setIsAiChatOpen(true), []);
+  const handleOpenAiSheet = useCallback(() => setIsAiOnboardingOpen(true), []);
+
+  const handleOpenAiChatWithPrompt = useCallback((prompt: string) => {
+    setAiChatInitialPrompt(prompt);
+    setIsAiChatOpen(true);
+  }, []);
+
+  const handleAiOnboardingUnlock = useCallback(() => {
+    setIsAiOnboardingOpen(false);
+    if (isPremiumUser(localDb.getUser())) {
+      setIsAiChatOpen(true);
+    } else {
+      setIsAiPaywallOpen(true);
+    }
+  }, []);
+
+  const handleAiPaywallClose = useCallback(() => {
+    setIsAiPaywallOpen(false);
+    if (isPremiumUser(localDb.getUser())) setIsAiChatOpen(true);
+  }, []);
 
   const handleOpenAddFood = (slot: MealSlot, date: string) => {
     setAddFoodCtx({ slot, date });
@@ -122,7 +166,6 @@ export default function MainApp() {
   useEffect(() => {
     const unsub = localDb.subscribe(() => {
       setUser(localDb.getUser());
-      setActiveSession(localDb.getActiveSession());
     });
     return () => { unsub(); };
   }, []);
@@ -228,7 +271,7 @@ export default function MainApp() {
     if (!done) setIsOnboardingOpen(true);
   };
 
-  const isOverlayOpen = isSettingsOpen || isMuscleAnalysisOpen || isLeaderboardOpen || isAiChatOpen || isExploreOpen || isProfileOpen || isAddFoodOpen || isMyCoachOpen || isCoachChatOpen || isOnboardingOpen;
+  const isOverlayOpen = isSettingsOpen || isMuscleAnalysisOpen || isLeaderboardOpen || isAiChatOpen || isAiOnboardingOpen || isAiPaywallOpen || isExploreOpen || isProfileOpen || isAddFoodOpen || isMyCoachOpen || isCoachChatOpen || isOnboardingOpen;
 
   // Android system back: overlays are plain Views (no nav stack), so without
   // this the OS exits the app from anywhere. Close the topmost overlay
@@ -238,6 +281,10 @@ export default function MainApp() {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       if (isLeaderboardOpen) {
         setIsLeaderboardOpen(false);
+        return true;
+      }
+      if (isAiOnboardingOpen) {
+        setIsAiOnboardingOpen(false);
         return true;
       }
       const target = resolveHardwareBackTarget({
@@ -256,7 +303,10 @@ export default function MainApp() {
         case 'coachChat': setCoachChatCtx(null); return true;
         case 'myCoach': setIsMyCoachOpen(false); return true;
         case 'addFood': setAddFoodCtx(null); return true;
-        case 'aiChat': setIsAiChatOpen(false); return true;
+        case 'aiChat':
+          setIsAiChatOpen(false);
+          setAiChatInitialPrompt(null);
+          return true;
         case 'profile': setIsProfileOpen(false); return true;
         case 'muscleAnalysis': setIsMuscleAnalysisOpen(false); return true;
         case 'settings': setIsSettingsOpen(false); return true;
@@ -309,6 +359,7 @@ export default function MainApp() {
               pointerEvents={isOverlayOpen ? 'none' : 'auto'}>
           {currentTab === 'home' && (
               <HomeScreen
+                appOpenGeneration={appOpenGeneration}
                 user={user}
                 onOpenProfile={() => setIsProfileOpen(true)}
                 onOpenSettings={() => setIsSettingsOpen(true)}
@@ -316,12 +367,16 @@ export default function MainApp() {
                 onNavigateToWorkout={() => handleSelectTab('workout')}
                 onOpenMuscleAnalysis={() => setIsMuscleAnalysisOpen(true)}
                 onOpenLeaderboard={() => setIsLeaderboardOpen(true)}
+                onAskAiAboutDiagnostic={handleOpenAiChatWithPrompt}
               />
           )}
           {currentTab === 'workout' && (
               <WorkoutScreen
                 onOpenExplore={() => setExploreCtx({ tab: 'workouts', date: toLocalDateKey() })}
                 onTemplateEditorVisibilityChange={setIsTemplateEditorOpen}
+                onCompletionVisibilityChange={setIsWorkoutCompletionOpen}
+                onAskAiAboutExercise={handleOpenAiChatWithPrompt}
+                onCreateWorkoutWithAi={handleOpenAiChatWithPrompt}
               />
           )}
           {currentTab === 'diet' && (
@@ -363,10 +418,22 @@ export default function MainApp() {
           </FadeIn>
         )}
 
+        {isAiOnboardingOpen && (
+          <FadeIn style={[styles.overlay, { backgroundColor: tokens.bg }]}>
+            <AiOnboardingFlow onUnlock={handleAiOnboardingUnlock} />
+          </FadeIn>
+        )}
+
         {/* Full-screen overlay: REPLOOP AI chat */}
         {isAiChatOpen && (
           <FadeIn style={[styles.overlay, { backgroundColor: tokens.bg }]}>
-            <AiChatScreen onBack={() => setIsAiChatOpen(false)} />
+            <AiChatScreen
+              onBack={() => {
+                setIsAiChatOpen(false);
+                setAiChatInitialPrompt(null);
+              }}
+              initialPrompt={aiChatInitialPrompt ?? undefined}
+            />
           </FadeIn>
         )}
 
@@ -433,13 +500,14 @@ export default function MainApp() {
           onSelectTab={handleSelectTab}
           onOpenAiSheet={handleOpenAiSheet}
           dots={{ coach: hasCoachUnread }}
-          visible={!activeSession && !isOverlayOpen && !isTemplateEditorOpen}
+          visible={!isOverlayOpen && !isTemplateEditorOpen && !isWorkoutCompletionOpen}
         />
       </View>
       </WeeklyStepsProvider>
 
       {/* Sheet-style modals rendered outside so they cover the full SafeAreaView */}
       <AuthModal isOpen={isAuthOpen} onClose={() => setIsAuthOpen(false)} onSuccess={handleAuthSuccess} />
+      <PremiumSheet isOpen={isAiPaywallOpen} onClose={handleAiPaywallClose} />
       <Dialog
         isOpen={showExitConfirm}
         onClose={() => setShowExitConfirm(false)}

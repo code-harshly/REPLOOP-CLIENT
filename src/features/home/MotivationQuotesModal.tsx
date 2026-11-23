@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
 import { View, Text, ScrollView, Pressable, TextInput, Dimensions, StyleSheet } from 'react-native';
 import { useTheme } from '../../theme/tokens';
-import { Button } from '../../components/ui/BasicComponents';
 import { BottomSheet } from '../../components/ui/Modals';
 import { parseQuoteText } from '../../data/quotes';
 import { QUOTE_PACKS } from '../../data/quotePacks';
+import Svg, { Defs, RadialGradient, Rect, Stop } from 'react-native-svg';
 import {
   Quote,
   Plus,
@@ -16,6 +16,10 @@ import {
   ChevronRight,
   Shuffle,
 } from 'lucide-react-native';
+
+const BRAND_ACCENT = '#00B4D8';
+const BRAND_ACCENT_TINT = 'rgba(0, 180, 216, 0.15)';
+const BRAND_ACCENT_BORDER = 'rgba(0, 180, 216, 0.4)';
 
 interface MotivationQuotesModalProps {
   isOpen: boolean;
@@ -60,7 +64,9 @@ export const MotivationQuotesModal: React.FC<MotivationQuotesModalProps> = ({
 }) => {
   const { tokens } = useTheme();
   const [newQuoteInput, setNewQuoteInput] = useState('');
+  const [isQuoteInputFocused, setIsQuoteInputFocused] = useState(false);
   const [isPressed, setIsPressed] = useState(false);
+  const [isHeroHovered, setIsHeroHovered] = useState(false);
   // Carousel page index (drives the dots below the cards).
   const [packPage, setPackPage] = useState(0);
   // One visible quote per pack card — flip through with the arrows.
@@ -104,27 +110,49 @@ export const MotivationQuotesModal: React.FC<MotivationQuotesModalProps> = ({
               onPress={onNextQuote}
               style={[
                 styles.quoteHero,
-                { backgroundColor: tokens.surfaceElevated, borderColor: tokens.border },
+                {
+                  backgroundColor: tokens.surfaceElevated,
+                  borderColor: 'rgba(0, 180, 216, 0.3)',
+                },
                 { opacity: isPressed ? 0.75 : 1 },
               ]}
               onPressIn={() => setIsPressed(true)}
               onPressOut={() => setIsPressed(false)}
+              onHoverIn={() => setIsHeroHovered(true)}
+              onHoverOut={() => setIsHeroHovered(false)}
             >
+              <Svg pointerEvents="none" width={180} height={180} style={styles.heroGlow}>
+                <Defs>
+                  <RadialGradient id="motivationHeroGlow" cx="50%" cy="50%" rx="50%" ry="50%">
+                    <Stop offset="0%" stopColor={BRAND_ACCENT} stopOpacity="0.18" />
+                    <Stop offset="100%" stopColor={BRAND_ACCENT} stopOpacity="0" />
+                  </RadialGradient>
+                </Defs>
+                <Rect width="180" height="180" fill="url(#motivationHeroGlow)" />
+              </Svg>
               <View style={styles.heroTopRow}>
-                <View style={[styles.heroIcon, { backgroundColor: tokens.accent }]}>
-                  <Quote size={16} color={tokens.onAccent} fill={tokens.onAccent} />
+                <View style={[styles.heroIcon, { backgroundColor: BRAND_ACCENT_TINT }]}>
+                  <Quote size={16} color={BRAND_ACCENT} />
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.eyebrow, { color: tokens.textSecondary }]}>TODAY&apos;S MOTIVATION</Text>
                   <Text style={[styles.heroHint, { color: tokens.textDisabled }]}>Tap the card for another thought</Text>
                 </View>
-                <View style={[styles.shuffleChip, { borderColor: tokens.border, backgroundColor: tokens.surface }]}>
-                  <Shuffle size={13} color={tokens.textPrimary} />
+                <View
+                  style={[
+                    styles.shuffleChip,
+                    {
+                      borderColor: isPressed || isHeroHovered ? BRAND_ACCENT_BORDER : 'rgba(0, 180, 216, 0.3)',
+                      backgroundColor: isPressed || isHeroHovered ? 'rgba(0, 180, 216, 0.15)' : 'rgba(0, 180, 216, 0.06)',
+                    },
+                  ]}
+                >
+                  <Shuffle size={13} color={BRAND_ACCENT} />
                 </View>
               </View>
               <Text style={[styles.heroQuote, { color: tokens.textPrimary }]}>"{preview.text}"</Text>
               {preview.author ? (
-                <Text style={[styles.heroAuthor, { color: tokens.textSecondary }]}>— {preview.author}</Text>
+                <Text style={[styles.heroAuthor, { color: BRAND_ACCENT }]}>— {preview.author}</Text>
               ) : null}
             </Pressable>
 
@@ -137,19 +165,28 @@ export const MotivationQuotesModal: React.FC<MotivationQuotesModalProps> = ({
 
               <View style={styles.quoteInputRow}>
                 <TextInput
-                  style={[styles.quoteInput, { backgroundColor: tokens.surfaceElevated, borderColor: tokens.border, color: tokens.textPrimary }]}
+                  style={[
+                    styles.quoteInput,
+                    {
+                      backgroundColor: tokens.surfaceElevated,
+                      borderColor: isQuoteInputFocused ? BRAND_ACCENT : tokens.border,
+                      color: tokens.textPrimary,
+                    },
+                  ]}
                   placeholder="New quote..."
                   placeholderTextColor={tokens.textDisabled}
                   value={newQuoteInput}
                   onChangeText={setNewQuoteInput}
+                  onFocus={() => setIsQuoteInputFocused(true)}
+                  onBlur={() => setIsQuoteInputFocused(false)}
                 />
                 <Pressable
                   onPress={handleAddQuote}
                   disabled={!newQuoteInput.trim()}
                   accessibilityLabel="Add custom quote"
-                  style={[styles.addQuoteButton, { backgroundColor: tokens.accent, opacity: newQuoteInput.trim() ? 1 : 0.5 }]}
+                  style={[styles.addQuoteButton, { backgroundColor: BRAND_ACCENT, opacity: newQuoteInput.trim() ? 1 : 0.5 }]}
                 >
-                  <Plus size={18} color={tokens.onAccent} />
+                  <Plus size={18} color="#000000" />
                 </Pressable>
               </View>
 
@@ -161,13 +198,13 @@ export const MotivationQuotesModal: React.FC<MotivationQuotesModalProps> = ({
                       key={idx}
                       style={[styles.customQuoteRow, {
                         backgroundColor: isCurrent ? tokens.surface : tokens.surfaceElevated,
-                        borderColor: isCurrent ? tokens.accent : tokens.border,
+                        borderColor: isCurrent ? BRAND_ACCENT : tokens.border,
                         borderWidth: isCurrent ? 1.5 : 1,
                       }]}
                     >
                       <Pressable onPress={() => onSelectCustomQuote(q)} className="flex-1 flex-row gap-2">
-                        <Quote size={12} color={isCurrent ? tokens.accent : tokens.textDisabled} />
-                        <Text className="text-xs italic flex-1" style={{ color: isCurrent ? tokens.accent : tokens.textPrimary }}>"{q}"</Text>
+                        <Quote size={12} color={isCurrent ? BRAND_ACCENT : tokens.textDisabled} />
+                        <Text className="text-xs italic flex-1" style={{ color: isCurrent ? BRAND_ACCENT : tokens.textPrimary }}>"{q}"</Text>
                       </Pressable>
                       <Pressable onPress={() => onDeleteCustomQuote(idx)}>
                         <Trash2 size={14} color={tokens.textDisabled} />
@@ -188,10 +225,16 @@ export const MotivationQuotesModal: React.FC<MotivationQuotesModalProps> = ({
                 {isPremium ? (
                   <View
                     className="flex-row items-center px-2 py-1 rounded-full"
-                    style={{ backgroundColor: `${tokens.premium ?? tokens.accent}1A` }}
+                    style={[
+                      styles.premiumBadge,
+                      {
+                        backgroundColor: BRAND_ACCENT_TINT,
+                        borderColor: BRAND_ACCENT_BORDER,
+                      },
+                    ]}
                   >
-                    <Crown size={10} color={tokens.premium ?? tokens.accent} />
-                    <Text className="text-[10px] font-bold ml-1" style={{ color: tokens.premium ?? tokens.accent }}>
+                    <Crown size={10} color={BRAND_ACCENT} />
+                    <Text className="text-[10px] font-bold ml-1" style={{ color: BRAND_ACCENT }}>
                       Premium unlocked
                     </Text>
                   </View>
@@ -236,9 +279,16 @@ export const MotivationQuotesModal: React.FC<MotivationQuotesModalProps> = ({
                       <View className="flex-row items-center p-3 gap-3">
                         <View
                           className="items-center justify-center"
-                          style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: tokens.accent }}
+                          style={{
+                            width: 40,
+                            height: 40,
+                            borderRadius: 20,
+                            backgroundColor: BRAND_ACCENT_TINT,
+                            borderWidth: 1,
+                            borderColor: BRAND_ACCENT_BORDER,
+                          }}
                         >
-                          <Text className="text-xs font-black" style={{ color: tokens.onAccent }}>
+                          <Text className="text-xs font-black" style={{ color: BRAND_ACCENT }}>
                             {packInitials(pack.name)}
                           </Text>
                         </View>
@@ -262,7 +312,7 @@ export const MotivationQuotesModal: React.FC<MotivationQuotesModalProps> = ({
                               width: 44,
                               height: 26,
                               borderRadius: 13,
-                              backgroundColor: enabled ? tokens.accent : tokens.border,
+                              backgroundColor: enabled ? BRAND_ACCENT : tokens.border,
                               alignItems: enabled ? 'flex-end' : 'flex-start',
                               justifyContent: 'center',
                               paddingHorizontal: 3,
@@ -306,17 +356,17 @@ export const MotivationQuotesModal: React.FC<MotivationQuotesModalProps> = ({
                                   className="p-3 rounded-xl border flex-row gap-2"
                                   style={{
                                     backgroundColor: tokens.surface,
-                                    borderColor: isCurrent ? tokens.accent : tokens.border,
+                                    borderColor: isCurrent ? BRAND_ACCENT : tokens.border,
                                     borderWidth: isCurrent ? 1.5 : 1,
                                     opacity: !enabled ? 0.55 : 1,
                                     minHeight: 120,
                                   }}
                                 >
-                                  <Quote size={12} color={isCurrent ? tokens.accent : tokens.textDisabled} />
+                                  <Quote size={12} color={isCurrent ? BRAND_ACCENT : tokens.textDisabled} />
                                   <View className="flex-1">
                                     <Text
                                       className="text-xs italic"
-                                      style={{ color: isCurrent ? tokens.accent : tokens.textPrimary }}
+                                      style={{ color: isCurrent ? BRAND_ACCENT : tokens.textPrimary }}
                                     >
                                       "{q.text}"
                                     </Text>
@@ -324,7 +374,7 @@ export const MotivationQuotesModal: React.FC<MotivationQuotesModalProps> = ({
                                       — {q.author}
                                     </Text>
                                   </View>
-                                  {isCurrent && <Check size={14} color={tokens.accent} />}
+                                  {isCurrent && <Check size={14} color={BRAND_ACCENT} />}
                                 </Pressable>
                                 <View className="flex-row items-center justify-between">
                                   <Pressable
@@ -386,7 +436,7 @@ export const MotivationQuotesModal: React.FC<MotivationQuotesModalProps> = ({
                       width: packPage === i ? 20 : 6,
                       height: 6,
                       borderRadius: 3,
-                      backgroundColor: packPage === i ? (tokens.premium ?? tokens.accent) : tokens.border,
+                      backgroundColor: packPage === i ? BRAND_ACCENT : tokens.border,
                     }}
                   />
                 ))}
@@ -396,11 +446,11 @@ export const MotivationQuotesModal: React.FC<MotivationQuotesModalProps> = ({
                 <Pressable
                   onPress={onOpenPremium}
                   className="p-4 rounded-2xl border items-center"
-                  style={{ backgroundColor: tokens.surface, borderColor: tokens.premium ?? tokens.accent }}
+                  style={{ backgroundColor: tokens.surface, borderColor: BRAND_ACCENT }}
                 >
                   <View className="flex-row items-center gap-1.5 mb-1">
-                    <Crown size={14} color={tokens.premium ?? tokens.accent} />
-                    <Text className="text-xs font-bold" style={{ color: tokens.textPrimary }}>
+                    <Crown size={14} color={BRAND_ACCENT} />
+                    <Text className="text-xs font-bold" style={{ color: BRAND_ACCENT }}>
                       Unlock the Quote Library
                     </Text>
                   </View>
@@ -413,7 +463,16 @@ export const MotivationQuotesModal: React.FC<MotivationQuotesModalProps> = ({
           </ScrollView>
 
           <View style={[styles.footer, { borderTopColor: tokens.border, backgroundColor: tokens.surface }]}>
-            <Button onPress={onClose} fullWidth>Done</Button>
+            <Pressable
+              onPress={onClose}
+              accessibilityRole="button"
+              style={({ pressed }) => [
+                styles.doneButton,
+                { opacity: pressed ? 0.85 : 1 },
+              ]}
+            >
+              <Text style={styles.doneButtonText}>Done</Text>
+            </Pressable>
           </View>
      </BottomSheet>
   );
@@ -422,7 +481,15 @@ export const MotivationQuotesModal: React.FC<MotivationQuotesModalProps> = ({
 const styles = StyleSheet.create({
   scroll: { flex: 1 },
   scrollContent: { padding: 16, paddingBottom: 24 },
-  quoteHero: { padding: 18, borderRadius: 24, borderWidth: 1, marginBottom: 24 },
+  quoteHero: {
+    padding: 18,
+    borderRadius: 24,
+    borderWidth: 1,
+    marginBottom: 24,
+    position: 'relative',
+    overflow: 'hidden',
+  },
+  heroGlow: { position: 'absolute', top: -82, right: -78 },
   heroTopRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 18 },
   heroIcon: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
   eyebrow: { fontSize: 10, fontWeight: '800', letterSpacing: 1.15 },
@@ -440,6 +507,17 @@ const styles = StyleSheet.create({
   customQuoteRow: { padding: 14, borderRadius: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   librarySection: { marginBottom: 4 },
   libraryHint: { fontSize: 11, marginBottom: 12 },
+  premiumBadge: { borderWidth: 1 },
   packQuoteBody: { gap: 8 },
   footer: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 16, borderTopWidth: 1 },
+  doneButton: {
+    height: 44,
+    width: '100%',
+    borderRadius: 12,
+    backgroundColor: BRAND_ACCENT,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 20,
+  },
+  doneButtonText: { color: '#000000', fontSize: 14, fontWeight: '700' },
 });

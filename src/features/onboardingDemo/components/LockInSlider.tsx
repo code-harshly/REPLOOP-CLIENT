@@ -8,6 +8,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { useTheme } from '../../../theme/tokens';
 import { ChevronIcon, PlayTriangleIcon } from './RnIcons';
 
 const USE_NATIVE_DRIVER = Platform.OS !== 'web';
@@ -23,6 +24,8 @@ export function LockInSlider({
   disabled = false,
   errorMessage,
 }: LockInSliderProps) {
+  const { tokens, resolvedMode } = useTheme();
+  const isDark = resolvedMode === 'dark';
   const dragX = useRef(new Animated.Value(0)).current;
   const [trackWidth, setTrackWidth] = useState(320);
   const completingRef = useRef(false);
@@ -113,13 +116,21 @@ export function LockInSlider({
           accessibilityState={{ disabled }}
           style={({ pressed }) => [
             styles.track,
+            {
+              backgroundColor: isDark ? '#1A2024' : '#F4F6F8',
+              borderColor: isDark ? 'rgba(255,255,255,0.08)' : '#DCE3E8',
+            },
             disabled && styles.trackDisabled,
-            pressed && !disabled && styles.trackPressed,
+            pressed &&
+              !disabled && {
+                backgroundColor: isDark ? '#20282D' : '#EDF2F5',
+              },
           ]}
         >
           <Animated.View
             style={[
               styles.thumb,
+              { backgroundColor: isDark ? '#FFFFFF' : '#00B4D8' },
               { transform: [{ translateX: dragX }] },
             ]}
           >
@@ -128,11 +139,25 @@ export function LockInSlider({
 
           <View pointerEvents="none" style={styles.labelOverlay}>
             <View style={styles.labelRow}>
-              <Text style={styles.labelText}>Lock in</Text>
+              <Text style={[styles.labelText, { color: tokens.textPrimary }]}>
+                Lock in
+              </Text>
               <View style={styles.chevrons}>
-                <ChevronIcon color="#FFFFFF" size={8} opacity={0.9} />
-                <ChevronIcon color="#FFFFFF" size={8} opacity={0.55} />
-                <ChevronIcon color="#FFFFFF" size={8} opacity={0.25} />
+                <ChevronIcon
+                  color={isDark ? '#FFFFFF' : tokens.textSecondary}
+                  size={8}
+                  opacity={0.9}
+                />
+                <ChevronIcon
+                  color={isDark ? '#FFFFFF' : tokens.textSecondary}
+                  size={8}
+                  opacity={0.55}
+                />
+                <ChevronIcon
+                  color={isDark ? '#FFFFFF' : tokens.textSecondary}
+                  size={8}
+                  opacity={0.25}
+                />
               </View>
             </View>
           </View>
@@ -140,7 +165,10 @@ export function LockInSlider({
       </View>
 
       {errorMessage ? (
-        <Text accessibilityRole="alert" style={styles.errorAlert}>
+        <Text
+          accessibilityRole="alert"
+          style={[styles.errorAlert, { color: isDark ? '#FCA5A5' : '#B42318' }]}
+        >
           {errorMessage}
         </Text>
       ) : null}
@@ -174,9 +202,6 @@ const styles = StyleSheet.create({
     padding: 8,
     flexDirection: 'row',
     alignItems: 'center',
-  },
-  trackPressed: {
-    backgroundColor: '#20282D',
   },
   trackDisabled: {
     opacity: 0.6,
@@ -214,7 +239,6 @@ const styles = StyleSheet.create({
     fontFamily: FONT_DISPLAY,
     fontSize: 16,
     fontWeight: '600',
-    color: '#FFFFFF',
   },
   chevrons: {
     flexDirection: 'row',

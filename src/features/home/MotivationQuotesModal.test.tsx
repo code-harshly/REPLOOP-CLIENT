@@ -1,4 +1,5 @@
 import { act, create } from 'react-test-renderer';
+import { StyleSheet, TextInput } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ThemeProvider } from '../../theme/tokens';
 import { MotivationQuotesModal } from './MotivationQuotesModal';
@@ -35,5 +36,11 @@ describe('MotivationQuotesModal', () => {
       );
     });
     expect(JSON.stringify(tree!.toJSON())).toContain('Bhagavad Gita');
+
+    const quoteInput = tree!.root.findByType(TextInput);
+    act(() => quoteInput.props.onFocus());
+    expect(StyleSheet.flatten(quoteInput.props.style).borderColor).toBe('#00B4D8');
+
+    act(() => tree!.unmount());
   });
 });

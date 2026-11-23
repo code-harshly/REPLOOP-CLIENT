@@ -60,7 +60,7 @@ export function getInitialOnboardingProfile(
       getSuggestedTargetWeight(goalType, currentWeight, currentWeight),
     lossPace: user.onboardingPlan?.lossPace ?? 'balanced',
     autoAdjustCalories: user.onboardingPlan?.autoAdjustCalories ?? true,
-    leaderboardMode: user.leaderboardCohort ?? 'home',
+    leaderboardMode: 'gym',
     gymId: user.leaderboardGymId ?? null,
     gymName: user.leaderboardGymName ?? '',
     gymLocation: user.leaderboardGymCity ?? '',
@@ -89,7 +89,7 @@ export function toOnboardingPayload(
     primaryGoal,
     activityLevel: ACTIVITY_TO_LEVEL[profile.activityLevel],
     age: user.dob ? calculateAge(user.dob) : 25,
-    leaderboardCohort: profile.leaderboardMode,
+    leaderboardCohort: 'gym',
     leaderboardGymId:
       profile.leaderboardMode === 'gym' ? profile.gymId : null,
     leaderboardGymName:

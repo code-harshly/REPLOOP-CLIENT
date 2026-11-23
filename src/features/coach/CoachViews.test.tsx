@@ -371,6 +371,18 @@ describe('AI chat membership gate', () => {
     act(() => tree.unmount());
   });
 
+  it('prefills the AI composer with the exercise-specific plateau prompt', () => {
+    localDb.setUser(makeUser(false));
+    const prompt = 'I hit a plateau on Bench Press. Help me out.';
+    const tree = mount(<AiChatScreen onBack={() => {}} initialPrompt={prompt} />);
+
+    const composer = tree.root
+      .findAllByType(TextInput)
+      .find((input) => input.props.placeholder === 'Ask anything...');
+    expect(composer?.props.value).toBe(prompt);
+    act(() => tree.unmount());
+  });
+
   it('the paywall reply opens the membership modal', async () => {
     localDb.setUser(makeUser(false));
     const tree = mount(<AiChatScreen onBack={() => {}} />);

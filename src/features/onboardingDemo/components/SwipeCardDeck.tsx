@@ -6,15 +6,18 @@ import {
   StyleSheet,
   View,
 } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { useTheme } from '../../../theme/tokens';
 import { clamp } from '../utils/fitness';
+import { ONBOARDING_CARD_PALETTES, OnboardingCardId } from './cardPalette';
 import { ChevronIcon } from './RnIcons';
 
 const USE_NATIVE_DRIVER = Platform.OS !== 'web';
 const CARD_STEP_WIDTH = 236;
 
 export interface DeckCardItem {
-  id: string;
+  id: OnboardingCardId;
   label: string;
   render: (isActive: boolean) => ReactNode;
 }
@@ -32,6 +35,8 @@ export function SwipeCardDeck({
   onSelectIndex,
   clipOverflow = false,
 }: SwipeCardDeckProps) {
+  const { tokens, resolvedMode } = useTheme();
+  const isDark = resolvedMode === 'dark';
   const scrollIndex = useRef(new Animated.Value(activeIndex)).current;
   const activeIndexRef = useRef(activeIndex);
   const cardsLenRef = useRef(cards.length);
@@ -117,6 +122,28 @@ export function SwipeCardDeck({
           style={styles.stage}
         >
           {cards.map((card, index) => {
+            const glowOpacity = scrollIndex.interpolate({
+              inputRange: [index - 1, index, index + 1],
+              outputRange: [0, 0.34, 0],
+              extrapolate: 'clamp',
+            });
+            const palette = ONBOARDING_CARD_PALETTES[card.id];
+            return (
+              <Animated.View
+                key={`${card.id}-glow`}
+                pointerEvents="none"
+                style={[
+                  styles.ambientGlow,
+                  {
+                    backgroundColor: palette.glow,
+                    shadowColor: palette.glow,
+                    opacity: glowOpacity,
+                  },
+                ]}
+              />
+            );
+          })}
+          {cards.map((card, index) => {
             const offset = index - activeIndex;
             const isActive = offset === 0;
             const isAdjacent = Math.abs(offset) === 1;
@@ -168,6 +195,12 @@ export function SwipeCardDeck({
               outputRange: [0, 0.85, 1, 0.55, 0],
               extrapolate: 'clamp',
             });
+            const colorOpacity = scrollIndex.interpolate({
+              inputRange: [index - 1, index, index + 1],
+              outputRange: [0, 1, 0],
+              extrapolate: 'clamp',
+            });
+            const palette = ONBOARDING_CARD_PALETTES[card.id];
 
             return (
               <Animated.View
@@ -180,6 +213,8 @@ export function SwipeCardDeck({
                   {
                     zIndex: isActive ? 30 : isAdjacent ? 15 : 5,
                     opacity,
+                    shadowColor: palette.glow,
+                    shadowOpacity: isActive ? 0.16 : 0,
                     transform: [
                       { translateX },
                       { translateY },
@@ -189,19 +224,39 @@ export function SwipeCardDeck({
                   },
                 ]}
               >
-                {isAdjacent && (
-                  <Pressable
-                    onPress={() => onSelectIndex(index)}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Switch to ${card.label}`}
-                    style={styles.inactiveOverlayTrigger}
+                <View style={styles.cardClip}>
+                  <LinearGradient
+                    pointerEvents="none"
+                    colors={['#20272C', '#141A1E']}
+                    start={{ x: 0.08, y: 0 }}
+                    end={{ x: 0.94, y: 1 }}
+                    style={styles.cardGradient}
                   />
-                )}
-                <View
-                  pointerEvents={isActive ? 'auto' : 'none'}
-                  style={[styles.cardInner, !isActive && styles.inactiveInner]}
-                >
-                  {card.render(isActive)}
+                  <Animated.View
+                    pointerEvents="none"
+                    style={[styles.cardGradient, { opacity: colorOpacity }]}
+                  >
+                    <LinearGradient
+                      colors={palette.gradient}
+                      start={{ x: 0.08, y: 0 }}
+                      end={{ x: 0.94, y: 1 }}
+                      style={StyleSheet.absoluteFill}
+                    />
+                  </Animated.View>
+                  {isAdjacent && (
+                    <Pressable
+                      onPress={() => onSelectIndex(index)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Switch to ${card.label}`}
+                      style={styles.inactiveOverlayTrigger}
+                    />
+                  )}
+                  <View
+                    pointerEvents={isActive ? 'auto' : 'none'}
+                    style={[styles.cardInner, !isActive && styles.inactiveInner]}
+                  >
+                    {card.render(isActive)}
+                  </View>
                 </View>
               </Animated.View>
             );
@@ -216,9 +271,21 @@ export function SwipeCardDeck({
           accessibilityRole="button"
           accessibilityLabel="Previous card"
           accessibilityState={{ disabled: !canGoPrev }}
-          style={[styles.navArrowBtn, !canGoPrev && styles.navArrowDisabled]}
+          style={[
+            styles.navArrowBtn,
+            {
+              backgroundColor: isDark ? 'rgba(255,255,255,0.04)' : '#F4F6F8',
+              borderColor: isDark ? 'transparent' : tokens.border,
+              borderWidth: isDark ? 0 : 1,
+            },
+            !canGoPrev && styles.navArrowDisabled,
+          ]}
         >
-          <ChevronIcon direction="left" color="#FFFFFF" size={9} />
+          <ChevronIcon
+            direction="left"
+            color={isDark ? '#FFFFFF' : tokens.textPrimary}
+            size={9}
+          />
         </Pressable>
 
         <View
@@ -237,7 +304,18 @@ export function SwipeCardDeck({
                 accessibilityLabel={`Card ${index + 1}: ${card.label}`}
                 style={styles.dashHitTarget}
               >
-                <View style={active ? styles.dashActive : styles.dashInactive} />
+                <View
+                  style={[
+                    active ? styles.dashActive : styles.dashInactive,
+                    {
+                      backgroundColor: active
+                        ? tokens.textPrimary
+                        : isDark
+                          ? 'rgba(255,255,255,0.32)'
+                          : 'rgba(10,10,10,0.28)',
+                    },
+                  ]}
+                />
               </Pressable>
             );
           })}
@@ -249,9 +327,21 @@ export function SwipeCardDeck({
           accessibilityRole="button"
           accessibilityLabel="Next card"
           accessibilityState={{ disabled: !canGoNext }}
-          style={[styles.navArrowBtn, !canGoNext && styles.navArrowDisabled]}
+          style={[
+            styles.navArrowBtn,
+            {
+              backgroundColor: isDark ? 'rgba(255,255,255,0.04)' : '#F4F6F8',
+              borderColor: isDark ? 'transparent' : tokens.border,
+              borderWidth: isDark ? 0 : 1,
+            },
+            !canGoNext && styles.navArrowDisabled,
+          ]}
         >
-          <ChevronIcon direction="right" color="#FFFFFF" size={9} />
+          <ChevronIcon
+            direction="right"
+            color={isDark ? '#FFFFFF' : tokens.textPrimary}
+            size={9}
+          />
         </Pressable>
       </View>
     </View>
@@ -277,15 +367,27 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  ambientGlow: {
+    position: 'absolute',
+    top: 42,
+    left: '50%',
+    width: 260,
+    height: 310,
+    marginLeft: -130,
+    borderRadius: 160,
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.9,
+    shadowRadius: 48,
+    elevation: 18,
+  },
   cardShell: {
     position: 'absolute',
     width: 302,
     height: 360,
-    borderRadius: 32,
-    padding: 24,
+    borderRadius: 26,
   },
   activeCard: {
-    backgroundColor: '#00B4D8',
+    backgroundColor: 'transparent',
     shadowColor: '#00B4D8',
     shadowOffset: { width: 0, height: 18 },
     shadowOpacity: 0.28,
@@ -293,9 +395,19 @@ const styles = StyleSheet.create({
     elevation: 12,
   },
   inactiveCard: {
-    backgroundColor: '#1E2429',
+    backgroundColor: 'transparent',
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.1)',
+  },
+  cardGradient: {
+    ...StyleSheet.absoluteFill,
+    borderRadius: 26,
+  },
+  cardClip: {
+    ...StyleSheet.absoluteFill,
+    borderRadius: 26,
+    overflow: 'hidden',
+    padding: 24,
   },
   inactiveOverlayTrigger: {
     position: 'absolute',
@@ -304,7 +416,7 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
     zIndex: 20,
-    borderRadius: 32,
+    borderRadius: 26,
   },
   cardInner: {
     flex: 1,

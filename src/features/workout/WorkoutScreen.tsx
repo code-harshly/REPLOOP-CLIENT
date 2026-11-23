@@ -49,6 +49,7 @@ import {
   ChevronDown,
   ChevronUp,
   Dumbbell,
+  Bot,
 } from 'lucide-react-native';
 import { ActiveWorkoutView } from './ActiveWorkoutView';
 import { TemplateDetailScreen } from './TemplateDetailScreen';
@@ -58,6 +59,7 @@ import { PremiumSheet } from '../explore/PremiumSheet';
 import { ExercisePickerScreen } from './ExercisePickerScreen';
 import { ExerciseThumbnail } from './ExerciseThumbnail';
 import { ReploopFeedbackScreen } from '../feedback/ReploopFeedbackScreen';
+import { WorkoutCompletionScreen } from './WorkoutCompletionScreen';
 
 export function shouldRequestFirstWorkoutFeedback(
   sessions: Pick<WorkoutSession, 'id' | 'status' | 'deletedAt'>[],
@@ -92,11 +94,17 @@ export function getLiveLinkedCoachIds(
 interface WorkoutScreenProps {
   onOpenExplore: () => void;
   onTemplateEditorVisibilityChange?: (visible: boolean) => void;
+  onCompletionVisibilityChange?: (visible: boolean) => void;
+  onAskAiAboutExercise?: (prompt: string) => void;
+  onCreateWorkoutWithAi?: (prompt: string) => void;
 }
 
 export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({
   onOpenExplore,
   onTemplateEditorVisibilityChange,
+  onCompletionVisibilityChange,
+  onAskAiAboutExercise,
+  onCreateWorkoutWithAi,
 }) => {
   const { tokens, resolvedMode } = useTheme();
   const insets = useSafeAreaInsets();
@@ -130,16 +138,21 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({
   const [editingTemplate, setEditingTemplate] = useState<WorkoutTemplate | null>(null);
   const [templateEditorInitial, setTemplateEditorInitial] = useState<WorkoutTemplate | null>(null);
   const [showTemplateDiscardConfirm, setShowTemplateDiscardConfirm] = useState(false);
+  const [isCreateWorkoutOptionsOpen, setIsCreateWorkoutOptionsOpen] = useState(false);
   const [exercisePickerOpen, setExercisePickerOpen] = useState(false);
   const [showPremium, setShowPremium] = useState(false);
   const [feedbackWorkoutName, setFeedbackWorkoutName] = useState('');
   const [showWorkoutFeedback, setShowWorkoutFeedback] = useState(false);
+  const [feedbackAfterCompletion, setFeedbackAfterCompletion] = useState(false);
+  const [completionSession, setCompletionSession] = useState<WorkoutSession | null>(null);
   const [isWorkoutPreviewOpen, setIsWorkoutPreviewOpen] = useState(false);
   const [previewTemplate, setPreviewTemplate] = useState<WorkoutTemplate | null>(null);
   // Full-screen template detail (ActiveWorkoutView-style, read-only).
   // Set when a template card's info area is tapped; cleared on back/start.
   const [detailTemplateId, setDetailTemplateId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<WorkoutTemplate | null>(null);
+
+  useEffect(() => () => onCompletionVisibilityChange?.(false), [onCompletionVisibilityChange]);
 
   const finishTemplateEditor = () => {
     setIsTemplateEditorOpen(false);
@@ -314,6 +327,29 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({
     setDetailTemplateId(null);
   };
 
+  const startNewTemplateCreation = () => {
+    setIsCreateWorkoutOptionsOpen(false);
+    if (!canCreateTemplate(localDb.getTemplates(), localDb.getUser())) {
+      setShowPremium(true);
+      return;
+    }
+    const template: WorkoutTemplate = {
+      id: generateId(),
+      userId: localDb.getUser()?.id || 'default_user',
+      name: '',
+      notes: '',
+      sortOrder: templates.length,
+      exercises: [],
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    setEditingTemplate(template);
+    setTemplateEditorInitial(template);
+    setShowTemplateDiscardConfirm(false);
+    setIsTemplateEditorOpen(true);
+    onTemplateEditorVisibilityChange?.(true);
+  };
+
   const detailTemplate = detailTemplateId
     ? templates.find((t) => t.id === detailTemplateId && !t.deletedAt) ?? null
     : null;
@@ -347,8 +383,17 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({
 
     localDb.upsertSession(updated);
     setActiveSession(null);
-    if (shouldAskForFeedback) {
-      setFeedbackWorkoutName(activeSession.name);
+    setFeedbackWorkoutName(activeSession.name);
+    setFeedbackAfterCompletion(shouldAskForFeedback);
+    setCompletionSession(updated);
+    onCompletionVisibilityChange?.(true);
+  };
+
+  const handleCompletionDone = () => {
+    setCompletionSession(null);
+    onCompletionVisibilityChange?.(false);
+    if (feedbackAfterCompletion) {
+      setFeedbackAfterCompletion(false);
       setShowWorkoutFeedback(true);
     }
   };
@@ -403,6 +448,20 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({
         onDiscardSession={confirmDiscardSession}
         onMinimize={() => {}}
         elapsedSeconds={elapsedSeconds}
+        onAskAiAboutExercise={onAskAiAboutExercise}
+      />
+    );
+  }
+
+  if (completionSession) {
+    return (
+      <WorkoutCompletionScreen
+        session={completionSession}
+        allSessions={sessions}
+        allSets={allSets}
+        weightUnit={localDb.getUser()?.unitPrefs?.weight === 'lb' ? 'lb' : 'kg'}
+        onDone={handleCompletionDone}
+        onAskAiAboutExercise={onAskAiAboutExercise}
       />
     );
   }
@@ -479,27 +538,7 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({
                 YOUR ROUTINES
               </Text>
               <Button
-                onPress={() => {
-                  if (!canCreateTemplate(localDb.getTemplates(), localDb.getUser())) {
-                    setShowPremium(true);
-                    return;
-                  }
-                  const template: WorkoutTemplate = {
-                    id: generateId(),
-                    userId: localDb.getUser()?.id || 'default_user',
-                    name: '',
-                    notes: '',
-                    sortOrder: templates.length,
-                    exercises: [],
-                    createdAt: new Date().toISOString(),
-                    updatedAt: new Date().toISOString(),
-                  };
-                  setEditingTemplate(template);
-                  setTemplateEditorInitial(template);
-                  setShowTemplateDiscardConfirm(false);
-                  setIsTemplateEditorOpen(true);
-                  onTemplateEditorVisibilityChange?.(true);
-                }}
+                onPress={() => setIsCreateWorkoutOptionsOpen(true)}
                 size="sm"
                 variant="secondary"
                 icon={<Plus size={14} color={tokens.textPrimary} />}
@@ -910,6 +949,48 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({
       />
 
       <PremiumSheet isOpen={showPremium} onClose={() => setShowPremium(false)} />
+
+      <Dialog
+        isOpen={isCreateWorkoutOptionsOpen}
+        onClose={() => setIsCreateWorkoutOptionsOpen(false)}
+        title="Create a workout"
+        description="Choose how you want to get started."
+        cancelText="Cancel"
+      >
+        <View style={{ gap: SPACING.sm }}>
+          <Button
+            fullWidth
+            onPress={startNewTemplateCreation}
+            icon={<Plus size={16} color="#000000" />}
+          >
+            Create New Template
+          </Button>
+          <Button
+            fullWidth
+            variant="secondary"
+            onPress={() => {
+              setIsCreateWorkoutOptionsOpen(false);
+              handleStartSession();
+            }}
+            icon={<Dumbbell size={16} color={tokens.accent} />}
+          >
+            Start Empty Workout
+          </Button>
+          <Button
+            fullWidth
+            variant="secondary"
+            onPress={() => {
+              setIsCreateWorkoutOptionsOpen(false);
+              onCreateWorkoutWithAi?.(
+                'Help me create a workout template in REPLOOP. Ask about my training goal, experience, available equipment, and preferred session length if needed, then suggest a clear routine with exercises, sets, reps, and rest periods.',
+              );
+            }}
+            icon={<Bot size={16} color={tokens.accent} />}
+          >
+            Create with AI
+          </Button>
+        </View>
+      </Dialog>
 
       <Dialog
         isOpen={deleteTarget !== null}

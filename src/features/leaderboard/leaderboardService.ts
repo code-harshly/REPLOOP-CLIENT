@@ -17,6 +17,9 @@ export interface LeaderboardEntry {
   isCurrentUser: boolean;
 }
 
+export type LeaderboardPeriod = 'weekly' | 'monthly' | 'world';
+export type LeaderboardScope = 'global' | 'gym' | 'home';
+
 export interface LeaderboardSettings {
   setup: LeaderboardSetup;
   hasCohort: boolean;
@@ -62,7 +65,7 @@ interface ProfileUpsert {
   sex: 'male' | 'female' | null;
   height_cm: number;
   weight_kg: number;
-  leaderboard_cohort: 'gym' | 'home' | null;
+  leaderboard_cohort: 'gym' | null;
   leaderboard_gym_id: string | null;
   leaderboard_opt_in: boolean;
   updated_at: string;
@@ -79,13 +82,16 @@ const settingsCache = new Map<string, LeaderboardSettings>();
 const weeklyLeaderboardCache = new Map<string, LeaderboardEntry[]>();
 const weeklyLeaderboardRequests = new Map<string, Promise<LeaderboardEntry[]>>();
 
-function weeklyCacheKey(userId: string, cohort: 'gym' | 'home') {
-  return `${userId}:${cohort}`;
+function leaderboardCacheKey(userId: string, scope: LeaderboardScope, period: LeaderboardPeriod) {
+  return `${userId}:${scope}:${period}`;
 }
 
-function clearWeeklyLeaderboardCache(userId: string) {
+function clearLeaderboardCache(userId: string) {
   for (const key of weeklyLeaderboardCache.keys()) {
     if (key.startsWith(`${userId}:`)) weeklyLeaderboardCache.delete(key);
+  }
+  for (const key of weeklyLeaderboardRequests.keys()) {
+    if (key.startsWith(`${userId}:`)) weeklyLeaderboardRequests.delete(key);
   }
 }
 
@@ -109,7 +115,7 @@ function profileValues(user: User, updatedAt: string): ProfileUpsert {
     sex: user.sex ?? null,
     height_cm: user.heightCm,
     weight_kg: user.weightKg,
-    leaderboard_cohort: user.leaderboardCohort ?? null,
+    leaderboard_cohort: user.leaderboardCohort === 'gym' ? 'gym' : null,
     leaderboard_gym_id: user.leaderboardGymId ?? null,
     leaderboard_opt_in: user.leaderboardOptIn ?? false,
     updated_at: updatedAt,
@@ -136,7 +142,7 @@ export async function fetchLeaderboardSettings(): Promise<LeaderboardSettings> {
   const hasCohort = row?.cohort === 'gym' || row?.cohort === 'home';
   const settings: LeaderboardSettings = {
     setup: {
-      cohort: row?.cohort === 'gym' ? 'gym' : 'home',
+      cohort: 'gym',
       gymId: row?.gym_id ?? null,
       gymName: row?.gym_name ?? '',
       gymCity: row?.gym_city ?? '',
@@ -189,11 +195,12 @@ export async function createGym(name: string, city: string): Promise<GymOption> 
 }
 
 export async function fetchWeeklyLeaderboard(
-  cohort: 'gym' | 'home',
+  scope: LeaderboardScope = 'global',
+  period: LeaderboardPeriod = 'weekly',
   forceRefresh = false
 ): Promise<LeaderboardEntry[]> {
   const ctx = await requireSession();
-  const key = weeklyCacheKey(ctx.userId, cohort);
+  const key = leaderboardCacheKey(ctx.userId, scope, period);
   const cached = weeklyLeaderboardCache.get(key);
   if (!forceRefresh && cached) return cached;
   const pending = weeklyLeaderboardRequests.get(key);
@@ -201,8 +208,8 @@ export async function fetchWeeklyLeaderboard(
 
   const request = (async () => {
     const { data, error } = await leaderboardClient(ctx.client).rpc<WeeklyLeaderboardRow[]>(
-      'get_weekly_workout_leaderboard',
-      { requested_cohort: cohort }
+      'get_workout_leaderboard',
+      { requested_scope: scope, requested_period: period }
     );
     if (error) throw new Error(error.message);
     const entries = mapWeeklyLeaderboardRows(data ?? []);
@@ -237,23 +244,20 @@ export async function setLeaderboardOptIn(optIn: boolean): Promise<void> {
   const updated = { ...user, leaderboardOptIn: optIn, updatedAt };
   await saveProfile(ctx, updated, updatedAt);
   localDb.setUser(updated);
-  clearWeeklyLeaderboardCache(ctx.userId);
+  clearLeaderboardCache(ctx.userId);
 }
 
 export async function saveLeaderboardSetup(setup: LeaderboardSetup): Promise<void> {
-  if (setup.cohort === 'gym' && !setup.gymId) {
-    throw new Error('Choose a gym before saving Gym leaderboard settings.');
-  }
   const user = localDb.getUser();
   if (!user) throw new Error('Sign in again to update leaderboard settings.');
   const ctx = await requireSession();
   const updatedAt = new Date().toISOString();
   const updated = {
     ...user,
-    leaderboardCohort: setup.cohort,
-    leaderboardGymId: setup.cohort === 'gym' ? setup.gymId : undefined,
-    leaderboardGymName: setup.cohort === 'gym' ? setup.gymName : '',
-    leaderboardGymCity: setup.cohort === 'gym' ? setup.gymCity : '',
+    leaderboardCohort: setup.gymId ? ('gym' as const) : undefined,
+    leaderboardGymId: setup.gymId ?? undefined,
+    leaderboardGymName: setup.gymId ? setup.gymName : '',
+    leaderboardGymCity: setup.gymId ? setup.gymCity : '',
     leaderboardOptIn: setup.optIn,
     updatedAt,
   };
@@ -263,5 +267,5 @@ export async function saveLeaderboardSetup(setup: LeaderboardSetup): Promise<voi
     setup: { ...setup },
     hasCohort: true,
   });
-  clearWeeklyLeaderboardCache(ctx.userId);
+  clearLeaderboardCache(ctx.userId);
 }

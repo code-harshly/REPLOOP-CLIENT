@@ -194,7 +194,7 @@ describe('ExploreScreen', () => {
     expect(textOf(tree)).toContain('preview');
     expect(textOf(tree)).toContain('Unlock Premium');
     pressButtonContaining(tree, 'Unlock Premium');
-    expect(textOf(tree)).toContain('Go Premium');
+    expect(textOf(tree)).toContain('Track Smarter.');
     act(() => tree.unmount());
   });
 
@@ -296,7 +296,7 @@ describe('ExploreScreen', () => {
     act(() => {
       addBtn!.props.onPress();
     });
-    expect(textOf(tree)).toContain('Go Premium');
+    expect(textOf(tree)).toContain('Track Smarter.');
     expect(localDb.getTemplates().find((t) => t.name === 'Dumbbell Upper Body')).toBeUndefined();
     act(() => tree.unmount());
   });
@@ -370,7 +370,7 @@ describe('ExploreScreen', () => {
     expect(textOf(tree)).toContain('preview');
     expect(textOf(tree)).toContain('Unlock Premium');
     pressButtonContaining(tree, 'Unlock Premium');
-    expect(textOf(tree)).toContain('Go Premium');
+    expect(textOf(tree)).toContain('Track Smarter.');
     act(() => tree.unmount());
   });
 
@@ -525,7 +525,7 @@ describe('Explore programs', () => {
     openProgramCard(tree, 'Golden Era Arnold Split');
     expect(textOf(tree)).toContain('Unlock Premium');
     pressButtonContaining(tree, 'Unlock Premium');
-    expect(textOf(tree)).toContain('Go Premium');
+    expect(textOf(tree)).toContain('Track Smarter.');
     act(() => tree.unmount());
   });
 
@@ -534,7 +534,7 @@ describe('Explore programs', () => {
     openProgramCard(tree, 'Pro Cut Full Day');
     expect(textOf(tree)).toContain('Unlock Premium');
     pressButtonContaining(tree, 'Unlock Premium');
-    expect(textOf(tree)).toContain('Go Premium');
+    expect(textOf(tree)).toContain('Track Smarter.');
     act(() => tree.unmount());
   });
 

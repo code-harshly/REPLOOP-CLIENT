@@ -10,6 +10,7 @@ interface SquircleToggleProps {
   mode?: 'binary' | 'segmented';
   offLabel?: string;
   onLabel?: string;
+  accentColor?: string;
 }
 
 export function SquircleToggle({
@@ -19,6 +20,7 @@ export function SquircleToggle({
   mode = 'binary',
   offLabel = 'Off',
   onLabel = 'On',
+  accentColor = '#00B4D8',
 }: SquircleToggleProps) {
   const thumbTranslate = useRef(
     new Animated.Value(checked ? (mode === 'segmented' ? 60 : 52) : 0)
@@ -47,6 +49,7 @@ export function SquircleToggle({
           pointerEvents="none"
           style={[
             styles.segmentedThumb,
+            { backgroundColor: accentColor },
             { transform: [{ translateX: thumbTranslate }] },
           ]}
         />
@@ -100,6 +103,7 @@ export function SquircleToggle({
         pointerEvents="none"
         style={[
           styles.binaryThumb,
+          { backgroundColor: accentColor },
           { transform: [{ translateX: thumbTranslate }] },
         ]}
       />

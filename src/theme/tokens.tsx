@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { useColorScheme } from 'react-native';
 import { ThemeTokens, ThemeMode } from '../types';
 import { safeStorage } from '../storage/storageAdapter';
@@ -89,28 +89,34 @@ const ThemeContext = createContext<ThemeContextType>({
 export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const systemColorScheme = useColorScheme();
   const [mode, setModeState] = useState<ThemeMode>('system');
+  const userChangedModeRef = useRef(false);
 
   useEffect(() => {
+    let active = true;
     const loadMode = async () => {
       try {
         const stored = await safeStorage.getItem(THEME_STORAGE_KEY);
-        if (stored === 'light' || stored === 'dark' || stored === 'system') {
+        if (
+          active &&
+          !userChangedModeRef.current &&
+          (stored === 'light' || stored === 'dark' || stored === 'system')
+        ) {
           setModeState(stored as ThemeMode);
         }
       } catch {
         // ignore
       }
     };
-    loadMode();
+    void loadMode();
+    return () => {
+      active = false;
+    };
   }, []);
 
   const setMode = (newMode: ThemeMode) => {
+    userChangedModeRef.current = true;
     setModeState(newMode);
-    try {
-      safeStorage.setItem(THEME_STORAGE_KEY, newMode);
-    } catch {
-      // ignore
-    }
+    void safeStorage.setItem(THEME_STORAGE_KEY, newMode);
   };
 
   // Resolve actual mode: explicit user choice overrides system

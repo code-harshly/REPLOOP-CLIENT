@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import NetInfo from '@react-native-community/netinfo';
-import { View, Text, ScrollView, Pressable, StyleSheet, Dimensions, RefreshControl, Platform, type ViewInstance } from 'react-native';
+import { View, Text, ScrollView, Pressable, StyleSheet, Dimensions, RefreshControl, Platform, Modal, type ViewInstance } from 'react-native';
 import { Image as ExpoImage } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../theme/tokens';
@@ -36,8 +36,13 @@ import {
   User as UserIcon,
   Settings,
   LogOut,
+  Sparkles,
+  X,
 } from 'lucide-react-native';
 import { ProfilePicturePreview } from '../../components/ui/ProfilePicturePreview';
+import { WorkoutCompletionScreen } from '../workout/WorkoutCompletionScreen';
+import { WorkoutDiagnosticCard } from '../workout/WorkoutDiagnosticCard';
+import type { WorkoutDiagnostic } from '../workout/workoutDiagnostics';
 import { WorkoutPreviewModal } from '../workout/WorkoutPreviewModal';
 import { QuickWorkoutModal } from '../workout/QuickWorkoutModal';
 import { MotivationQuotesModal } from './MotivationQuotesModal';
@@ -46,6 +51,7 @@ import { safeStorage } from '../../storage/storageAdapter';
 import { getMonthlyWorkoutStats } from './monthlyWorkoutStats';
 
 interface HomeScreenProps {
+  appOpenGeneration: number;
   user: User | null;
   onOpenProfile: () => void;
   onOpenSettings: () => void;
@@ -53,6 +59,7 @@ interface HomeScreenProps {
   onNavigateToWorkout: () => void;
   onOpenMuscleAnalysis: () => void;
   onOpenLeaderboard: () => void;
+  onAskAiAboutDiagnostic?: (prompt: string) => void;
 }
 
 interface TopLiftData {
@@ -82,15 +89,103 @@ const EXERCISE_BY_ID: Map<string, Exercise> = new Map(
   EXERCISE_LIBRARY.map((e) => [e.id, e])
 );
 
-// Quote-of-the-day storage: one pinned quote per calendar date.
-// Module-level cache: survives Home unmounts (mount-only-active tabs), so
-// returning to Home reuses today's quote synchronously with zero storage
-// reads and zero skeleton flash. Cold start fills it once.
+const POST_WORKOUT_PREVIEW_SESSION_ID = 'post-workout-ui-preview';
+const POST_WORKOUT_PREVIEW_STARTED_AT = new Date().toISOString();
+const POST_WORKOUT_PREVIEW_SESSION: WorkoutSession = {
+  id: POST_WORKOUT_PREVIEW_SESSION_ID,
+  userId: 'preview-user',
+  name: 'Full Body Preview',
+  startedAt: POST_WORKOUT_PREVIEW_STARTED_AT,
+  endedAt: POST_WORKOUT_PREVIEW_STARTED_AT,
+  durationSeconds: 3180,
+  status: 'completed',
+  createdAt: POST_WORKOUT_PREVIEW_STARTED_AT,
+  updatedAt: POST_WORKOUT_PREVIEW_STARTED_AT,
+};
+const POST_WORKOUT_PREVIEW_SETS: LoggedSet[] = [
+  { exerciseId: 'ex_bb_bench', weightKg: 60, reps: 10 },
+  { exerciseId: 'ex_lat_pulldown', weightKg: 50, reps: 12 },
+  { exerciseId: 'ex_leg_press', weightKg: 140, reps: 10 },
+].map((set, index) => ({
+  ...set,
+  id: `post-workout-ui-preview-set-${index + 1}`,
+  userId: 'preview-user',
+  sessionId: POST_WORKOUT_PREVIEW_SESSION_ID,
+  setIndex: 1,
+  type: 'working',
+  completed: true,
+  performedAt: POST_WORKOUT_PREVIEW_STARTED_AT,
+  createdAt: POST_WORKOUT_PREVIEW_STARTED_AT,
+  updatedAt: POST_WORKOUT_PREVIEW_STARTED_AT,
+}));
+
+const BENCH_DIAGNOSTIC_PREVIEWS: WorkoutDiagnostic[] = [
+  {
+    type: 'weight_plateau',
+    title: 'WEIGHT PLATEAU',
+    message: 'Stuck at 80 kg for 5 sessions? Let AI spot the bottleneck and fix your progression.',
+    prompt: 'Workout diagnostic: same top working weight of 80 kg for 5 consecutive sessions\nExercise: Barbell Bench Press\nCurrent session completed sets: Set 1: 80 kg × 8 reps\nMost recent previous session sets: Set 1: 80 kg × 8 reps',
+    exerciseId: 'ex_bb_bench',
+    cooldownScopeId: 'preview-plateau',
+  },
+  {
+    type: 'weight_drop',
+    title: 'LOAD DROP',
+    message: "Weight dropped on Barbell Bench Press today (50 kg → 45 kg). Want AI to check if it's fatigue, recovery, or pacing?",
+    prompt: 'Workout diagnostic: top working weight dropped from 50 kg to 45 kg\nExercise: Barbell Bench Press\nCurrent session completed sets: Set 1: 45 kg × 8 reps\nMost recent previous session sets: Set 1: 50 kg × 8 reps',
+    exerciseId: 'ex_bb_bench',
+    cooldownScopeId: 'preview-weight-drop',
+  },
+  {
+    type: 'rep_falloff',
+    title: 'SET FATIGUE',
+    message: 'Sharp rep drop across sets on Barbell Bench Press (12 → 9 → 6). Let AI optimize your rest times and set structure.',
+    prompt: 'Workout diagnostic: rep falloff from 12 to 9 to 6 reps at 50 kg\nExercise: Barbell Bench Press\nCurrent session completed sets: Set 1: 50 kg × 12 reps; Set 2: 50 kg × 9 reps; Set 3: 50 kg × 6 reps',
+    exerciseId: 'ex_bb_bench',
+    cooldownScopeId: 'preview-rep-falloff',
+  },
+  {
+    type: 'over_exertion',
+    title: 'INTENSITY CHECK',
+    message: 'That was a steep load jump from 50 kg to 65 kg on Barbell Bench Press. Let AI help protect your form and recovery.',
+    prompt: 'Workout diagnostic: over-exertion risk from a steep load jump\nExercise: Barbell Bench Press\nCurrent session completed sets: Set 1: 50 kg × 8 reps; Set 2: 65 kg × 5 reps',
+    exerciseId: 'ex_bb_bench',
+    cooldownScopeId: 'preview-over-exertion',
+  },
+];
+
+const POST_WORKOUT_DIAGNOSTIC_PREVIEWS: WorkoutDiagnostic[] = [
+  {
+    type: 'volume_intensity_dip',
+    title: 'SESSION TREND',
+    message: "Your volume is below your recent average and intensity is below your recent average. Let AI adjust your next session's targets.",
+    prompt: 'Workout diagnostic: volume / intensity dip\nWorkout: Full Body Preview\nCurrent session: 2,600 kg volume, 3.4 exercises/hour\nRecent sessions: 3,200 kg volume; 4.1 exercises/hour',
+    cooldownScopeId: 'preview-volume-intensity',
+  },
+  {
+    type: 'muscle_group_skipped',
+    title: 'MUSCLE GROUP SKIPPED',
+    message: 'You skipped Quads compared with recent sessions. Let AI rebalance your next targets.',
+    prompt: 'Workout diagnostic: key muscle groups were skipped\nWorkout: Full Body Preview\nSkipped muscle groups: Quads\nMuscles trained today: Chest, Back, Shoulders',
+    cooldownScopeId: 'preview-muscle-group',
+  },
+  {
+    type: 'return_after_break',
+    title: 'WELCOME BACK',
+    message: 'Back after 14 days away? Let AI recalibrate your targets for a safe return.',
+    prompt: 'Workout diagnostic: returning after a training break\nWorkout: Full Body Preview\nDays since last completed workout: 14\nCurrent completed sets: Set 1: 60 kg × 10 reps',
+    cooldownScopeId: 'preview-return-break',
+  },
+];
+
+// Module-level cache survives Home tab unmounts, so ordinary tab switches do
+// not reroll the quote.
 let quoteCache: {
   date: string;
   quote: string;
   customs: string[];
   selected: string;
+  appOpenGeneration: number;
 } | null = null;
 const getTodayKey = () => {
   const today = new Date();
@@ -108,7 +203,14 @@ const persistDailyQuote = async (quote: string) => {
   }
 };
 
+const pickQuoteDifferentFrom = (pool: readonly string[], previous: string) => {
+  const alternatives = pool.filter((candidate) => candidate !== previous);
+  const choices = alternatives.length > 0 ? alternatives : pool;
+  return choices[Math.floor(Math.random() * choices.length)] ?? getRandomQuoteObject().text;
+};
+
 export const HomeScreen: React.FC<HomeScreenProps> = ({
+  appOpenGeneration,
   user,
   onOpenProfile,
   onOpenSettings,
@@ -116,6 +218,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onNavigateToWorkout,
   onOpenMuscleAnalysis,
   onOpenLeaderboard,
+  onAskAiAboutDiagnostic,
 }) => {
   const { tokens, resolvedMode } = useTheme();
   // Single source of truth for weight display: profile pref, default kg.
@@ -126,14 +229,16 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     weightUnit === 'lb' ? Math.round(kgToLb(Math.abs(deltaKg))) : Math.abs(deltaKg);
   const avatarButtonRef = useRef<ViewInstance>(null);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
-  // Seeded from module cache when available — remounts (tab returns) paint
-  // instantly with today's quote instead of skeleton → storage → setState.
-  const [quote, setQuote] = useState(() => quoteCache?.quote ?? '');
-  // True once the launch effect has resolved the quote of the day.
+  // Reuse the in-memory quote on tab remounts within the same app open.
+  const [quote, setQuote] = useState(() =>
+    quoteCache?.appOpenGeneration === appOpenGeneration ? quoteCache.quote : ''
+  );
+  // True once the app-open quote has been resolved.
   // Until then the card shows neutral skeleton bars instead of the
   // placeholder text, so no wrong quote ever flashes on screen.
-  // Cached remounts start ready — no flash at all.
-  const [quoteReady, setQuoteReady] = useState(() => quoteCache !== null);
+  const [quoteReady, setQuoteReady] = useState(() =>
+    quoteCache?.appOpenGeneration === appOpenGeneration
+  );
   const [isQuotesModalOpen, setIsQuotesModalOpen] = useState(false);
   const [customQuotes, setCustomQuotes] = useState<string[]>(() => quoteCache?.customs ?? []);
   const [selectedCustomQuote, setSelectedCustomQuote] = useState<string>(() => quoteCache?.selected ?? '');
@@ -161,6 +266,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const [sessions, setSessions] = useState<WorkoutSession[]>(() => localDb.getSessions());
   const [allSets, setAllSets] = useState<LoggedSet[]>(() => localDb.getSets());
   const [isWorkoutPreviewOpen, setIsWorkoutPreviewOpen] = useState(false);
+  const [isPostWorkoutPreviewOpen, setIsPostWorkoutPreviewOpen] = useState(false);
+  const [isAiDiagnosticsPreviewOpen, setIsAiDiagnosticsPreviewOpen] = useState(false);
+  const [dismissedPreviewDiagnostics, setDismissedPreviewDiagnostics] = useState<string[]>([]);
   const [isQuickWorkoutOpen, setIsQuickWorkoutOpen] = useState(false);
   const [templates, setTemplates] = useState<WorkoutTemplate[]>(() => localDb.getTemplates());
   const [isStepsModalOpen, setIsStepsModalOpen] = useState(false);
@@ -219,9 +327,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     [sessions, allSets, nowMs],
   );
 
-  // Apply a quote immediately AND pin it as today's pick so tab switches
-  // and restarts (which remount Home and re-run the launch effect) can't
-  // wipe out manual shuffle / pin actions.
+  // Apply a quote immediately and keep it stable across tab switches.
   const applyQuote = (next: string) => {
     setQuote(next);
     const today = getTodayKey();
@@ -230,12 +336,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       quote: next,
       customs: quoteCache?.customs ?? customQuotes,
       selected: quoteCache?.selected ?? selectedCustomQuote,
+      appOpenGeneration,
     };
     void persistDailyQuote(next);
   };
 
   // Pick a fresh random quote (free base + customs + enabled premium packs).
-  // Used for manual Shuffle; the daily quote is handled by the launch effect.
+  // Used for manual Shuffle and app-open rotation.
   const shuffleQuote = (currentCustoms: string[] = customQuotes) => {
     const pool = resolveQuotePool(
       MOTIVATIONAL_QUOTES,
@@ -243,39 +350,28 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       isPremiumUser(localDb.getUser()),
       enabledPackIds
     );
-    if (pool.length === 0) return;
-    if (pool.length === 1) {
-      applyQuote(pool[0]);
-      return;
-    }
-
-    let next = pool[Math.floor(Math.random() * pool.length)];
-    let attempts = 0;
-    while (next === quote && attempts < 5) {
-      next = pool[Math.floor(Math.random() * pool.length)];
-      attempts++;
-    }
-    // Guarantee a visible change when the pool allows it.
-    if (next === quote) {
-      const other = pool.find((q) => q !== quote);
-      if (other !== undefined) next = other;
-    }
-    applyQuote(next);
+    applyQuote(pickQuoteDifferentFrom(pool, quote));
   };
 
-  // Load custom quotes, then show the quote of the day (fixed per date,
-  // re-rolled once daily so it changes day-to-day, not every re-open).
-  // Cached remounts skip storage entirely — same quote, zero flash.
+  // Resolve a new quote after each app launch/resume. A Home tab remount in
+  // the same app-open generation reuses the module cache without reading disk.
   useEffect(() => {
     const todayKey = getTodayKey();
-    if (quoteCache && quoteCache.date === todayKey && quoteCache.quote) {
+    if (
+      quoteCache &&
+      quoteCache.date === todayKey &&
+      quoteCache.quote &&
+      quoteCache.appOpenGeneration === appOpenGeneration
+    ) {
       return;
     }
+    setQuoteReady(false);
     let cancelled = false;
     const loadSettings = async () => {
       let loadedCustoms: string[] = [];
       let loadedSelected = '';
       let loadedEnabled: string[] = [...QUOTE_PACK_IDS];
+      let previousQuote = quoteCache?.quote ?? '';
 
       try {
         const savedPacks = await safeStorage.getItem('quote_packs_enabled');
@@ -316,19 +412,23 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         console.error('Home: Error loading settings', e);
       }
 
-      try {
-        const saved = await safeStorage.getItem('motivation_quote_of_day');
-        if (saved) {
-          const parsed = JSON.parse(saved);
-          if (parsed.date === todayKey && typeof parsed.quote === 'string' && parsed.quote) {
-            if (cancelled) return;
-            setQuote(parsed.quote);
-            quoteCache = { date: todayKey, quote: parsed.quote, customs: loadedCustoms, selected: loadedSelected };
-            return;
+      if (!previousQuote) {
+        try {
+          const saved = await safeStorage.getItem('motivation_quote_of_day');
+          if (saved) {
+            const parsed: unknown = JSON.parse(saved);
+            if (
+              typeof parsed === 'object' &&
+              parsed !== null &&
+              'quote' in parsed &&
+              typeof parsed.quote === 'string'
+            ) {
+              previousQuote = parsed.quote;
+            }
           }
+        } catch {
+          // Continue with the in-memory quote as the previous pick.
         }
-      } catch {
-        // fall through to re-roll
       }
 
       const pool = resolveQuotePool(
@@ -337,10 +437,16 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         isPremiumUser(localDb.getUser()),
         loadedEnabled
       );
-      const fresh = pool[Math.floor(Math.random() * pool.length)] ?? getRandomQuoteObject().text;
+      const fresh = pickQuoteDifferentFrom(pool, previousQuote);
       if (cancelled) return;
       setQuote(fresh);
-      quoteCache = { date: todayKey, quote: fresh, customs: loadedCustoms, selected: loadedSelected };
+      quoteCache = {
+        date: todayKey,
+        quote: fresh,
+        customs: loadedCustoms,
+        selected: loadedSelected,
+        appOpenGeneration,
+      };
       await persistDailyQuote(fresh);
     };
 
@@ -350,7 +456,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [appOpenGeneration]);
 
   const handleAddCustomQuote = async (newQ: string) => {
     const updated = [newQ, ...customQuotes];
@@ -862,7 +968,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               accessibilityLabel="REPLOOP logo"
             />
             <Text style={[styles.brandText, { color: tokens.textPrimary }]}>
-              REPLOOP
+              {premium ? 'REPLOOP PRO' : 'REPLOOP'}
             </Text>
           </View>
 
@@ -917,6 +1023,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     </Text>
                   ) : null}
                 </View>
+
               </View>
             }
             items={[
@@ -1396,6 +1503,26 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 </Text>
               </View>
             </Pressable>
+          </View>
+          <View style={{ flexDirection: 'row', gap: 10, marginTop: 10 }}>
+            <Button
+              onPress={() => setIsPostWorkoutPreviewOpen(true)}
+              icon={<Play size={14} color={tokens.onAccent} />}
+              style={{ flex: 1 }}
+            >
+              Test post-workout
+            </Button>
+            <Button
+              variant="secondary"
+              onPress={() => {
+                setDismissedPreviewDiagnostics([]);
+                setIsAiDiagnosticsPreviewOpen(true);
+              }}
+              icon={<Sparkles size={14} color={tokens.accent} />}
+              style={{ flex: 1 }}
+            >
+              Test AI diagnostics
+            </Button>
           </View>
         </View>
 
@@ -1957,7 +2084,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </View>
         </BottomSheet>
 
-        {/* Workout Preview Modal */}
         <WorkoutPreviewModal
           isOpen={isWorkoutPreviewOpen}
           onClose={() => setIsWorkoutPreviewOpen(false)}
@@ -1966,6 +2092,124 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           sets={allSets}
           onStartWorkout={handleStartWorkoutTemplate}
         />
+        <Modal
+          visible={isPostWorkoutPreviewOpen}
+          animationType="slide"
+          presentationStyle="fullScreen"
+          onRequestClose={() => setIsPostWorkoutPreviewOpen(false)}
+        >
+          <WorkoutCompletionScreen
+            session={POST_WORKOUT_PREVIEW_SESSION}
+            allSessions={[POST_WORKOUT_PREVIEW_SESSION]}
+            allSets={POST_WORKOUT_PREVIEW_SETS}
+            weightUnit={weightUnit}
+            onDone={() => setIsPostWorkoutPreviewOpen(false)}
+          />
+        </Modal>
+        <Modal
+          visible={isAiDiagnosticsPreviewOpen}
+          animationType="slide"
+          presentationStyle="fullScreen"
+          onRequestClose={() => setIsAiDiagnosticsPreviewOpen(false)}
+        >
+          <View style={{ flex: 1, backgroundColor: tokens.bg }}>
+            <View
+              style={{
+                paddingTop: insets.top + 12,
+                paddingHorizontal: 20,
+                paddingBottom: 14,
+                borderBottomWidth: 1,
+                borderBottomColor: tokens.border,
+                backgroundColor: tokens.surface,
+              }}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9 }}>
+                  <Sparkles size={20} color="#00B4D8" />
+                  <Text style={{ color: tokens.textPrimary, fontSize: 20, fontWeight: '900' }}>
+                    AI diagnostics
+                  </Text>
+                </View>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Close AI diagnostics preview"
+                  onPress={() => setIsAiDiagnosticsPreviewOpen(false)}
+                  style={{
+                    width: 38,
+                    height: 38,
+                    borderRadius: 19,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    borderWidth: 1,
+                    borderColor: tokens.border,
+                  }}
+                >
+                  <X size={19} color={tokens.textPrimary} />
+                </Pressable>
+              </View>
+              <Text style={{ color: tokens.textSecondary, fontSize: 12, marginTop: 7 }}>
+                Preview each diagnostic card as it appears during and after a workout.
+              </Text>
+            </View>
+            <ScrollView
+              contentContainerStyle={{
+                paddingHorizontal: 20,
+                paddingTop: 16,
+                paddingBottom: Math.max(insets.bottom, 24),
+                gap: 12,
+              }}
+              showsVerticalScrollIndicator={false}
+            >
+              <Text style={{ color: '#00B4D8', fontSize: 11, fontWeight: '900', letterSpacing: 1 }}>
+                ACTIVE WORKOUT
+              </Text>
+              {BENCH_DIAGNOSTIC_PREVIEWS.map((diagnostic) => {
+                const previewKey = `${diagnostic.type}:${diagnostic.cooldownScopeId}`;
+                if (dismissedPreviewDiagnostics.includes(previewKey)) return null;
+                return (
+                  <WorkoutDiagnosticCard
+                    key={previewKey}
+                    diagnostic={diagnostic}
+                    accessibilityPrefix="Barbell Bench Press"
+                    onDismiss={() =>
+                      setDismissedPreviewDiagnostics((current) =>
+                        current.includes(previewKey) ? current : [...current, previewKey],
+                      )
+                    }
+                    onFix={() => {
+                      setIsAiDiagnosticsPreviewOpen(false);
+                      onAskAiAboutDiagnostic?.(diagnostic.prompt);
+                    }}
+                  />
+                );
+              })}
+
+              <Text style={{ color: '#00B4D8', fontSize: 11, fontWeight: '900', letterSpacing: 1, marginTop: 8 }}>
+                POST-WORKOUT SUMMARY
+              </Text>
+              {POST_WORKOUT_DIAGNOSTIC_PREVIEWS.map((diagnostic) => {
+                const previewKey = `${diagnostic.type}:${diagnostic.cooldownScopeId}`;
+                if (dismissedPreviewDiagnostics.includes(previewKey)) return null;
+                return (
+                  <WorkoutDiagnosticCard
+                    key={previewKey}
+                    diagnostic={diagnostic}
+                    accessibilityPrefix="Full Body Preview"
+                    onDismiss={() =>
+                      setDismissedPreviewDiagnostics((current) =>
+                        current.includes(previewKey) ? current : [...current, previewKey],
+                      )
+                    }
+                    onFix={() => {
+                      setIsAiDiagnosticsPreviewOpen(false);
+                      onAskAiAboutDiagnostic?.(diagnostic.prompt);
+                    }}
+                  />
+                );
+              })}
+            </ScrollView>
+          </View>
+        </Modal>
         <QuickWorkoutModal
           isOpen={isQuickWorkoutOpen}
           onClose={() => setIsQuickWorkoutOpen(false)}

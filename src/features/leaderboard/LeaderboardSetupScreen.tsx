@@ -6,7 +6,7 @@ import type { GymOption } from './leaderboardService';
 import { createGym, searchGyms } from './leaderboardService';
 
 export interface LeaderboardSetup {
-  cohort: 'gym' | 'home';
+  cohort: 'gym';
   gymId: string | null;
   gymName: string;
   gymCity: string;
@@ -31,7 +31,7 @@ export const LeaderboardSetupScreen: React.FC<Props> = ({
   onComplete,
 }) => {
   const { tokens } = useTheme();
-  const [cohort, setCohort] = useState<'gym' | 'home'>(initialSetup?.cohort ?? 'home');
+  const cohort = 'gym' as const;
   const [optIn, setOptIn] = useState(initialSetup?.optIn ?? false);
   const [gym, setGym] = useState<GymOption | null>(
     initialSetup?.gymId
@@ -93,7 +93,6 @@ export const LeaderboardSetupScreen: React.FC<Props> = ({
     }
   };
 
-  const gymFieldsValid = cohort !== 'gym' || !!gym?.id;
   const exactMatchExists = results.some(
     (result) =>
       result.name.trim().toLocaleLowerCase() === gymName.trim().toLocaleLowerCase() &&
@@ -108,45 +107,21 @@ export const LeaderboardSetupScreen: React.FC<Props> = ({
     >
       <SectionHeader
         title="Choose your leaderboard"
-        subtitle="Pick your training setting and decide whether to appear on the weekly leaderboard."
+        subtitle="Choose a gym to join its leaderboard. If you leave this blank, you’ll be grouped with home athletes."
       />
-      <View style={{ flexDirection: 'row', gap: 12 }}>
-        {(['gym', 'home'] as const).map((option) => {
-          const selected = cohort === option;
-          return (
-            <Pressable
-              key={option}
-              accessibilityRole="button"
-              accessibilityState={{ selected }}
-              onPress={() => {
-                setCohort(option);
-                setError(null);
-                onSetupChange?.({
-                  cohort: option,
-                  gymId: option === 'gym' ? gym?.id ?? null : null,
-                  gymName: option === 'gym' ? gymName : '',
-                  gymCity: option === 'gym' ? gymCity : '',
-                  optIn,
-                });
-              }}
-              style={{
-                flex: 1,
-                padding: 16,
-                borderRadius: 16,
-                borderWidth: 1,
-                borderColor: selected ? tokens.accent : tokens.border,
-                backgroundColor: selected ? tokens.surfaceElevated : tokens.surface,
-              }}
-            >
-              <Text style={{ color: tokens.textPrimary, fontWeight: '800', fontSize: 16 }}>
-                {option === 'gym' ? 'Gym' : 'Home'}
-              </Text>
-              <Text style={{ color: tokens.textSecondary, fontSize: 12, marginTop: 4 }}>
-                {option === 'gym' ? 'Rank with your gym' : 'Rank with home trainers'}
-              </Text>
-            </Pressable>
-          );
-        })}
+      <View
+        style={{
+          padding: 16,
+          borderRadius: 16,
+          borderWidth: 1,
+          borderColor: tokens.accent,
+          backgroundColor: tokens.surfaceElevated,
+        }}
+      >
+        <Text style={{ color: tokens.textPrimary, fontWeight: '800', fontSize: 16 }}>Gym</Text>
+        <Text style={{ color: tokens.textSecondary, fontSize: 12, marginTop: 4 }}>
+          Optional — leave blank to join the Home leaderboard
+        </Text>
       </View>
 
       {cohort === 'gym' && (
@@ -268,7 +243,7 @@ export const LeaderboardSetupScreen: React.FC<Props> = ({
             gymCity: cohort === 'gym' ? gym?.city ?? '' : '',
             optIn,
           })}
-          disabled={!gymFieldsValid || isSaving}
+          disabled={isSaving}
           style={{ flex: 1 }}
         >
           {isSaving ? 'Saving…' : 'Complete setup'}

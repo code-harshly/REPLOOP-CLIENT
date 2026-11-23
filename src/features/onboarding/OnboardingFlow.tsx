@@ -66,7 +66,7 @@ export const OnboardingFlow: React.FC<Props> = ({ isOpen, onDone }) => {
   const fade = useRef(new Animated.Value(1)).current;
 
   const [leaderboardSetup, setLeaderboardSetup] = useState<LeaderboardSetup>({
-    cohort: 'home',
+    cohort: 'gym',
     gymId: null,
     gymName: '',
     gymCity: '',
@@ -92,7 +92,7 @@ export const OnboardingFlow: React.FC<Props> = ({ isOpen, onDone }) => {
       setSubmitting(false);
       setSubmitError(null);
       setLeaderboardSetup({
-        cohort: 'home',
+        cohort: 'gym',
         gymId: null,
         gymName: '',
         gymCity: '',
@@ -107,7 +107,7 @@ export const OnboardingFlow: React.FC<Props> = ({ isOpen, onDone }) => {
           setFitnessLevel(user.fitnessLevel);
         }
         setLeaderboardSetup({
-          cohort: d.leaderboardCohort ?? 'home',
+          cohort: d.leaderboardCohort === 'gym' ? 'gym' : 'gym',
           gymId: d.leaderboardGymId ?? null,
           gymName: d.leaderboardGymName ?? '',
           gymCity: d.leaderboardGymCity ?? '',

@@ -6,15 +6,15 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
+import { useTheme } from '../../../theme/tokens';
 import {
   FitnessPlan,
-  LeaderboardMode,
   OnboardingProfile,
   formatHeightDisplay,
   formatWeightDisplay,
   getActivityOption,
   getGoalOption,
-  getLeaderboardPreview,
   getLossPaceOption,
 } from '../utils/fitness';
 import { ArrowIcon, CheckIcon } from './RnIcons';
@@ -22,7 +22,6 @@ import { ArrowIcon, CheckIcon } from './RnIcons';
 interface LockedInSummaryProps {
   profile: OnboardingProfile;
   plan: FitnessPlan;
-  onUpdateProfile: (patch: Partial<OnboardingProfile>) => void;
   onEdit: () => void;
   onSave: () => void;
   isSaving: boolean;
@@ -32,15 +31,19 @@ interface LockedInSummaryProps {
 export function LockedInSummary({
   profile,
   plan,
-  onUpdateProfile,
   onEdit,
   onSave,
   isSaving,
   saveError,
 }: LockedInSummaryProps) {
   const { width } = useWindowDimensions();
+  const { tokens, resolvedMode } = useTheme();
+  const isDark = resolvedMode === 'dark';
   const isWide = width >= 960;
-  const standings = getLeaderboardPreview(profile);
+  const summarySurface = isDark ? '#151A1E' : '#F8FAFC';
+  const summaryBorder = isDark ? 'rgba(255,255,255,0.1)' : '#E5E7EB';
+  const cyanTextColor = isDark ? '#00B4D8' : '#007A93';
+  const editBorder = isDark ? 'rgba(255,255,255,0.15)' : '#E5E7EB';
 
   const heightDisplay = formatHeightDisplay(
     profile.heightCm,
@@ -92,7 +95,7 @@ export function LockedInSummary({
           <View style={styles.checkBadge}>
             <CheckIcon color="#091317" size={14} />
           </View>
-          <Text style={styles.statusText}>
+          <Text style={[styles.statusText, { color: tokens.textSecondary }]}>
             Plan locked in · {goal.blueprintTitle}
           </Text>
         </View>
@@ -104,11 +107,19 @@ export function LockedInSummary({
             accessibilityLabel="Edit cards"
             style={({ pressed }) => [
               styles.editBtn,
-              pressed && styles.editBtnPressed,
+              {
+                backgroundColor: isDark ? '#1A2024' : '#F8FAFC',
+                borderColor: editBorder,
+              },
+              pressed && {
+                backgroundColor: isDark ? '#21282E' : '#EEF2F5',
+              },
             ]}
           >
-            <ArrowIcon direction="left" color="#FFFFFF" size={13} />
-            <Text style={styles.editBtnText}>Edit cards</Text>
+            <ArrowIcon direction="left" color={tokens.textPrimary} size={13} />
+            <Text style={[styles.editBtnText, { color: tokens.textPrimary }]}>
+              Edit cards
+            </Text>
           </Pressable>
 
           <Pressable
@@ -131,17 +142,28 @@ export function LockedInSummary({
         </View>
       </View>
 
-      <Text accessibilityRole="header" style={styles.headline}>
-        Your daily {goal.label.toLowerCase()} blueprint is locked in
+      <Text
+        accessibilityRole="header"
+        style={[styles.headline, { color: tokens.textPrimary }]}
+      >
+        Your plan is locked in
       </Text>
       {saveError ? (
-        <Text accessibilityRole="alert" style={styles.saveError}>
+        <Text
+          accessibilityRole="alert"
+          style={[styles.saveError, { color: isDark ? '#FF7A7A' : '#B42318' }]}
+        >
           {saveError}
         </Text>
       ) : null}
 
       <View style={[styles.grid, isWide && styles.gridWide]}>
-        <View style={[styles.cyanCard, isWide && styles.halfCol]}>
+        <LinearGradient
+          colors={['#00B4D8', '#26C2D6', '#53CDDB']}
+          start={{ x: 0.08, y: 0 }}
+          end={{ x: 0.94, y: 1 }}
+          style={[styles.cyanCard, isWide && styles.halfCol]}
+        >
           <View>
             <Text style={styles.cyanLabel}>Daily Calorie Target</Text>
             <View style={styles.calorieRow}>
@@ -155,40 +177,54 @@ export function LockedInSummary({
 
           <View style={styles.macroGrid}>
             <View style={styles.macroCell}>
-              <Text style={styles.macroLabel}>Protein</Text>
-              <Text style={styles.macroValue}>{plan.proteinGrams}g</Text>
+              <Text style={[styles.macroLabel, styles.proteinTint]}>Protein</Text>
+              <Text style={[styles.macroValue, styles.proteinTint]}>{plan.proteinGrams}g</Text>
             </View>
             <View style={styles.macroCell}>
-              <Text style={styles.macroLabel}>Carbs</Text>
-              <Text style={styles.macroValue}>{plan.carbsGrams}g</Text>
+              <Text style={[styles.macroLabel, styles.carbsTint]}>Carbs</Text>
+              <Text style={[styles.macroValue, styles.carbsTint]}>{plan.carbsGrams}g</Text>
             </View>
             <View style={styles.macroCell}>
-              <Text style={styles.macroLabel}>Fats</Text>
-              <Text style={styles.macroValue}>{plan.fatGrams}g</Text>
+              <Text style={[styles.macroLabel, styles.fatsTint]}>Fats</Text>
+              <Text style={[styles.macroValue, styles.fatsTint]}>{plan.fatGrams}g</Text>
             </View>
           </View>
-        </View>
+        </LinearGradient>
 
-        <View style={[styles.darkCard, isWide && styles.halfCol]}>
+        <View
+          style={[
+            styles.darkCard,
+            isWide && styles.halfCol,
+            { backgroundColor: summarySurface, borderColor: summaryBorder },
+          ]}
+        >
           <View style={styles.statsGrid}>
             <View style={styles.statBox}>
-              <Text style={styles.statLabel}>Starting → Target</Text>
-              <Text style={styles.statValLg}>
+              <Text style={[styles.statLabel, { color: tokens.textSecondary }]}>
+                Starting → Target
+              </Text>
+              <Text style={[styles.statValLg, { color: tokens.textPrimary }]}>
                 {currentWeight.primary} → {targetWeight.primary}{' '}
-                <Text style={styles.statUnit}>{currentWeight.unitLabel}</Text>
+                <Text style={[styles.statUnit, { color: tokens.textSecondary }]}>
+                  {currentWeight.unitLabel}
+                </Text>
               </Text>
             </View>
 
             <View style={styles.statBox}>
-              <Text style={styles.statLabel}>Est. Timeline</Text>
-              <Text style={[styles.statValLg, styles.cyanAccent]}>
+              <Text style={[styles.statLabel, { color: tokens.textSecondary }]}>
+                Est. Timeline
+              </Text>
+              <Text style={[styles.statValLg, { color: cyanTextColor }]}>
                 {timelineText}
               </Text>
             </View>
 
             <View style={styles.statBox}>
-              <Text style={styles.statLabel}>Height · BMI</Text>
-              <Text style={styles.statValMd}>
+              <Text style={[styles.statLabel, { color: tokens.textSecondary }]}>
+                Height · BMI
+              </Text>
+              <Text style={[styles.statValMd, { color: tokens.textPrimary }]}>
                 {profile.heightUnit === 'cm'
                   ? `${heightDisplay.primary} cm`
                   : heightDisplay.primary}{' '}
@@ -197,21 +233,29 @@ export function LockedInSummary({
             </View>
 
             <View style={styles.statBox}>
-              <Text style={styles.statLabel}>Activity</Text>
-              <Text style={styles.statValMd}>{activity.shortLabel}</Text>
+              <Text style={[styles.statLabel, { color: tokens.textSecondary }]}>
+                Activity
+              </Text>
+              <Text style={[styles.statValMd, { color: tokens.textPrimary }]}>
+                {activity.shortLabel}
+              </Text>
             </View>
           </View>
 
-          <View style={styles.metaFooter}>
+          <View style={[styles.metaFooter, { borderTopColor: summaryBorder }]}>
             <View style={styles.metaLine}>
-              <Text style={styles.metaKey}>Goal &amp; Pace</Text>
-              <Text style={styles.metaVal}>
+              <Text style={[styles.metaKey, { color: tokens.textSecondary }]}>
+                Goal &amp; Pace
+              </Text>
+              <Text style={[styles.metaVal, { color: tokens.textPrimary }]}>
                 {goal.label} · {paceSummary}
               </Text>
             </View>
             <View style={styles.metaLine}>
-              <Text style={styles.metaKey}>Auto-pace adjustment</Text>
-              <Text style={styles.metaVal}>
+              <Text style={[styles.metaKey, { color: tokens.textSecondary }]}>
+                Auto-pace adjustment
+              </Text>
+              <Text style={[styles.metaVal, { color: tokens.textPrimary }]}>
                 {profile.autoAdjustCalories ? 'Enabled' : 'Manual'}
               </Text>
             </View>
@@ -219,105 +263,6 @@ export function LockedInSummary({
         </View>
       </View>
 
-      <View
-        accessibilityLabel="Leaderboard selection"
-        style={styles.leaderboardCard}
-      >
-        <View style={styles.leaderboardHeader}>
-          <View style={styles.leaderboardTitleGroup}>
-            <Text style={styles.leaderboardKicker}>Leaderboard Arena</Text>
-            <Text style={styles.leaderboardTitle}>
-              {profile.leaderboardMode === 'gym'
-                ? profile.gymName
-                  ? `${profile.gymName}${profile.gymLocation ? ` · ${profile.gymLocation}` : ''}`
-                  : 'Search and pick your gym'
-                : 'Home Training League'}
-            </Text>
-          </View>
-
-          <View
-            accessibilityRole="radiogroup"
-            accessibilityLabel="Summary leaderboard mode"
-            style={styles.modeSwitchRow}
-          >
-            {(
-              [
-                { id: 'home', label: 'Home' },
-                { id: 'gym', label: 'Gym' },
-              ] as const
-            ).map((mode: { id: LeaderboardMode; label: string }) => {
-              const selected = profile.leaderboardMode === mode.id;
-              const disabled = mode.id === 'gym' && !profile.gymId;
-              return (
-                <Pressable
-                  key={mode.id}
-                  onPress={() => onUpdateProfile({ leaderboardMode: mode.id })}
-                  disabled={disabled}
-                  accessibilityRole="radio"
-                  accessibilityState={{ checked: selected, disabled }}
-                  accessibilityLabel={`Switch to ${mode.label} leaderboard`}
-                  style={[
-                    styles.modePillBtn,
-                    selected
-                      ? styles.modePillBtnSelected
-                      : styles.modePillBtnIdle,
-                    disabled && styles.disabledModePill,
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.modePillText,
-                      selected
-                        ? styles.modePillTextSelected
-                        : styles.modePillTextIdle,
-                    ]}
-                  >
-                    {mode.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-        </View>
-
-        {profile.leaderboardMode === 'gym' ? (
-          <Text style={styles.selectedGymText}>
-            {profile.gymName}
-            {profile.gymLocation ? ` · ${profile.gymLocation}` : ''}
-            {' · Edit cards to change'}
-          </Text>
-        ) : null}
-        <Text style={styles.selectedGymText}>
-          Leaderboard sharing: {profile.leaderboardOptIn ? 'On' : 'Off'}
-        </Text>
-
-        <View style={styles.standingsList}>
-          {standings.map((entry) => (
-            <View
-              key={`${entry.rank}-${entry.name}`}
-              style={[
-                styles.standingRow,
-                entry.isUser && styles.standingRowUser,
-              ]}
-            >
-              <View style={styles.standingLeft}>
-                <Text
-                  style={[
-                    styles.standingRank,
-                    entry.isUser && styles.cyanAccent,
-                  ]}
-                >
-                  #{entry.rank}
-                </Text>
-                <Text style={styles.standingName}>{entry.name}</Text>
-              </View>
-              <Text style={styles.standingStats}>
-                {entry.streakDays}d streak · {entry.points.toLocaleString()} pts
-              </Text>
-            </View>
-          ))}
-        </View>
-      </View>
     </View>
   );
 }
@@ -367,8 +312,10 @@ const styles = StyleSheet.create({
     color: 'rgba(255,255,255,0.75)',
   },
   actionRow: {
+    width: '100%',
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
     gap: 8,
   },
   editBtn: {
@@ -382,9 +329,6 @@ const styles = StyleSheet.create({
     backgroundColor: '#1A2024',
     paddingHorizontal: 16,
     paddingVertical: 10,
-  },
-  editBtnPressed: {
-    backgroundColor: '#21282E',
   },
   editBtnText: {
     fontFamily: FONT_SANS,
@@ -424,8 +368,8 @@ const styles = StyleSheet.create({
     marginTop: 24,
     maxWidth: 560,
     fontFamily: FONT_DISPLAY,
-    fontSize: 40,
-    lineHeight: 44,
+    fontSize: 32,
+    lineHeight: 36,
     fontWeight: '700',
     color: '#FFFFFF',
   },
@@ -444,7 +388,11 @@ const styles = StyleSheet.create({
   cyanCard: {
     justifyContent: 'space-between',
     borderRadius: 32,
-    backgroundColor: '#00B4D8',
+    shadowColor: '#00B4D8',
+    shadowOffset: { width: 0, height: 12 },
+    shadowOpacity: 0.22,
+    shadowRadius: 28,
+    elevation: 10,
     padding: 28,
   },
   cyanLabel: {
@@ -498,6 +446,15 @@ const styles = StyleSheet.create({
     fontWeight: '500',
     color: 'rgba(9,19,23,0.68)',
   },
+  proteinTint: {
+    color: '#091317',
+  },
+  carbsTint: {
+    color: '#92400E',
+  },
+  fatsTint: {
+    color: '#9F1239',
+  },
   macroValue: {
     marginTop: 2,
     fontFamily: FONT_DISPLAY,
@@ -550,9 +507,6 @@ const styles = StyleSheet.create({
     fontWeight: '500',
     color: 'rgba(255,255,255,0.6)',
   },
-  cyanAccent: {
-    color: '#00B4D8',
-  },
   metaFooter: {
     marginTop: 28,
     paddingTop: 20,
@@ -578,125 +532,5 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     textAlign: 'right',
     flexShrink: 1,
-  },
-  leaderboardCard: {
-    marginTop: 20,
-    borderRadius: 32,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.1)',
-    backgroundColor: '#151A1E',
-    padding: 28,
-    gap: 18,
-  },
-  leaderboardHeader: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 14,
-  },
-  leaderboardTitleGroup: {
-    flex: 1,
-    minWidth: 200,
-    gap: 4,
-  },
-  leaderboardKicker: {
-    fontFamily: FONT_SANS,
-    fontSize: 12,
-    fontWeight: '600',
-    color: 'rgba(255,255,255,0.55)',
-  },
-  leaderboardTitle: {
-    fontFamily: FONT_DISPLAY,
-    fontSize: 22,
-    fontWeight: '700',
-    color: '#FFFFFF',
-  },
-  modeSwitchRow: {
-    flexDirection: 'row',
-    gap: 8,
-    backgroundColor: '#0D1114',
-    padding: 4,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.08)',
-  },
-  modePillBtn: {
-    minHeight: 40,
-    minWidth: 82,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 16,
-  },
-  modePillBtnSelected: {
-    backgroundColor: '#00B4D8',
-  },
-  modePillBtnIdle: {
-    backgroundColor: 'transparent',
-  },
-  modePillText: {
-    fontFamily: FONT_SANS,
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  modePillTextSelected: {
-    color: '#091317',
-  },
-  modePillTextIdle: {
-    color: 'rgba(255,255,255,0.72)',
-  },
-  disabledModePill: {
-    opacity: 0.45,
-  },
-  selectedGymText: {
-    fontFamily: FONT_SANS,
-    fontSize: 13,
-    fontWeight: '500',
-    color: 'rgba(255,255,255,0.7)',
-  },
-  standingsList: {
-    gap: 8,
-  },
-  standingRow: {
-    minHeight: 44,
-    borderRadius: 14,
-    backgroundColor: '#1A2024',
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 12,
-  },
-  standingRowUser: {
-    borderWidth: 1,
-    borderColor: 'rgba(0,180,216,0.45)',
-    backgroundColor: 'rgba(0,180,216,0.1)',
-  },
-  standingLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  standingRank: {
-    fontFamily: FONT_DISPLAY,
-    fontSize: 14,
-    fontWeight: '700',
-    color: 'rgba(255,255,255,0.62)',
-    fontVariant: ['tabular-nums'],
-  },
-  standingName: {
-    fontFamily: FONT_SANS,
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#FFFFFF',
-  },
-  standingStats: {
-    fontFamily: FONT_SANS,
-    fontSize: 12,
-    fontWeight: '500',
-    color: 'rgba(255,255,255,0.68)',
-    fontVariant: ['tabular-nums'],
   },
 });

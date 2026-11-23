@@ -10,7 +10,7 @@ export type ActivityLevelId =
   | 'athlete';
 
 export type LossPaceId = 'steady' | 'balanced' | 'focused';
-export type LeaderboardMode = 'home' | 'gym';
+export type LeaderboardMode = 'gym';
 
 export interface ActivityOption {
   id: ActivityLevelId;
@@ -189,7 +189,7 @@ export const DEFAULT_ONBOARDING_PROFILE: OnboardingProfile = {
   targetWeightKg: 70,
   lossPace: 'balanced',
   autoAdjustCalories: true,
-  leaderboardMode: 'home',
+  leaderboardMode: 'gym',
   gymId: null,
   gymName: '',
   gymLocation: '',
@@ -375,13 +375,6 @@ export function validateOnboardingProfile(
   ) {
     errors.targetWeightKg =
       'Body recomp works best within ±6 kg of your current weight.';
-  }
-
-  if (
-    profile.leaderboardMode === 'gym' &&
-    (!profile.gymId || profile.gymName.trim().length === 0)
-  ) {
-    errors.gymName = 'Select a gym from the results, or switch to Home.';
   }
 
   return errors;

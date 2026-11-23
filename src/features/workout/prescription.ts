@@ -106,7 +106,8 @@ export function carryWeightToFollowingSets(
   sets: LoggedSet[],
   setId: string,
   weightKg: number,
-  updatedAt: string
+  updatedAt: string,
+  autoFilledSetIds: ReadonlySet<string> = new Set()
 ): LoggedSet[] {
   const source = sets.find((set) => set.id === setId);
   if (!source) return [];
@@ -117,7 +118,7 @@ export function carryWeightToFollowingSets(
 
   const updated: LoggedSet[] = [];
   for (const set of ordered.slice(sourceIndex + 1)) {
-    if (set.completed || set.weightKg !== 0) break;
+    if (set.completed || (set.weightKg !== 0 && !autoFilledSetIds.has(set.id))) break;
     updated.push({ ...set, weightKg, updatedAt });
   }
   return updated;

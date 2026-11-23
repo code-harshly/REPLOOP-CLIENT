@@ -206,4 +206,25 @@ describe('carryWeightToFollowingSets', () => {
     const completed = [sets[0], makeSet('set-2', 'ex-a', 2, 0, true), sets[2]];
     expect(carryWeightToFollowingSets(completed, 'set-1', 50, 'updated')).toEqual([]);
   });
+
+  it('updates auto-filled following sets as the source weight is still being typed', () => {
+    const initial = [
+      makeSet('set-1', 'ex-a', 1, 0),
+      makeSet('set-2', 'ex-a', 2, 0),
+      makeSet('set-3', 'ex-a', 3, 0),
+    ];
+    const firstDigit = carryWeightToFollowingSets(initial, 'set-1', 6, 'first');
+    const afterFirstDigit = initial.map((set) =>
+      set.id === 'set-1'
+        ? { ...set, weightKg: 6 }
+        : firstDigit.find((carried) => carried.id === set.id) ?? set
+    );
+    const autoFilled = new Set(firstDigit.map((set) => set.id));
+
+    expect(carryWeightToFollowingSets(afterFirstDigit, 'set-1', 60, 'second', autoFilled))
+      .toEqual([
+        { ...afterFirstDigit[1], weightKg: 60, updatedAt: 'second' },
+        { ...afterFirstDigit[2], weightKg: 60, updatedAt: 'second' },
+      ]);
+  });
 });

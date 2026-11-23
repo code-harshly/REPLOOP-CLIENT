@@ -212,14 +212,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         {/* Appearance */}
         <Card style={{ gap: SPACING.elementGap }}>
           <SectionHeader title="Appearance" subtitle="Theme selection" />
-          <SegmentedControl
+          <SegmentedControl<ThemeMode>
             options={[
               { value: 'system', label: 'System' },
               { value: 'light', label: 'Light' },
               { value: 'dark', label: 'Dark' },
             ]}
             value={mode}
-            onChange={(val) => setMode(val as ThemeMode)}
+            onChange={setMode}
           />
         </Card>
 
