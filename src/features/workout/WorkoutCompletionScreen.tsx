@@ -7,6 +7,7 @@ import { PRLineChart } from '../../components/ui/DataVisuals';
 import { Button, Card } from '../../components/ui/BasicComponents';
 import { EXERCISE_LIBRARY } from '../../data/exercises';
 import { kgToLb } from '../../lib/calc';
+import { localDb } from '../../db/localDb';
 import { confirm } from '../../lib/feedback';
 import { useTheme } from '../../theme/tokens';
 import type { WorkoutSession, LoggedSet } from '../../types';
@@ -348,8 +349,9 @@ export const WorkoutCompletionScreen: React.FC<WorkoutCompletionScreenProps> = (
           visible={isSelfieOpen}
           sessionName={session.name}
           totalVolume={formatVolume(summary.totalVolumeKg)}
-          totalSets={`${summary.completedSets.length} sets`}
+          totalSets={`${summary.completedSets.length}`}
           duration={formatDuration(session.durationSeconds)}
+          userHandle={localDb.getUser()?.name}
           onClose={() => setIsSelfieOpen(false)}
         />
       </Modal>

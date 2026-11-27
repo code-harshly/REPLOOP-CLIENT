@@ -1,17 +1,20 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Animated,
   ActivityIndicator,
   Alert,
   Image,
   Linking,
   Pressable,
+  Platform,
   ScrollView,
   StatusBar,
   Text,
+  type ImageStyle,
   View,
 } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
-import * as MediaLibrary from 'expo-media-library';
+import * as MediaLibrary from 'expo-media-library/legacy';
 import * as Sharing from 'expo-sharing';
 import ViewShot, { captureRef, type ViewShotRef } from 'react-native-view-shot';
 import {
@@ -32,16 +35,29 @@ type SelfieFilter = {
   id: string;
   label: string;
   tint: string;
+  imageFilter?: ImageStyle['filter'];
 };
 
 const SELFIE_FILTERS: SelfieFilter[] = [
-  { id: 'natural', label: 'Natural', tint: 'transparent' },
-  { id: 'contrast', label: 'Gym Contrast', tint: 'rgba(2, 8, 12, 0.18)' },
-  { id: 'cyan', label: 'Neon Cyan', tint: 'rgba(0, 180, 212, 0.14)' },
-  { id: 'warm', label: 'Warm', tint: 'rgba(255, 154, 80, 0.1)' },
+  { id: 'original', label: 'Original', tint: 'transparent' },
+  {
+    id: 'contrast',
+    label: 'Gym Contrast',
+    tint: 'transparent',
+    imageFilter: [{ contrast: 1.18 }, { saturate: 0.92 }],
+  },
+  {
+    id: 'cyan',
+    label: 'Neon Cyan',
+    tint: 'rgba(0, 180, 212, 0.14)',
+    imageFilter: [{ contrast: 1.08 }, { saturate: 1.15 }],
+  },
+  { id: 'mono', label: 'Mono', tint: 'transparent', imageFilter: [{ grayscale: 1 }] },
 ];
 
-type OverlayPlacement = 'top-left' | 'bottom-bar';
+export function shouldRequestGalleryPermission(platformOS: string, platformVersion: number): boolean {
+  return platformOS !== 'android' || platformVersion < 33;
+}
 
 interface PostWorkoutSelfieScreenProps {
   visible: boolean;
@@ -49,6 +65,7 @@ interface PostWorkoutSelfieScreenProps {
   totalVolume: string;
   totalSets: string;
   duration: string;
+  userHandle?: string;
   onClose: () => void;
 }
 
@@ -58,6 +75,7 @@ export const PostWorkoutSelfieScreen: React.FC<PostWorkoutSelfieScreenProps> = (
   totalVolume,
   totalSets,
   duration,
+  userHandle,
   onClose,
 }) => {
   const insets = useSafeAreaInsets();
@@ -72,9 +90,10 @@ export const PostWorkoutSelfieScreen: React.FC<PostWorkoutSelfieScreenProps> = (
   const [facing, setFacing] = useState<'front' | 'back'>('front');
   const [flash, setFlash] = useState<'off' | 'on'>('off');
   const [selectedFilter, setSelectedFilter] = useState(SELFIE_FILTERS[0]);
-  const [placement, setPlacement] = useState<OverlayPlacement>('top-left');
   const [isBusy, setIsBusy] = useState(false);
+  const [isFilterAnimating, setIsFilterAnimating] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const filterOpacity = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
     if (visible) {
@@ -83,10 +102,29 @@ export const PostWorkoutSelfieScreen: React.FC<PostWorkoutSelfieScreenProps> = (
       setCapturedUri(null);
       setPreviewReady(false);
       setSelectedFilter(SELFIE_FILTERS[0]);
-      setPlacement('top-left');
       setNotice(null);
     }
   }, [visible]);
+
+  useEffect(() => {
+    filterOpacity.stopAnimation();
+    if (selectedFilter.tint === 'transparent') {
+      filterOpacity.setValue(0);
+      setIsFilterAnimating(false);
+      return;
+    }
+    setIsFilterAnimating(true);
+    filterOpacity.setValue(0);
+    const animation = Animated.timing(filterOpacity, {
+      toValue: 1,
+      duration: 180,
+      useNativeDriver: true,
+    });
+    animation.start(({ finished }) => {
+      if (finished) setIsFilterAnimating(false);
+    });
+    return () => animation.stop();
+  }, [filterOpacity, selectedFilter]);
 
   useEffect(
     () => () => {
@@ -155,24 +193,29 @@ export const PostWorkoutSelfieScreen: React.FC<PostWorkoutSelfieScreenProps> = (
   };
 
   const saveToGallery = async () => {
-    if (isBusy) return;
+    if (isBusy || isFilterAnimating) return;
     setIsBusy(true);
     try {
-      const permissionResult = await MediaLibrary.requestPermissionsAsync(true, ['photo']);
-      if (!permissionResult.granted) {
-        if (!permissionResult.canAskAgain) {
-          Alert.alert(
-            'Photo access required',
-            'Allow REPLOOP to add the branded selfie to your gallery.',
-            [
-              { text: 'Not now', style: 'cancel' },
-              { text: 'Open Settings', onPress: () => void openSystemSettings() },
-            ],
-          );
-        } else {
-          showNotice('Allow photo access to save your selfie to the gallery.');
+      if (shouldRequestGalleryPermission(Platform.OS, Number(Platform.Version))) {
+        const permissionResult = await MediaLibrary.requestPermissionsAsync(
+          true,
+          Platform.OS === 'android' ? [] : ['photo'],
+        );
+        if (!permissionResult.granted) {
+          if (!permissionResult.canAskAgain) {
+            Alert.alert(
+              'Photo access required',
+              'Allow REPLOOP to add the branded selfie to your gallery.',
+              [
+                { text: 'Not now', style: 'cancel' },
+                { text: 'Open Settings', onPress: () => void openSystemSettings() },
+              ],
+            );
+          } else {
+            showNotice('Allow photo access to save your selfie to the gallery.');
+          }
+          return;
         }
-        return;
       }
       const uri = await captureComposite();
       await MediaLibrary.saveToLibraryAsync(uri);
@@ -186,7 +229,7 @@ export const PostWorkoutSelfieScreen: React.FC<PostWorkoutSelfieScreenProps> = (
   };
 
   const shareSelfie = async () => {
-    if (isBusy) return;
+    if (isBusy || isFilterAnimating) return;
     setIsBusy(true);
     try {
       if (!(await Sharing.isAvailableAsync())) {
@@ -208,201 +251,286 @@ export const PostWorkoutSelfieScreen: React.FC<PostWorkoutSelfieScreenProps> = (
   };
 
   const activeTint = selectedFilter.tint;
-  const hudStyle =
-    placement === 'top-left'
-      ? { top: insets.top + 76, left: 18, right: 18 }
-      : { bottom: insets.bottom + 280, left: 18, right: 18 };
+  const activeImageFilter = selectedFilter.imageFilter;
+  const displayHandle = userHandle?.trim()
+    ? `@${userHandle.trim().replace(/^@/, '').replace(/\s+/g, '').toLowerCase()}`
+    : 'REPLOOP MEMBER';
 
   const hud = (
     <View
+      testID="selfie-captured-overlay"
       pointerEvents="none"
-      style={[
-        {
-          position: 'absolute' as const,
-          padding: 14,
+      style={{
+        ...StyleSheetAbsoluteFill,
+        paddingHorizontal: 18,
+        paddingTop: insets.top + 66,
+        paddingBottom: 14,
+        justifyContent: 'space-between',
+      }}
+    >
+      <View
+        testID="selfie-stats-header"
+        style={{
+          paddingHorizontal: 10,
+          paddingVertical: 12,
           borderRadius: 18,
           borderWidth: 1,
-          borderColor: 'rgba(0,180,212,0.64)',
-          backgroundColor: 'rgba(3,10,14,0.78)',
-        },
-        hudStyle,
-      ]}
-    >
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-        <InfinityIcon size={20} color="#00B4D8" strokeWidth={2.2} />
-        <Text style={{ color: '#FFFFFF', fontSize: 13, fontWeight: '900', letterSpacing: 2 }}>
-          REPLOOP
+          borderColor: 'rgba(255,255,255,0.2)',
+          backgroundColor: 'rgba(3,10,14,0.64)',
+        }}
+      >
+        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+          <HudStat label="DURATION" value={duration} />
+          <View style={{ width: 1, height: 30, backgroundColor: 'rgba(255,255,255,0.2)' }} />
+          <HudStat label="VOLUME" value={totalVolume} />
+          <View style={{ width: 1, height: 30, backgroundColor: 'rgba(255,255,255,0.2)' }} />
+          <HudStat label="SETS" value={totalSets} />
+        </View>
+        <Text
+          numberOfLines={1}
+          style={{
+            color: '#D5E0E4',
+            fontSize: 10,
+            fontWeight: '700',
+            textAlign: 'center',
+            marginTop: 8,
+            textShadowColor: 'rgba(0,0,0,0.9)',
+            textShadowOffset: { width: 0, height: 1 },
+            textShadowRadius: 3,
+          }}
+        >
+          {sessionName}
         </Text>
       </View>
-      <Text
-        numberOfLines={1}
-        style={{ color: '#FFFFFF', fontSize: 15, fontWeight: '800', marginTop: 10 }}
+
+      <View
+        testID="selfie-branding-footer"
+        style={{
+          minHeight: 48,
+          paddingHorizontal: 13,
+          paddingVertical: 9,
+          borderRadius: 16,
+          borderWidth: 1,
+          borderColor: 'rgba(255,255,255,0.18)',
+          backgroundColor: 'rgba(3,10,14,0.68)',
+          flexDirection: 'row',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 12,
+        }}
       >
-        {sessionName}
-      </Text>
-      <View style={{ flexDirection: 'row', gap: 14, marginTop: 10 }}>
-        <HudStat label="VOLUME" value={totalVolume} />
-        <HudStat label="SETS" value={totalSets} />
-        <HudStat label="DURATION" value={duration} />
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+          <InfinityIcon size={21} color="#00B4D8" strokeWidth={2.2} />
+          <Text
+            style={{
+              color: '#FFFFFF',
+              fontSize: 12,
+              fontWeight: '900',
+              letterSpacing: 1.7,
+              textShadowColor: 'rgba(0,0,0,0.9)',
+              textShadowOffset: { width: 0, height: 1 },
+              textShadowRadius: 3,
+            }}
+          >
+            REPLOOP
+          </Text>
+        </View>
+        <Text
+          numberOfLines={1}
+          ellipsizeMode="tail"
+          style={{
+            flexShrink: 1,
+            color: '#FFFFFF',
+            fontSize: 11,
+            fontWeight: '800',
+            textAlign: 'right',
+            textShadowColor: 'rgba(0,0,0,0.9)',
+            textShadowOffset: { width: 0, height: 1 },
+            textShadowRadius: 3,
+          }}
+        >
+          {displayHandle}
+        </Text>
       </View>
+    </View>
+  );
+
+  const photoContent = capturedUri ? (
+    <ViewShot ref={compositeRef} style={StyleSheetAbsoluteFill}>
+      <View style={{ flex: 1 }}>
+        <Image
+          source={{ uri: capturedUri }}
+          resizeMode="cover"
+          style={[
+            StyleSheetAbsoluteFill,
+            activeImageFilter ? { filter: activeImageFilter } : undefined,
+          ]}
+          onLoadEnd={() => setPreviewReady(true)}
+        />
+        {activeTint !== 'transparent' && (
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              StyleSheetAbsoluteFill,
+              { backgroundColor: activeTint, opacity: filterOpacity },
+            ]}
+          />
+        )}
+        {hud}
+      </View>
+    </ViewShot>
+  ) : permission?.granted ? (
+    <View style={{ flex: 1 }}>
+      <CameraView
+        ref={cameraRef}
+        style={[
+          { flex: 1 },
+          activeImageFilter ? { filter: activeImageFilter } : undefined,
+        ]}
+        facing={facing}
+        flash={flash}
+        onCameraReady={() => setCameraReady(true)}
+        onMountError={(event) => {
+          setCameraReady(false);
+          setCameraError(event.message);
+        }}
+      />
+      {activeTint !== 'transparent' && (
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            StyleSheetAbsoluteFill,
+            { backgroundColor: activeTint, opacity: filterOpacity },
+          ]}
+        />
+      )}
+      {hud}
+    </View>
+  ) : (
+    <View
+      style={{
+        flex: 1,
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingHorizontal: 32,
+        gap: 14,
+      }}
+    >
+      <Camera size={40} color="#00B4D8" />
+      <Text style={{ color: '#FFFFFF', fontSize: 22, fontWeight: '800', textAlign: 'center' }}>
+        Camera access needed
+      </Text>
+      <Text style={{ color: '#B7C2C7', fontSize: 14, lineHeight: 21, textAlign: 'center' }}>
+        REPLOOP uses your camera to create a branded post-workout selfie.
+      </Text>
+      {cameraError ? (
+        <Text style={{ color: '#FCA5A5', fontSize: 12, textAlign: 'center' }}>
+          {cameraError}
+        </Text>
+      ) : null}
+      <Pressable
+        accessibilityRole="button"
+        onPress={
+          permission?.granted === false && !permission.canAskAgain
+            ? openSystemSettings
+            : requestCamera
+        }
+        style={primaryActionStyle}
+      >
+        <Text style={primaryActionTextStyle}>
+          {permission?.granted === false && !permission.canAskAgain ? 'Open Settings' : 'Enable camera'}
+        </Text>
+      </Pressable>
     </View>
   );
 
   return (
     <View style={{ flex: 1, backgroundColor: '#05090B' }}>
       <StatusBar hidden />
-      {capturedUri ? (
-        <ViewShot ref={compositeRef} style={StyleSheetAbsoluteFill}>
-          <View style={{ flex: 1 }}>
-            <Image
-              source={{ uri: capturedUri }}
-              resizeMode="cover"
-              style={{ ...StyleSheetAbsoluteFill }}
-              onLoadEnd={() => setPreviewReady(true)}
-            />
-            {activeTint !== 'transparent' && (
-              <View
-                pointerEvents="none"
-                style={{ ...StyleSheetAbsoluteFill, backgroundColor: activeTint }}
-              />
-            )}
-            {hud}
-          </View>
-        </ViewShot>
-      ) : permission?.granted ? (
-        <View style={{ flex: 1 }}>
-          <CameraView
-            ref={cameraRef}
-            style={{ flex: 1 }}
-            facing={facing}
-            flash={flash}
-            onCameraReady={() => setCameraReady(true)}
-            onMountError={(event) => {
-              setCameraReady(false);
-              setCameraError(event.message);
-            }}
-          />
-          {activeTint !== 'transparent' && (
-            <View
-              pointerEvents="none"
-              style={{ ...StyleSheetAbsoluteFill, backgroundColor: activeTint }}
-            />
-          )}
-          {hud}
-        </View>
-      ) : (
+      <View testID="selfie-frame" style={{ flex: 1, position: 'relative' }}>
+        {photoContent}
+        <LinearGradient
+          pointerEvents="none"
+          colors={['rgba(0,0,0,0.5)', 'transparent', 'transparent', 'rgba(0,0,0,0.88)']}
+          locations={[0, 0.22, 0.58, 1]}
+          style={StyleSheetAbsoluteFill}
+        />
         <View
           style={{
-            flex: 1,
+            position: 'absolute',
+            top: insets.top + 10,
+            left: 18,
+            right: 18,
+            flexDirection: 'row',
             alignItems: 'center',
-            justifyContent: 'center',
-            paddingHorizontal: 32,
-            gap: 14,
+            justifyContent: 'space-between',
           }}
         >
-          <Camera size={40} color="#00B4D8" />
-          <Text style={{ color: '#FFFFFF', fontSize: 22, fontWeight: '800', textAlign: 'center' }}>
-            Camera access needed
-          </Text>
-          <Text style={{ color: '#B7C2C7', fontSize: 14, lineHeight: 21, textAlign: 'center' }}>
-            REPLOOP uses your camera to create a branded post-workout selfie.
-          </Text>
-          {cameraError ? (
-            <Text style={{ color: '#FCA5A5', fontSize: 12, textAlign: 'center' }}>
-              {cameraError}
-            </Text>
-          ) : null}
-          <Pressable
-            accessibilityRole="button"
-            onPress={
-              permission?.granted === false && !permission.canAskAgain
-                ? openSystemSettings
-                : requestCamera
-            }
-            style={primaryActionStyle}
-          >
-            <Text style={primaryActionTextStyle}>
-              {permission?.granted === false && !permission.canAskAgain ? 'Open Settings' : 'Enable camera'}
-            </Text>
-          </Pressable>
-        </View>
-      )}
-
-      <LinearGradient
-        pointerEvents="none"
-        colors={['rgba(0,0,0,0.5)', 'transparent', 'transparent', 'rgba(0,0,0,0.88)']}
-        locations={[0, 0.22, 0.58, 1]}
-        style={{ ...StyleSheetAbsoluteFill }}
-      />
-
-      <View
-        style={{
-          position: 'absolute',
-          top: insets.top + 10,
-          left: 18,
-          right: 18,
-          flexDirection: 'row',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-        }}
-      >
-        <RoundControl label="Close selfie camera" onPress={onClose}>
-          <X size={20} color="#FFFFFF" />
-        </RoundControl>
-        <View style={{ flexDirection: 'row', gap: 10 }}>
-          {!capturedUri && (
-            <RoundControl
-              label={flash === 'on' ? 'Turn flash off' : 'Turn flash on'}
-              onPress={() => setFlash((value) => (value === 'on' ? 'off' : 'on'))}
-            >
-              {flash === 'on' ? <Zap size={19} color="#00B4D8" /> : <ZapOff size={19} color="#FFFFFF" />}
-            </RoundControl>
-          )}
-          {!capturedUri && (
-            <RoundControl
-              label="Flip camera"
-              onPress={() => setFacing((value) => (value === 'front' ? 'back' : 'front'))}
-            >
-              <FlipHorizontal size={19} color="#FFFFFF" />
-            </RoundControl>
-          )}
+          <RoundControl label="Close selfie camera" onPress={onClose}>
+            <X size={20} color="#FFFFFF" />
+          </RoundControl>
+          <View style={{ flexDirection: 'row', gap: 10 }}>
+            {!capturedUri && (
+              <RoundControl
+                label={flash === 'on' ? 'Turn flash off' : 'Turn flash on'}
+                onPress={() => setFlash((value) => (value === 'on' ? 'off' : 'on'))}
+              >
+                {flash === 'on' ? <Zap size={19} color="#00B4D8" /> : <ZapOff size={19} color="#FFFFFF" />}
+              </RoundControl>
+            )}
+            {!capturedUri && (
+              <RoundControl
+                label="Flip camera"
+                onPress={() => setFacing((value) => (value === 'front' ? 'back' : 'front'))}
+              >
+                <FlipHorizontal size={19} color="#FFFFFF" />
+              </RoundControl>
+            )}
+          </View>
         </View>
       </View>
 
       <View
+        testID="selfie-controls"
         style={{
-          position: 'absolute',
-          left: 0,
-          right: 0,
-          bottom: 0,
+          paddingTop: 12,
           paddingBottom: Math.max(insets.bottom, 14),
-          paddingTop: 18,
-          gap: 14,
+          gap: 12,
+          backgroundColor: '#05090B',
         }}
       >
-        <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 18, gap: 10 }}>
-          <Text style={{ color: '#FFFFFF', fontSize: 10, fontWeight: '800', letterSpacing: 1 }}>
-            HUD
-          </Text>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Toggle workout stats overlay placement"
-            onPress={() => setPlacement((value) => (value === 'top-left' ? 'bottom-bar' : 'top-left'))}
+        {notice ? (
+          <View
             style={{
-              paddingVertical: 6,
-              paddingHorizontal: 10,
-              borderRadius: 12,
+              marginHorizontal: 18,
+              paddingHorizontal: 14,
+              paddingVertical: 9,
+              borderRadius: 14,
+              backgroundColor: 'rgba(13,17,20,0.95)',
               borderWidth: 1,
-              borderColor: 'rgba(255,255,255,0.38)',
-              backgroundColor: 'rgba(5,9,11,0.68)',
+              borderColor: 'rgba(0,180,212,0.55)',
             }}
           >
-            <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '700' }}>
-              {placement === 'top-left' ? 'Top-left' : 'Bottom bar'}
+            <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '700', textAlign: 'center' }}>
+              {notice}
             </Text>
-          </Pressable>
+          </View>
+        ) : null}
+        <View
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            paddingHorizontal: 18,
+          }}
+        >
+          <Text style={{ color: '#B7C2C7', fontSize: 10, fontWeight: '800', letterSpacing: 1 }}>
+            FILTER
+          </Text>
+          <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '700' }}>
+            {selectedFilter.label}
+          </Text>
         </View>
-
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
@@ -440,9 +568,12 @@ export const PostWorkoutSelfieScreen: React.FC<PostWorkoutSelfieScreenProps> = (
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Save selfie to gallery"
-                disabled={isBusy || !previewReady}
+                disabled={isBusy || isFilterAnimating || !previewReady}
                 onPress={saveToGallery}
-                style={[primaryActionStyle, { flex: 1, opacity: isBusy || !previewReady ? 0.6 : 1 }]}
+                style={[
+                  primaryActionStyle,
+                  { flex: 1, opacity: isBusy || isFilterAnimating || !previewReady ? 0.6 : 1 },
+                ]}
               >
                 {isBusy ? <ActivityIndicator color="#001014" /> : <Check size={18} color="#001014" />}
                 <Text style={primaryActionTextStyle}>Save to Gallery</Text>
@@ -450,7 +581,8 @@ export const PostWorkoutSelfieScreen: React.FC<PostWorkoutSelfieScreenProps> = (
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Share selfie"
-                disabled={isBusy || !previewReady}
+                accessibilityHint="Opens the system share sheet, where Instagram and other installed social apps may be available."
+                disabled={isBusy || isFilterAnimating || !previewReady}
                 onPress={shareSelfie}
                 style={{
                   flex: 1,
@@ -463,7 +595,7 @@ export const PostWorkoutSelfieScreen: React.FC<PostWorkoutSelfieScreenProps> = (
                   alignItems: 'center',
                   justifyContent: 'center',
                   gap: 7,
-                  opacity: isBusy || !previewReady ? 0.6 : 1,
+                  opacity: isBusy || isFilterAnimating || !previewReady ? 0.6 : 1,
                 }}
               >
                 <Share2 size={18} color="#00B4D8" />
@@ -520,38 +652,39 @@ export const PostWorkoutSelfieScreen: React.FC<PostWorkoutSelfieScreenProps> = (
           </View>
         )}
       </View>
-
-      {notice ? (
-        <View
-          pointerEvents="none"
-          style={{
-            position: 'absolute',
-            bottom: insets.bottom + (capturedUri ? 178 : 130),
-            alignSelf: 'center',
-            maxWidth: '90%',
-            paddingHorizontal: 16,
-            paddingVertical: 11,
-            borderRadius: 16,
-            backgroundColor: 'rgba(13,17,20,0.95)',
-            borderWidth: 1,
-            borderColor: 'rgba(0,180,212,0.55)',
-          }}
-        >
-          <Text style={{ color: '#FFFFFF', fontSize: 13, fontWeight: '700', textAlign: 'center' }}>
-            {notice}
-          </Text>
-        </View>
-      ) : null}
     </View>
   );
 };
 
 const HudStat: React.FC<{ label: string; value: string }> = ({ label, value }) => (
-  <View style={{ flex: 1, gap: 3 }}>
-    <Text style={{ color: '#9AA9AF', fontSize: 8, fontWeight: '800', letterSpacing: 0.8 }}>
+  <View style={{ flex: 1, minWidth: 0, alignItems: 'center', gap: 4, paddingHorizontal: 4 }}>
+    <Text
+      numberOfLines={1}
+      style={{
+        color: '#C4D0D5',
+        fontSize: 8,
+        fontWeight: '800',
+        letterSpacing: 0.8,
+        textShadowColor: 'rgba(0,0,0,0.95)',
+        textShadowOffset: { width: 0, height: 1 },
+        textShadowRadius: 3,
+      }}
+    >
       {label}
     </Text>
-    <Text numberOfLines={1} style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '800' }}>
+    <Text
+      numberOfLines={1}
+      adjustsFontSizeToFit
+      minimumFontScale={0.75}
+      style={{
+        color: '#FFFFFF',
+        fontSize: 14,
+        fontWeight: '900',
+        textShadowColor: 'rgba(0,0,0,0.95)',
+        textShadowOffset: { width: 0, height: 1 },
+        textShadowRadius: 4,
+      }}
+    >
       {value}
     </Text>
   </View>

@@ -1,24 +1,31 @@
 import React from 'react';
-import { Image, Text } from 'react-native';
+import { Image, StyleSheet, Text } from 'react-native';
 import { act, create } from 'react-test-renderer';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { PermissionStatus } from 'expo-modules-core';
-import * as MediaLibrary from 'expo-media-library';
+import * as MediaLibrary from 'expo-media-library/legacy';
 import * as Sharing from 'expo-sharing';
-import { captureRef } from 'react-native-view-shot';
-import { PostWorkoutSelfieScreen } from './PostWorkoutSelfieScreen';
+import ViewShot, { captureRef } from 'react-native-view-shot';
+import {
+  PostWorkoutSelfieScreen,
+  shouldRequestGalleryPermission,
+} from './PostWorkoutSelfieScreen';
 
 jest.mock('expo-camera', () => {
   const ReactModule = require('react');
   const { View: NativeView } = require('react-native');
   return {
     CameraView: ReactModule.forwardRef(
-      (props: { onCameraReady?: () => void }, ref: React.Ref<unknown>) => {
+      (
+        props: React.ComponentProps<typeof NativeView> & { onCameraReady?: () => void },
+        ref: React.Ref<unknown>,
+      ) => {
         ReactModule.useImperativeHandle(ref, () => ({
           takePictureAsync: jest.fn().mockResolvedValue({ uri: 'file://raw-selfie.jpg' }),
         }));
         return ReactModule.createElement(NativeView, {
           testID: 'mock-camera-view',
+          style: props.style,
           onCameraReady: props.onCameraReady,
         });
       },
@@ -27,7 +34,7 @@ jest.mock('expo-camera', () => {
   };
 });
 
-jest.mock('expo-media-library', () => ({
+jest.mock('expo-media-library/legacy', () => ({
   requestPermissionsAsync: jest.fn(),
   saveToLibraryAsync: jest.fn(),
 }));
@@ -55,7 +62,7 @@ const METRICS = {
   insets: { top: 47, left: 0, right: 0, bottom: 34 },
 };
 
-function mountSelfie(onClose: () => void = jest.fn()) {
+function mountSelfie(onClose: () => void = jest.fn(), userHandle = 'Alex Morgan') {
   let tree: ReturnType<typeof create> | undefined;
   act(() => {
     tree = create(
@@ -64,8 +71,9 @@ function mountSelfie(onClose: () => void = jest.fn()) {
           visible
           sessionName="Full Body Preview"
           totalVolume="2,600 kg"
-          totalSets="3 sets"
+          totalSets="3"
           duration="53m"
+          userHandle={userHandle}
           onClose={onClose}
         />
       </SafeAreaProvider>,
@@ -82,14 +90,35 @@ function textOf(tree: ReturnType<typeof create>) {
 }
 
 describe('PostWorkoutSelfieScreen', () => {
-  it('shows the workout HUD and stats and allows changing filters and placement', () => {
+  it('avoids media-library permission prompts on Android 13 and newer', () => {
+    expect(shouldRequestGalleryPermission('android', 32)).toBe(true);
+    expect(shouldRequestGalleryPermission('android', 33)).toBe(false);
+    expect(shouldRequestGalleryPermission('android', 35)).toBe(false);
+    expect(shouldRequestGalleryPermission('ios', 18)).toBe(true);
+  });
+
+  it('shows the three-column stats, bottom branding, and filter presets', () => {
     const tree = mountSelfie();
     const text = textOf(tree);
-    expect(text).toContain('REPLOOP');
+    expect(text).toContain('DURATION');
+    expect(text).toContain('VOLUME');
+    expect(text).toContain('SETS');
     expect(text).toContain('Full Body Preview');
     expect(text).toContain('2,600 kg');
-    expect(text).toContain('3 sets');
+    expect(text).toContain('3');
     expect(text).toContain('53m');
+    expect(text.indexOf('DURATION')).toBeLessThan(text.indexOf('VOLUME'));
+    expect(text.indexOf('VOLUME')).toBeLessThan(text.indexOf('SETS'));
+    expect(text).toContain('REPLOOP');
+    expect(text).toContain('@alexmorgan');
+    expect(tree.root.findByProps({ testID: 'selfie-stats-header' })).toBeTruthy();
+    expect(tree.root.findByProps({ testID: 'selfie-branding-footer' })).toBeTruthy();
+    expect(tree.root.findByProps({ testID: 'selfie-frame' })).toBeTruthy();
+    expect(tree.root.findByProps({ testID: 'selfie-controls' })).toBeTruthy();
+    expect(text).toContain('Original');
+    expect(text).toContain('Gym Contrast');
+    expect(text).toContain('Neon Cyan');
+    expect(text).toContain('Mono');
 
     act(() => {
       tree.root.findByProps({ accessibilityLabel: 'Apply Neon Cyan filter' }).props.onPress();
@@ -97,11 +126,20 @@ describe('PostWorkoutSelfieScreen', () => {
     expect(
       tree.root.findByProps({ accessibilityLabel: 'Apply Neon Cyan filter' }).props.accessibilityState.selected,
     ).toBe(true);
-
     act(() => {
-      tree.root.findByProps({ accessibilityLabel: 'Toggle workout stats overlay placement' }).props.onPress();
+      tree.root.findByProps({ accessibilityLabel: 'Apply Mono filter' }).props.onPress();
     });
-    expect(textOf(tree)).toContain('Bottom bar');
+    expect(
+      StyleSheet.flatten(tree.root.findByProps({ testID: 'mock-camera-view' }).props.style).filter,
+    ).toEqual([{ grayscale: 1 }]);
+    expect(tree.root.findAllByProps({ accessibilityLabel: 'Toggle workout stats overlay placement' }))
+      .toHaveLength(0);
+    act(() => tree.unmount());
+  });
+
+  it('uses a clean brand fallback when no user handle is set', () => {
+    const tree = mountSelfie(jest.fn(), '');
+    expect(textOf(tree)).toContain('REPLOOP MEMBER');
     act(() => tree.unmount());
   });
 
@@ -130,6 +168,9 @@ describe('PostWorkoutSelfieScreen', () => {
 
     const tree = mountSelfie();
     act(() => {
+      tree.root.findByProps({ accessibilityLabel: 'Apply Mono filter' }).props.onPress();
+    });
+    act(() => {
       tree.root.findByProps({ testID: 'mock-camera-view' }).props.onCameraReady();
     });
     await act(async () => {
@@ -138,6 +179,20 @@ describe('PostWorkoutSelfieScreen', () => {
     act(() => {
       tree.root.findByType(Image).props.onLoadEnd();
     });
+    const composite = tree.root.findByType(ViewShot);
+    const capturedStats = composite.findByProps({ testID: 'selfie-stats-header' });
+    const capturedBranding = composite.findByProps({ testID: 'selfie-branding-footer' });
+    expect(capturedStats).toBeTruthy();
+    expect(capturedBranding).toBeTruthy();
+    const capturedStatsText = capturedStats.findAllByType(Text)
+      .map((node) => String(node.props.children))
+      .join(' ');
+    expect(capturedStatsText.indexOf('DURATION')).toBeLessThan(capturedStatsText.indexOf('VOLUME'));
+    expect(capturedStatsText.indexOf('VOLUME')).toBeLessThan(capturedStatsText.indexOf('SETS'));
+    expect(capturedBranding.findAllByType(Text).map((node) => String(node.props.children)).join(' '))
+      .toContain('@alexmorgan');
+    expect(composite.findAllByProps({ testID: 'selfie-controls' })).toHaveLength(0);
+    expect(StyleSheet.flatten(tree.root.findByType(Image).props.style).filter).toEqual([{ grayscale: 1 }]);
 
     await act(async () => {
       await tree.root.findByProps({ accessibilityLabel: 'Save selfie to gallery' }).props.onPress();
@@ -147,6 +202,8 @@ describe('PostWorkoutSelfieScreen', () => {
     await act(async () => {
       await tree.root.findByProps({ accessibilityLabel: 'Share selfie' }).props.onPress();
     });
+    expect(tree.root.findByProps({ accessibilityLabel: 'Share selfie' }).props.accessibilityHint)
+      .toContain('Instagram');
     expect(Sharing.shareAsync).toHaveBeenCalledWith(
       'file://branded-selfie.jpg',
       expect.objectContaining({ mimeType: 'image/jpeg' }),
