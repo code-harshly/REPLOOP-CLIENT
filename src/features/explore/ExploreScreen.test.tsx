@@ -497,7 +497,11 @@ function typeExploreSearch(tree: ReturnType<typeof create>, query: string) {
 }
 
 function makePremiumUser(): User {
-  return { ...makeUser(), premiumPlan: 'lifetime' };
+  return {
+    ...makeUser(),
+    premiumPlan: 'monthly' as const,
+    premiumExpiresAt: '2999-01-01T00:00:00.000Z',
+  };
 }
 
 describe('Explore programs', () => {

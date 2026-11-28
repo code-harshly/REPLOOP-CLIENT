@@ -28,7 +28,7 @@ describe('deleteCloudAccount', () => {
     });
     fetchMock.mockResolvedValue({
       ok: true,
-      json: async () => ({ ok: true }),
+      json: () => Promise.resolve({ ok: true }),
     } as Response);
 
     await expect(deleteCloudAccount()).resolves.toEqual({
@@ -58,7 +58,7 @@ describe('deleteCloudAccount', () => {
     });
     fetchMock.mockResolvedValue({
       ok: false,
-      json: async () => ({ error: { message: 'Secure deletion is not configured.' } }),
+      json: () => Promise.resolve({ error: { message: 'Secure deletion is not configured.' } }),
     } as Response);
 
     await expect(deleteCloudAccount()).resolves.toEqual({

@@ -37,7 +37,7 @@ describe('active paywall screen', () => {
     act(() => tree!.unmount());
   });
 
-  it('does not offer an upgrade for a lifetime plan', () => {
+  it('does not offer an upgrade when a plan is not active', () => {
     let tree: ReturnType<typeof create>;
     act(() => {
       tree = create(

@@ -23,7 +23,9 @@ export function isGeminiUnavailableError(error: unknown): boolean {
 export async function sendWithGeminiRetry<T>(
   send: () => Promise<T>,
   wait: (milliseconds: number) => Promise<void> = (milliseconds) =>
-    new Promise((resolve) => setTimeout(resolve, milliseconds)),
+    new Promise((resolve) => {
+      setTimeout(resolve, milliseconds);
+    }),
   onRetry: (attempt: number, delay: number) => void = () => {}
 ): Promise<T> {
   for (let attempt = 1; ; attempt += 1) {

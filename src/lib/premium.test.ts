@@ -49,10 +49,6 @@ describe('isPremiumUser', () => {
     expect(isPremiumUser(user())).toBe(false);
   });
 
-  it('lifetime never expires', () => {
-    expect(isPremiumUser(user({ premiumPlan: 'lifetime' }), new Date('2999-01-01'))).toBe(true);
-  });
-
   it('honours dated expiries', () => {
     const now = new Date('2026-09-30T00:00:00.000Z');
     expect(
@@ -93,16 +89,15 @@ describe('canCreateTemplate', () => {
   });
 
   it('always allows premium users', () => {
-    const premium = user({ premiumPlan: 'lifetime' });
+    const premium = user({
+      premiumPlan: 'monthly',
+      premiumExpiresAt: '2999-01-01T00:00:00.000Z',
+    });
     expect(canCreateTemplate([tmpl('a'), tmpl('b'), tmpl('c'), tmpl('d')], premium)).toBe(true);
   });
 });
 
 describe('expiryForPlan', () => {
-  it('returns null for lifetime', () => {
-    expect(expiryForPlan('lifetime')).toBeNull();
-  });
-
   describe('nextPremiumTermStart', () => {
     const now = new Date('2026-09-30T00:00:00.000Z');
 
@@ -115,7 +110,7 @@ describe('expiryForPlan', () => {
       ).toEqual(new Date('2026-10-23T12:00:00.000Z'));
     });
 
-    it('starts now for expired, free, or lifetime plans', () => {
+    it('starts now for expired or free plans', () => {
       expect(
         nextPremiumTermStart(
           user({ premiumPlan: 'monthly', premiumExpiresAt: '2026-09-01T00:00:00.000Z' }),
@@ -123,7 +118,6 @@ describe('expiryForPlan', () => {
         )
       ).toEqual(now);
       expect(nextPremiumTermStart(user(), now)).toEqual(now);
-      expect(nextPremiumTermStart(user({ premiumPlan: 'lifetime' }), now)).toEqual(now);
     });
   });
 
@@ -135,14 +129,14 @@ describe('expiryForPlan', () => {
 });
 
 describe('PREMIUM_PLANS', () => {
-  it('lists the three INR plans', () => {
-    expect(PREMIUM_PLANS.map((p) => p.id)).toEqual(['monthly', 'yearly', 'lifetime']);
+  it('lists the two INR plans', () => {
+    expect(PREMIUM_PLANS.map((p) => p.id)).toEqual(['monthly', 'yearly']);
     const prices = Object.fromEntries(PREMIUM_PLANS.map((p) => [p.id, p.price]));
-    expect(prices).toMatchObject({ monthly: '₹200', yearly: '₹2,000', lifetime: '₹5,000' });
+    expect(prices).toMatchObject({ monthly: '₹200', yearly: '₹2,000' });
   });
 
   it('keeps PremiumPlanId in step with the plans', () => {
-    const ids: PremiumPlanId[] = ['monthly', 'yearly', 'lifetime'];
+    const ids: PremiumPlanId[] = ['monthly', 'yearly'];
     expect(PREMIUM_PLANS.map((p) => p.id).sort()).toEqual([...ids].sort());
   });
 });
@@ -166,12 +160,6 @@ describe('premiumStatus', () => {
     expect(s.planLabel).toBe('Monthly');
     expect(s.daysLeft).toBe(24);
     expect(s.expiresAt).toBe('2026-10-23T12:00:00.000Z');
-  });
-
-  it('reads lifetime as active without expiry', () => {
-    expect(premiumStatus(user({ premiumPlan: 'lifetime' }), now)).toEqual({
-      state: 'active', planId: 'lifetime', planLabel: 'Lifetime', daysLeft: null, expiresAt: null,
-    });
   });
 
   it('reads past expiry as expired, keeping the old plan label', () => {

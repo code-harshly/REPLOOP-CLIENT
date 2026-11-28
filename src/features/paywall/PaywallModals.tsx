@@ -256,8 +256,7 @@ export const PaywallModals: React.FC<PaywallModalsProps> = ({
           {activeModal === 'restore' && (
             <View style={styles.sectionGap}>
               <Text style={[styles.bodyText, { color: palette.modalBody }]}>
-                Purchase restoration will be available once App Store and Google Play billing are
-                connected.
+                Purchase restoration will be available once Google Play billing is connected.
               </Text>
               <Pressable
                 onPress={handleClose}

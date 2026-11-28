@@ -71,9 +71,9 @@ export interface User {
   updatedAt: string;
   deletedAt?: string | null;
   serverSeq?: number;
-  /** Premium membership (stub billing — real Play Billing later). */
-  premiumPlan?: 'monthly' | 'yearly' | 'lifetime' | null;
-  /** ISO expiry; null for lifetime. Absent = never subscribed. */
+  /** Premium membership (stub billing — Google Play Billing later). */
+  premiumPlan?: 'monthly' | 'yearly' | null;
+  /** ISO expiry of the active subscription. Absent = never subscribed. */
   premiumExpiresAt?: string | null;
 }
 

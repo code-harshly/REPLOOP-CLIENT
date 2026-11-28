@@ -65,7 +65,7 @@ export const PremiumSheet: React.FC<PremiumSheetProps> = ({ isOpen, onClose }) =
         currency={currency}
         appliedPromoCode={appliedPromoCode}
         isSubscribed={status.state === 'active'}
-        canUpgradePlan={status.planId !== 'lifetime'}
+        canUpgradePlan={status.state === 'active'}
         onToggleBillingCycle={setBillingCycle}
         onApplyPromoCode={setAppliedPromoCode}
         onRemovePromoCode={() => setAppliedPromoCode(null)}

@@ -313,7 +313,12 @@ describe('AI chat membership gate', () => {
       unitPrefs: { weight: 'kg', height: 'cm', water: 'ml' },
       createdAt: now,
       updatedAt: now,
-      ...(premium ? { premiumPlan: 'lifetime' as const } : {}),
+      ...(premium
+        ? {
+            premiumPlan: 'monthly' as const,
+            premiumExpiresAt: '2999-01-01T00:00:00.000Z',
+          }
+        : {}),
     };
   }
 
