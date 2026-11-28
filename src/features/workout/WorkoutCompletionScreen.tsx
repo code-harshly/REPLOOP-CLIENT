@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import { Animated, Modal, Pressable, ScrollView, Text, View } from 'react-native';
 import { useAudioPlayer } from 'expo-audio';
-import { Camera, ChartNoAxesColumnIncreasing, Clock3, Dumbbell, Infinity as InfinityIcon } from 'lucide-react-native';
+import { Image as ExpoImage } from 'expo-image';
+import { Camera, ChartNoAxesColumnIncreasing, ChevronRight, Clock3, Dumbbell } from 'lucide-react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { PRLineChart } from '../../components/ui/DataVisuals';
 import { Button, Card } from '../../components/ui/BasicComponents';
@@ -130,48 +131,106 @@ export const WorkoutCompletionScreen: React.FC<WorkoutCompletionScreenProps> = (
         />
       </View>
       <ScrollView
+        testID="workout-completion-scroll"
         contentContainerStyle={{
           paddingTop: insets.top + 20,
-          paddingBottom: 20,
+          paddingBottom: 24,
           paddingHorizontal: 20,
-          gap: 18,
+          gap: 16,
         }}
         showsVerticalScrollIndicator={false}
       >
         <Animated.View
+          testID="workout-completion-hero"
           style={{
+            flexDirection: 'row',
             alignItems: 'center',
+            gap: 16,
+            padding: 18,
+            borderRadius: 24,
+            borderWidth: 1,
+            borderColor: isDark ? 'rgba(0,180,216,0.28)' : 'rgba(0,140,170,0.18)',
+            backgroundColor: isDark ? '#07151A' : '#F0FBFD',
             opacity: entrance,
             transform: [{ scale: entrance.interpolate({ inputRange: [0, 1], outputRange: [0.86, 1] }) }],
           }}
         >
           <View
             style={{
-              width: 76,
-              height: 76,
-              borderRadius: 38,
+              width: 64,
+              height: 64,
+              borderRadius: 20,
               borderWidth: 1,
-              borderColor: 'rgba(0,180,212,0.8)',
+              borderColor: 'rgba(0,180,212,0.45)',
               alignItems: 'center',
               justifyContent: 'center',
-              backgroundColor: isDark ? '#0D1114' : '#FFFFFF',
-              marginBottom: 12,
+              backgroundColor: isDark ? 'rgba(0,180,216,0.1)' : '#FFFFFF',
               shadowColor: '#00B4D8',
-              shadowOpacity: isDark ? 0.3 : 0.14,
-              shadowRadius: 12,
-              shadowOffset: { width: 0, height: 0 },
-              elevation: 4,
+              shadowOpacity: isDark ? 0.22 : 0.1,
+              shadowRadius: 10,
+              shadowOffset: { width: 0, height: 2 },
+              elevation: 2,
             }}
           >
-            <InfinityIcon size={38} color="#00B4D8" strokeWidth={2.2} />
+            <ExpoImage
+              source={require('../../../assets/splash.png')}
+              style={{ width: 54, height: 54, borderRadius: 16 }}
+              contentFit="contain"
+              accessibilityLabel="REPLOOP logo"
+            />
           </View>
-          <Text style={{ color: tokens.textPrimary, fontSize: 30, fontWeight: '900' }}>
-            Nice work!
-          </Text>
-          <Text style={{ color: tokens.textSecondary, fontSize: 14, marginTop: 4 }}>
-            You completed {session.name}
-          </Text>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={{ color: '#00B4D8', fontSize: 10, fontWeight: '900', letterSpacing: 1.1 }}>
+              WORKOUT COMPLETE
+            </Text>
+            <Text style={{ color: tokens.textPrimary, fontSize: 27, fontWeight: '900', marginTop: 4 }}>
+              Nice work!
+            </Text>
+            <Text numberOfLines={2} style={{ color: tokens.textSecondary, fontSize: 13, marginTop: 3 }}>
+              You completed {session.name}
+            </Text>
+          </View>
         </Animated.View>
+
+        <Pressable
+          testID="post-workout-selfie-cta"
+          accessibilityRole="button"
+          accessibilityLabel="Post-workout selfie"
+          accessibilityHint="Open the camera to create a workout selfie"
+          onPress={() => setIsSelfieOpen(true)}
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 12,
+            padding: 14,
+            borderRadius: 20,
+            borderWidth: 1,
+            borderColor: isDark ? 'rgba(0,180,216,0.3)' : 'rgba(0,140,170,0.2)',
+            backgroundColor: isDark ? '#0B171B' : '#F6FCFD',
+          }}
+        >
+          <View
+            style={{
+              width: 44,
+              height: 44,
+              borderRadius: 15,
+              alignItems: 'center',
+              justifyContent: 'center',
+              backgroundColor: 'rgba(0,180,216,0.12)',
+            }}
+          >
+            <Camera size={20} color="#00B4D8" />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={{ color: tokens.textPrimary, fontSize: 14, fontWeight: '800' }}>
+              Capture your finish
+            </Text>
+            <Text style={{ color: tokens.textSecondary, fontSize: 12, marginTop: 3 }}>
+              Create a shareable workout selfie
+            </Text>
+          </View>
+          <ChevronRight size={19} color={tokens.textSecondary} />
+        </Pressable>
 
         <View style={{ flexDirection: 'row', gap: 10 }}>
           <Card elevated className="flex-1 p-4 gap-2" style={{ ...cardBaseStyle, flex: 1, minWidth: 0 }}>
@@ -310,34 +369,15 @@ export const WorkoutCompletionScreen: React.FC<WorkoutCompletionScreenProps> = (
       </ScrollView>
 
       <View
+        testID="workout-completion-footer"
         style={{
           paddingHorizontal: 20,
           paddingTop: 12,
           paddingBottom: Math.max(insets.bottom, 14),
-          borderTopWidth: 1,
-          borderTopColor: tokens.border,
           backgroundColor: tokens.bg,
         }}
       >
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Post-workout selfie"
-          onPress={() => setIsSelfieOpen(true)}
-          style={{
-            height: 50,
-            borderRadius: 16,
-            backgroundColor: '#00B4D8',
-            flexDirection: 'row',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: 8,
-            marginBottom: 10,
-          }}
-        >
-          <Camera size={19} color="#001014" />
-          <Text style={{ color: '#001014', fontSize: 15, fontWeight: '800' }}>Post-Workout Selfie</Text>
-        </Pressable>
-        <Button fullWidth variant="secondary" onPress={onDone}>Done</Button>
+        <Button fullWidth onPress={onDone}>Done</Button>
       </View>
       <Modal
         visible={isSelfieOpen}

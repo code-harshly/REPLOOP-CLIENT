@@ -791,6 +791,7 @@ describe('AI chat membership gate', () => {
     const historyButton = tree.root.findByProps({ testID: 'ai-chat-header-history' });
     const newChatButton = tree.root.findByProps({ testID: 'ai-chat-header-new' });
 
+    expect(header.props.style.paddingTop).toBe(METRICS.insets.top + 4);
     expect(header.findAll((node) => node === historyButton || node === newChatButton)).toHaveLength(2);
     expect(JSON.stringify(tree.toJSON())).not.toContain('Your personal training assistant');
     expect(historyButton.props.accessibilityLabel).toBe('Chat history');

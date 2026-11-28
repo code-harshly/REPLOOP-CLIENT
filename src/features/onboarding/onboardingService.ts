@@ -9,20 +9,14 @@ import {
   ONBOARDING_FLAG_KEY,
   onboardingDraftKey,
   onboardingFlagKey,
+  onboardingRequiredKey,
   PRIMARY_GOAL_TO_DIET_GOAL,
   PRIMARY_GOAL_TO_FITNESS_GOAL,
   type OnboardingDraft,
   type OnboardingPayload,
 } from './types';
 
-// Temporary QA/testing override: always force the onboarding flow to appear so
-// the form can be exercised without changing the stored profile for users who
-// already completed onboarding.
-export const FORCE_ONBOARDING_FOR_TESTING = process.env.NODE_ENV !== 'test';
-
 export async function hasCompletedOnboarding(userId?: string | null): Promise<boolean> {
-  if (FORCE_ONBOARDING_FOR_TESTING) return false;
-
   const uid = userId ?? localDb.getUser()?.id ?? null;
   try {
     // Per-account flag first: account B on a shared device must never
@@ -43,10 +37,23 @@ export async function hasCompletedOnboarding(userId?: string | null): Promise<bo
   }
 }
 
+export async function shouldShowOnboarding(userId?: string | null): Promise<boolean> {
+  const uid = userId ?? localDb.getUser()?.id ?? null;
+  if (!uid) return false;
+
+  try {
+    if ((await safeStorage.getItem(onboardingRequiredKey(uid))) !== 'true') return false;
+    return !(await hasCompletedOnboarding(uid));
+  } catch {
+    return false;
+  }
+}
+
 export async function setOnboardingComplete(userId?: string | null): Promise<void> {
   const uid = userId ?? localDb.getUser()?.id ?? null;
   try {
     await safeStorage.setItem(uid ? onboardingFlagKey(uid) : ONBOARDING_FLAG_KEY, 'true');
+    if (uid) await safeStorage.removeItem(onboardingRequiredKey(uid));
   } catch {
     // memory fallback already handled by safeStorage
   }
@@ -57,11 +64,21 @@ export async function resetOnboardingForNewUser(userId: string): Promise<void> {
   try {
     await safeStorage.removeItem(onboardingFlagKey(userId));
     await safeStorage.removeItem(onboardingDraftKey(userId));
+    await safeStorage.removeItem(onboardingRequiredKey(userId));
     // Legacy global keys must not leak a previous account's state either.
     await safeStorage.removeItem(ONBOARDING_FLAG_KEY);
     await safeStorage.removeItem(ONBOARDING_DRAFT_KEY);
   } catch {
     // ignore
+  }
+}
+
+export async function prepareOnboardingForNewUser(userId: string): Promise<void> {
+  await resetOnboardingForNewUser(userId);
+  try {
+    await safeStorage.setItem(onboardingRequiredKey(userId), 'true');
+  } catch {
+    // memory fallback already handled by safeStorage
   }
 }
 
@@ -174,12 +191,6 @@ export function ensureDietProfile(user: User | null = localDb.getUser()): DietPr
 export async function submitOnboarding(payload: OnboardingPayload): Promise<User | null> {
   const user = localDb.getUser();
   if (!user) return null;
-
-  // QA/test mode should not silently rewrite an existing user's profile.
-  if (FORCE_ONBOARDING_FOR_TESTING && user.profileCompleted) {
-    await clearOnboardingDraft();
-    return user;
-  }
 
   const now = new Date().toISOString();
   const updated: User = {

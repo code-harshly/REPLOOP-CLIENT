@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useRef, startTransition } from 'react
 import { View, StyleSheet, Text, BackHandler, AppState } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { Apple } from 'lucide-react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../src/theme/tokens';
 import { FloatingNav, TabId } from '../src/components/nav/FloatingNav';
 import { FadeIn } from '../src/components/ui/BasicComponents';
@@ -12,6 +12,7 @@ import { DietScreen } from '../src/features/diet/DietScreen';
 import { AddFoodScreen } from '../src/features/diet/AddFoodScreen';
 import { CoachScreen, AiChatScreen } from '../src/features/coach/CoachViews';
 import { AiOnboardingFlow } from '../src/features/coach/aiOnboarding/AiOnboardingFlow';
+import { claimAiOnboarding } from '../src/features/coach/aiOnboarding/aiOnboardingStorage';
 import { PremiumSheet } from '../src/features/explore/PremiumSheet';
 import { SettingsScreen } from '../src/features/settings/SettingsScreen';
 import { MyCoachScreen } from '../src/features/mycoach/MyCoachScreen';
@@ -22,7 +23,7 @@ import { ExploreScreen } from '../src/features/explore/ExploreScreen';
 import { ProfileScreen } from '../src/features/profile/ProfileScreen';
 import { AuthModal } from '../src/features/auth/AuthModal';
 import { ReploopOnboarding } from '../src/features/welcome/ReploopOnboarding';
-import { hasCompletedOnboarding } from '../src/features/onboarding/onboardingService';
+import { shouldShowOnboarding } from '../src/features/onboarding/onboardingService';
 import { OnboardingDemo } from '../src/features/onboardingDemo/OnboardingDemo';
 import {
   getInitialOnboardingProfile,
@@ -41,6 +42,7 @@ import { User, MealSlot } from '../src/types';
 
 export default function MainApp() {
   const { tokens } = useTheme();
+  const insets = useSafeAreaInsets();
   const [user, setUser] = useState<User | null>(localDb.getUser());
   const [appOpenGeneration, setAppOpenGeneration] = useState(0);
   const previousAppState = useRef(AppState.currentState);
@@ -138,7 +140,21 @@ export default function MainApp() {
     });
   }, []);
 
-  const handleOpenAiSheet = useCallback(() => setIsAiOnboardingOpen(true), []);
+  const aiOnboardingOpenRef = useRef(false);
+  const handleOpenAiSheet = useCallback(async () => {
+    if (aiOnboardingOpenRef.current) return;
+    aiOnboardingOpenRef.current = true;
+    try {
+      const userId = localDb.getUser()?.id;
+      if (!userId || await claimAiOnboarding(userId)) {
+        setIsAiOnboardingOpen(true);
+      } else {
+        setIsAiChatOpen(true);
+      }
+    } finally {
+      aiOnboardingOpenRef.current = false;
+    }
+  }, []);
 
   const handleOpenAiChatWithPrompt = useCallback((prompt: string) => {
     setAiChatInitialPrompt(prompt);
@@ -204,9 +220,7 @@ export default function MainApp() {
 
   // Boot: restore a persisted session (works offline), otherwise show welcome.
   // No demo seed user — first launch requires online login.
-  // Onboarding guard: newly signed-up users (profileCompleted=false and no
-  // local flag) are forced through the one-time flow; afterwards they route
-  // straight to the dashboard. TEST flag forces it open every boot.
+  // Only accounts explicitly marked during signup can enter onboarding.
   useEffect(() => {
     (async () => {
       try {
@@ -218,8 +232,7 @@ export default function MainApp() {
           setIsAuthOpen(false);
           // Opportunistic sync (no-op when offline)
           syncEngine.triggerSync('app_boot');
-          const done = await hasCompletedOnboarding();
-          if (!done) setIsOnboardingOpen(true);
+          if (await shouldShowOnboarding(localUser.id)) setIsOnboardingOpen(true);
         }
       } catch (error) {
         console.warn('[app] session restore failed; showing welcome screen:', error);
@@ -267,8 +280,7 @@ export default function MainApp() {
     setUser(u);
     setIsAuthOpen(false);
     // Newly signed-up users complete onboarding once before reaching Home.
-    const done = await hasCompletedOnboarding();
-    if (!done) setIsOnboardingOpen(true);
+    if (await shouldShowOnboarding(u.id)) setIsOnboardingOpen(true);
   };
 
   const isOverlayOpen = isSettingsOpen || isMuscleAnalysisOpen || isLeaderboardOpen || isAiChatOpen || isAiOnboardingOpen || isAiPaywallOpen || isExploreOpen || isProfileOpen || isAddFoodOpen || isMyCoachOpen || isCoachChatOpen || isOnboardingOpen;
@@ -348,7 +360,10 @@ export default function MainApp() {
   }
 
   return (
-    <SafeAreaView style={[styles.root, { backgroundColor: tokens.bg }]} edges={['top', 'left', 'right']}>
+    <SafeAreaView
+      style={[styles.root, { backgroundColor: tokens.bg }]}
+      edges={isWorkoutCompletionOpen ? ['left', 'right'] : ['top', 'left', 'right']}
+    >
       <WeeklyStepsProvider>
       <View style={styles.container}>
 
@@ -426,7 +441,7 @@ export default function MainApp() {
 
         {/* Full-screen overlay: REPLOOP AI chat */}
         {isAiChatOpen && (
-          <FadeIn style={[styles.overlay, { backgroundColor: tokens.bg }]}>
+          <FadeIn style={[styles.overlay, { top: -insets.top, backgroundColor: tokens.bg }]}>
             <AiChatScreen
               onBack={() => {
                 setIsAiChatOpen(false);

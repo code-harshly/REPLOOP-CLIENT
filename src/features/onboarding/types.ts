@@ -44,6 +44,7 @@ export type OnboardingDraft = Partial<OnboardingPayload> & {
 
 export const ONBOARDING_FLAG_KEY = 'reploop_has_completed_onboarding_v1';
 export const ONBOARDING_DRAFT_KEY = 'reploop_onboarding_draft_v1';
+export const ONBOARDING_REQUIRED_KEY = 'reploop_onboarding_required_v1';
 
 /**
  * Device-global safeStorage holds these keys, but onboarding state belongs
@@ -53,6 +54,7 @@ export const ONBOARDING_DRAFT_KEY = 'reploop_onboarding_draft_v1';
  */
 export const onboardingFlagKey = (userId: string): string => `${ONBOARDING_FLAG_KEY}:${userId}`;
 export const onboardingDraftKey = (userId: string): string => `${ONBOARDING_DRAFT_KEY}:${userId}`;
+export const onboardingRequiredKey = (userId: string): string => `${ONBOARDING_REQUIRED_KEY}:${userId}`;
 
 export const ACTIVITY_LABEL_TO_LEVEL: Record<OnboardingActivityLabel, ActivityLevel> = {
   Sedentary: 1,

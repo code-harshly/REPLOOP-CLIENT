@@ -1,7 +1,9 @@
 import { localDb } from '../../db/localDb';
 import { safeStorage } from '../../storage/storageAdapter';import {
   hasCompletedOnboarding,
+  shouldShowOnboarding,
   setOnboardingComplete,
+  prepareOnboardingForNewUser,
   resetOnboardingForNewUser,
   loadOnboardingDraft,
   saveOnboardingDraft,
@@ -9,6 +11,7 @@ import { safeStorage } from '../../storage/storageAdapter';import {
 import {
   ONBOARDING_DRAFT_KEY,
   ONBOARDING_FLAG_KEY,
+  onboardingRequiredKey,
   onboardingDraftKey,
   onboardingFlagKey,
 } from './types';
@@ -35,6 +38,8 @@ beforeEach(async () => {
   await safeStorage.removeItem(ONBOARDING_DRAFT_KEY);
   await safeStorage.removeItem(onboardingFlagKey('uA'));
   await safeStorage.removeItem(onboardingFlagKey('uB'));
+  await safeStorage.removeItem(onboardingRequiredKey('uA'));
+  await safeStorage.removeItem(onboardingRequiredKey('uB'));
   await safeStorage.removeItem(onboardingDraftKey('uA'));
   await safeStorage.removeItem(onboardingDraftKey('uB'));
   localDb.setUser(null);
@@ -59,6 +64,19 @@ describe('onboarding account isolation', () => {
     await expect(hasCompletedOnboarding()).resolves.toBe(true);
   });
 
+  it('only shows onboarding to an account explicitly prepared at signup', async () => {
+    localDb.setUser(makeUser('existing'));
+    await expect(shouldShowOnboarding()).resolves.toBe(false);
+
+    await prepareOnboardingForNewUser('new');
+    localDb.setUser(makeUser('new'));
+    await expect(shouldShowOnboarding()).resolves.toBe(true);
+
+    await setOnboardingComplete();
+    await expect(shouldShowOnboarding()).resolves.toBe(false);
+    await expect(safeStorage.getItem(onboardingRequiredKey('new'))).resolves.toBeNull();
+  });
+
   it('drafts never leak across accounts', async () => {
     localDb.setUser(makeUser('uA'));
     await saveOnboardingDraft({ fitnessLevel: 'advanced', weightKg: 95 });
@@ -75,6 +93,7 @@ describe('onboarding account isolation', () => {
     await safeStorage.setItem(ONBOARDING_FLAG_KEY, 'true');
     await resetOnboardingForNewUser('uA');
     await expect(hasCompletedOnboarding('uA')).resolves.toBe(false);
+    await expect(shouldShowOnboarding('uA')).resolves.toBe(false);
     await expect(loadOnboardingDraft('uA')).resolves.toEqual({});
     await expect(safeStorage.getItem(ONBOARDING_FLAG_KEY)).resolves.toBeNull();
     await expect(safeStorage.getItem(ONBOARDING_DRAFT_KEY)).resolves.toBeNull();

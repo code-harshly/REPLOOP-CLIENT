@@ -1976,7 +1976,7 @@ const AiChatThread: React.FC<ReturnType<typeof useAiChat> & {
         )}
       </ScrollView>
 
-      {!historyOpen ? <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8, paddingTop: 10, borderTopWidth: 1, borderColor: tokens.border }}>
+      {!historyOpen ? <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8, paddingTop: 10 }}>
         <View
           style={{
             flex: 1,
@@ -2080,18 +2080,20 @@ export const AiChatScreen: React.FC<{
         pointerEvents="none"
         colors={resolvedMode === 'dark'
           ? [
-              'rgba(0, 180, 216, 0.13)',
-              'rgba(0, 180, 216, 0.08)',
+              'rgba(0, 180, 216, 0.2)',
+              'rgba(0, 180, 216, 0.14)',
+              'rgba(0, 180, 216, 0.07)',
               'rgba(0, 180, 216, 0.025)',
               'rgba(0, 0, 0, 0)',
             ]
           : [
+              'rgba(0, 180, 216, 0.15)',
               'rgba(0, 180, 216, 0.1)',
-              'rgba(0, 180, 216, 0.06)',
+              'rgba(0, 180, 216, 0.05)',
               'rgba(0, 180, 216, 0.02)',
               'rgba(255, 255, 255, 0)',
             ]}
-        locations={[0, 0.3, 0.68, 1]}
+        locations={[0, 0.2, 0.48, 0.76, 1]}
         start={{ x: 0.5, y: 0 }}
         end={{ x: 0.5, y: 1 }}
         style={{
@@ -2099,7 +2101,7 @@ export const AiChatScreen: React.FC<{
           top: 0,
           left: 0,
           right: 0,
-          height: '58%',
+          height: '68%',
         }}
       />
       {/* Header */}
@@ -2109,8 +2111,7 @@ export const AiChatScreen: React.FC<{
           flexDirection: 'row',
           alignItems: 'center',
           paddingHorizontal: 16,
-          // Parent SafeAreaView already applies the notch inset — no extra top padding here.
-          paddingTop: 4,
+          paddingTop: insets.top + 4,
           paddingBottom: 10,
           borderBottomWidth: resolvedMode === 'light' ? 0.5 : 1,
           borderBottomColor: resolvedMode === 'light' ? 'rgba(10,10,10,0.05)' : tokens.border,

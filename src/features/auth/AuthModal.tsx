@@ -11,7 +11,7 @@ import { Button, Input, SegmentedControl, GlassSwitch, DobInput } from '../../co
 import { validateDob, MINIMUM_APP_AGE } from '../../lib/calc';
 import { ShieldAlert, Apple } from 'lucide-react-native';
 import { signInWithEmail, signUpWithEmail, signInWithApple, signInWithGoogle, isAppleAuthAvailable, toLocalUser, syncProfileToCloud, AuthError, type AuthSession } from './authService';
-import { resetOnboardingForNewUser } from '../onboarding/onboardingService';
+import { prepareOnboardingForNewUser } from '../onboarding/onboardingService';
 import { syncEngine } from '../../sync/syncEngine';
 
 interface AuthModalProps {
@@ -66,7 +66,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
   // account created from the login tab). The modal stays open on a compact
   // details step until DOB + consents are supplied, so the age gate
   // (13+) and explicit consent can never be bypassed via social signup.
-  const [pendingSocial, setPendingSocial] = useState<{ session: AuthSession; provider: 'apple' | 'google' } | null>(null);
+  const [pendingSocial, setPendingSocial] = useState<{
+    session: AuthSession;
+    provider: 'apple' | 'google';
+    isNewAccount: boolean;
+  } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -155,7 +159,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
         await flushLocalStore();
         // Fresh account: it must enter onboarding even if a previous account
         // on this device completed it (device-global keys are cleared too).
-        await resetOnboardingForNewUser(user.id);
+        await prepareOnboardingForNewUser(user.id);
         // Mirror profile to cloud + push any pending local changes now that
         // we're online with a live session.
         syncProfileToCloud(user).catch(() => {});
@@ -282,7 +286,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
         localDb.setUser(user);
         await flushLocalStore();
         // Fresh account — see email signup above.
-        await resetOnboardingForNewUser(user.id);
+        await prepareOnboardingForNewUser(user.id);
         finalizeSocialUser(user);
       } else {
         // Login tab: pull FIRST so the cloud profile wins for returning
@@ -298,7 +302,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
           finalizeSocialUser(existing);
         } else {
           if (!name.trim()) setName(session.displayName || session.email.split('@')[0]);
-          setPendingSocial({ session, provider });
+          setPendingSocial({
+            session,
+            provider,
+            isNewAccount: !existing || existing.id !== session.supabaseUserId,
+          });
         }
       }
     } catch (e: any) {
@@ -345,8 +353,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
       localDb.setUser(merged);
       buildConsents(merged.id).forEach(c => localDb.addConsent(c));
       await flushLocalStore();
-      // Fresh account — see email signup above.
-      await resetOnboardingForNewUser(merged.id);
+      if (pendingSocial.isNewAccount) {
+        await prepareOnboardingForNewUser(merged.id);
+      }
       setPendingSocial(null);
       finalizeSocialUser(merged);
     } catch (e: any) {

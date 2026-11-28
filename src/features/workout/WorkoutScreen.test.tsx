@@ -236,6 +236,24 @@ describe('WorkoutScreen first-completion feedback', () => {
     act(() => tree.unmount());
   });
 
+  it('keeps the selfie action in the completion content instead of the bottom footer', () => {
+    localDb.upsertSession(makeSession('active', 'in_progress'));
+    const tree = mountScreen();
+    act(() => tree.root.findByType(ActiveWorkoutView).props.onFinishSession());
+
+    const completion = tree.root.findByType(WorkoutCompletionScreen);
+    const scroll = completion.findByProps({ testID: 'workout-completion-scroll' });
+    const selfieButton = scroll.findByProps({ testID: 'post-workout-selfie-cta' });
+    const footer = completion.findByProps({ testID: 'workout-completion-footer' });
+
+    expect(scroll.props.contentContainerStyle.paddingTop).toBe(METRICS.insets.top + 20);
+    expect(completion.findByProps({ accessibilityLabel: 'REPLOOP logo' })).toBeTruthy();
+    expect(footer.findAllByProps({ testID: 'post-workout-selfie-cta' })).toHaveLength(0);
+    act(() => selfieButton.props.onPress());
+    expect(completion.findAllByType(Modal).some((modal) => modal.props.visible)).toBe(true);
+    act(() => tree.unmount());
+  });
+
   it('does not ask for feedback again after a previous completed workout', () => {
     localDb.upsertSession(makeSession('previous', 'completed'));
     localDb.upsertSession(makeSession('active', 'in_progress'));
