@@ -99,8 +99,13 @@ export const PRLineChart: React.FC<{
   data: ChartPoint[];
   unit: string;
   height?: number;
-}> = ({ data, unit, height = 160 }) => {
+  monochrome?: boolean;
+}> = ({ data, unit, height = 160, monochrome = false }) => {
   const { tokens } = useTheme();
+  const lineColor = monochrome ? '#FFFFFF' : GRAPH_LINE_COLOR;
+  const gridColor = monochrome ? '#292929' : tokens.border;
+  const labelColor = monochrome ? '#A0A0A0' : tokens.textSecondary;
+  const backgroundColor = monochrome ? 'transparent' : tokens.surface;
 
   if (!data || data.length === 0) {
     return (
@@ -109,11 +114,11 @@ export const PRLineChart: React.FC<{
           styles.chartEmpty,
           {
             height,
-            backgroundColor: tokens.surface,
+            backgroundColor,
           },
         ]}
       >
-        <Text style={{ color: tokens.textSecondary, fontSize: 12 }}>
+        <Text style={{ color: labelColor, fontSize: 12 }}>
           No PR history recorded yet.
         </Text>
       </View>
@@ -160,7 +165,7 @@ export const PRLineChart: React.FC<{
                 y1={y}
                 x2={width - padding.right}
                 y2={y}
-                stroke={tokens.border}
+                stroke={gridColor}
                 strokeDasharray="3, 3"
                 strokeWidth="1"
               />
@@ -169,7 +174,7 @@ export const PRLineChart: React.FC<{
                 y={y + 3}
                 textAnchor="end"
                 fontSize="10"
-                fill={tokens.textSecondary}
+                fill={labelColor}
               >
                 {valLabel}
               </SvgText>
@@ -180,7 +185,7 @@ export const PRLineChart: React.FC<{
         {data.length > 1 && (
           <Polyline
             fill="none"
-            stroke={GRAPH_LINE_COLOR}
+            stroke={lineColor}
             strokeWidth="2.5"
             strokeLinecap="round"
             strokeLinejoin="round"
@@ -198,8 +203,8 @@ export const PRLineChart: React.FC<{
                 cx={cx}
                 cy={cy}
                 r={4}
-                fill={tokens.bg}
-                stroke={GRAPH_LINE_COLOR}
+                fill={monochrome ? '#000000' : tokens.bg}
+                stroke={lineColor}
                 strokeWidth={2.5}
               />
               <SvgText
@@ -207,7 +212,7 @@ export const PRLineChart: React.FC<{
                 y={height - 8}
                 textAnchor="middle"
                 fontSize="9"
-                fill={tokens.textSecondary}
+                fill={labelColor}
               >
                 {dateStr}
               </SvgText>
@@ -216,10 +221,10 @@ export const PRLineChart: React.FC<{
         })}
       </Svg>
       <View style={styles.chartFooter}>
-        <Text style={[styles.chartFooterText, { color: tokens.textSecondary }]}>
+        <Text style={[styles.chartFooterText, { color: labelColor }]}>
           Unit: {unit}
         </Text>
-        <Text style={[styles.chartFooterText, { color: tokens.textSecondary }]}>
+        <Text style={[styles.chartFooterText, { color: labelColor }]}>
           {data.length} session{data.length === 1 ? '' : 's'}
         </Text>
       </View>

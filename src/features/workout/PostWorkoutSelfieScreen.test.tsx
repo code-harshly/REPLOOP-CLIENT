@@ -69,7 +69,6 @@ function mountSelfie(onClose: () => void = jest.fn(), userHandle = 'Alex Morgan'
       <SafeAreaProvider initialMetrics={METRICS}>
         <PostWorkoutSelfieScreen
           visible
-          sessionName="Full Body Preview"
           totalVolume="2,600 kg"
           totalSets="3"
           duration="53m"
@@ -97,13 +96,13 @@ describe('PostWorkoutSelfieScreen', () => {
     expect(shouldRequestGalleryPermission('ios', 18)).toBe(true);
   });
 
-  it('shows the three-column stats, bottom branding, and filter presets', () => {
+  it('shows the three-column stats and bottom branding without filter controls', () => {
     const tree = mountSelfie();
     const text = textOf(tree);
     expect(text).toContain('DURATION');
     expect(text).toContain('VOLUME');
     expect(text).toContain('SETS');
-    expect(text).toContain('Full Body Preview');
+    expect(text).not.toContain('Full Body Preview');
     expect(text).toContain('2,600 kg');
     expect(text).toContain('3');
     expect(text).toContain('53m');
@@ -113,25 +112,50 @@ describe('PostWorkoutSelfieScreen', () => {
     expect(text).toContain('@alexmorgan');
     expect(tree.root.findByProps({ testID: 'selfie-stats-header' })).toBeTruthy();
     expect(tree.root.findByProps({ testID: 'selfie-branding-footer' })).toBeTruthy();
+    expect(tree.root.findByProps({ testID: 'selfie-stats-header' }).props.style).not.toHaveProperty(
+      'backgroundColor',
+    );
+    expect(tree.root.findByProps({ testID: 'selfie-branding-footer' }).props.style).not.toHaveProperty(
+      'backgroundColor',
+    );
     expect(tree.root.findByProps({ testID: 'selfie-frame' })).toBeTruthy();
     expect(tree.root.findByProps({ testID: 'selfie-controls' })).toBeTruthy();
-    expect(text).toContain('Original');
-    expect(text).toContain('Gym Contrast');
-    expect(text).toContain('Neon Cyan');
-    expect(text).toContain('Mono');
-
-    act(() => {
-      tree.root.findByProps({ accessibilityLabel: 'Apply Neon Cyan filter' }).props.onPress();
+    expect(tree.root.findByProps({ testID: 'selfie-top-controls' }).props.style.top).toBe(47);
+    expect(tree.root.findByProps({ testID: 'selfie-captured-overlay' }).props.style.paddingBottom)
+      .toBe(166);
+    expect(tree.root.findByProps({ testID: 'selfie-capture-control' }).props.style).toMatchObject({
+      position: 'absolute',
+      bottom: 46,
     });
     expect(
-      tree.root.findByProps({ accessibilityLabel: 'Apply Neon Cyan filter' }).props.accessibilityState.selected,
-    ).toBe(true);
-    act(() => {
-      tree.root.findByProps({ accessibilityLabel: 'Apply Mono filter' }).props.onPress();
-    });
-    expect(
-      StyleSheet.flatten(tree.root.findByProps({ testID: 'mock-camera-view' }).props.style).filter,
-    ).toEqual([{ grayscale: 1 }]);
+      tree.root.findByProps({ accessibilityLabel: 'Close selfie camera' }).props.style.width,
+    ).toBe(48);
+    const statTexts = tree.root.findByProps({ testID: 'selfie-stats-header' }).findAllByType(Text);
+    expect(statTexts.find((node) => node.props.children === 'DURATION')?.props.style.fontSize)
+      .toBe(10);
+    expect(statTexts.find((node) => node.props.children === '53m')?.props.style.fontSize)
+      .toBe(17);
+    const brandTexts = tree.root.findByProps({ testID: 'selfie-branding-footer' }).findAllByType(Text);
+    expect(brandTexts.find((node) => node.props.children === 'REPLOOP')?.props.style.fontSize)
+      .toBe(16);
+    expect(brandTexts.find((node) => node.props.children === '@alexmorgan')?.props.style.fontSize)
+      .toBe(14);
+    const shutterStyle = StyleSheet.flatten(
+      tree.root.findByProps({ accessibilityLabel: 'Take workout selfie' }).props.style,
+    );
+    expect(shutterStyle.width).toBe(82);
+    expect(shutterStyle.backgroundColor).toBe('#FFFFFF');
+    expect(shutterStyle.borderColor).toBe('#FFFFFF');
+    expect(text).not.toContain('FILTER');
+    expect(text).not.toContain('Gym Contrast');
+    expect(text).not.toContain('Neon Cyan');
+    expect(text).not.toContain('Mono');
+    const cameraViewStyle = StyleSheet.flatten(
+      tree.root.findByProps({ testID: 'mock-camera-view' }).props.style,
+    );
+    expect(cameraViewStyle)
+      .toMatchObject({ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 });
+    expect(cameraViewStyle.filter).toBeUndefined();
     expect(tree.root.findAllByProps({ accessibilityLabel: 'Toggle workout stats overlay placement' }))
       .toHaveLength(0);
     act(() => tree.unmount());
@@ -168,9 +192,6 @@ describe('PostWorkoutSelfieScreen', () => {
 
     const tree = mountSelfie();
     act(() => {
-      tree.root.findByProps({ accessibilityLabel: 'Apply Mono filter' }).props.onPress();
-    });
-    act(() => {
       tree.root.findByProps({ testID: 'mock-camera-view' }).props.onCameraReady();
     });
     await act(async () => {
@@ -192,7 +213,7 @@ describe('PostWorkoutSelfieScreen', () => {
     expect(capturedBranding.findAllByType(Text).map((node) => String(node.props.children)).join(' '))
       .toContain('@alexmorgan');
     expect(composite.findAllByProps({ testID: 'selfie-controls' })).toHaveLength(0);
-    expect(StyleSheet.flatten(tree.root.findByType(Image).props.style).filter).toEqual([{ grayscale: 1 }]);
+    expect(StyleSheet.flatten(tree.root.findByType(Image).props.style).filter).toBeUndefined();
 
     await act(async () => {
       await tree.root.findByProps({ accessibilityLabel: 'Save selfie to gallery' }).props.onPress();

@@ -10,6 +10,7 @@ interface WorkoutDiagnosticCardProps {
   onFix: () => void;
   onDismiss: () => void;
   accessibilityPrefix: string;
+  monochrome?: boolean;
 }
 
 export const WorkoutDiagnosticCard: React.FC<WorkoutDiagnosticCardProps> = ({
@@ -17,24 +18,31 @@ export const WorkoutDiagnosticCard: React.FC<WorkoutDiagnosticCardProps> = ({
   onFix,
   onDismiss,
   accessibilityPrefix,
+  monochrome = false,
 }) => {
   const { tokens, resolvedMode } = useTheme();
   const isDark = resolvedMode === 'dark';
+  const accentColor = monochrome ? '#FFFFFF' : '#00B4D8';
+  const primaryTextColor = monochrome ? '#FFFFFF' : tokens.textPrimary;
+  const secondaryTextColor = monochrome ? '#A0A0A0' : tokens.textSecondary;
 
   return (
     <View
       testID={`workout-diagnostic-${diagnostic.type}-${diagnostic.cooldownScopeId}`}
       style={{
-        padding: 12,
-        borderRadius: 16,
-        borderWidth: 1,
-        borderColor: '#00B4D8',
-        backgroundColor: isDark ? '#0D1114' : tokens.surface,
-        shadowColor: '#00B4D8',
-        shadowOpacity: isDark ? 0.18 : 0.1,
-        shadowRadius: 9,
+        padding: monochrome ? 0 : 12,
+        paddingVertical: monochrome ? 16 : 12,
+        borderRadius: monochrome ? 0 : 16,
+        borderWidth: monochrome ? 0 : 1,
+        borderBottomWidth: 1,
+        borderColor: monochrome ? 'transparent' : accentColor,
+        borderBottomColor: monochrome ? '#292929' : accentColor,
+        backgroundColor: monochrome ? 'transparent' : isDark ? '#0D1114' : tokens.surface,
+        shadowColor: monochrome ? 'transparent' : accentColor,
+        shadowOpacity: monochrome ? 0 : isDark ? 0.18 : 0.1,
+        shadowRadius: monochrome ? 0 : 9,
         shadowOffset: { width: 0, height: 2 },
-        elevation: 2,
+        elevation: monochrome ? 0 : 2,
       }}
     >
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
@@ -46,9 +54,9 @@ export const WorkoutDiagnosticCard: React.FC<WorkoutDiagnosticCardProps> = ({
               borderRadius: 9,
               alignItems: 'center',
               justifyContent: 'center',
-              backgroundColor: '#0D1114',
-              borderWidth: 1,
-              borderColor: '#00B4D8',
+              backgroundColor: monochrome ? '#000000' : '#0D1114',
+              borderWidth: monochrome ? 0 : 1,
+              borderColor: accentColor,
             }}
           >
             <ExpoImage
@@ -58,10 +66,10 @@ export const WorkoutDiagnosticCard: React.FC<WorkoutDiagnosticCardProps> = ({
               accessibilityLabel="REPLOOP logo"
             />
           </View>
-          <Text style={{ color: '#00B4D8', fontSize: 10, fontWeight: '900', letterSpacing: 1 }}>
+          <Text style={{ color: accentColor, fontSize: 10, fontWeight: '900', letterSpacing: 1 }}>
             REPLOOP AI
           </Text>
-          <Text style={{ color: tokens.textSecondary, fontSize: 9, fontWeight: '700' }}>
+          <Text style={{ color: secondaryTextColor, fontSize: 9, fontWeight: '700' }}>
             {diagnostic.title}
           </Text>
         </View>
@@ -72,12 +80,12 @@ export const WorkoutDiagnosticCard: React.FC<WorkoutDiagnosticCardProps> = ({
           hitSlop={8}
           style={{ flexDirection: 'row', alignItems: 'center', gap: 3, padding: 2 }}
         >
-          <X size={15} color={tokens.textSecondary} />
-          <Text style={{ color: tokens.textSecondary, fontSize: 10, fontWeight: '600' }}>Dismiss</Text>
+          <X size={15} color={secondaryTextColor} />
+          <Text style={{ color: secondaryTextColor, fontSize: 10, fontWeight: '600' }}>Dismiss</Text>
         </Pressable>
       </View>
 
-      <Text style={{ color: tokens.textPrimary, fontSize: 13, lineHeight: 18, fontWeight: '700', marginTop: 9 }}>
+      <Text style={{ color: primaryTextColor, fontSize: 13, lineHeight: 18, fontWeight: '700', marginTop: 9 }}>
         {diagnostic.message}
       </Text>
 
@@ -89,15 +97,17 @@ export const WorkoutDiagnosticCard: React.FC<WorkoutDiagnosticCardProps> = ({
           alignSelf: 'flex-start',
           minHeight: 36,
           paddingHorizontal: 13,
-          borderRadius: 12,
-          backgroundColor: '#00B4D8',
+          borderRadius: monochrome ? 8 : 12,
+          backgroundColor: monochrome ? '#FFFFFF' : accentColor,
           flexDirection: 'row',
           alignItems: 'center',
           justifyContent: 'center',
           marginTop: 11,
         }}
       >
-        <Text style={{ color: '#001014', fontSize: 12, fontWeight: '900' }}>Ask AI</Text>
+        <Text style={{ color: monochrome ? '#000000' : '#001014', fontSize: 12, fontWeight: '900' }}>
+          Ask AI
+        </Text>
       </Pressable>
     </View>
   );

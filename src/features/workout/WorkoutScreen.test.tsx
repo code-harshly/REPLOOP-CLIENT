@@ -227,6 +227,14 @@ describe('WorkoutScreen first-completion feedback', () => {
     });
 
     expect(textOf(tree)).toContain('Nice work!');
+    expect(textOf(tree)).toContain('You completed First Workout');
+    expect(textOf(tree)).toContain('Total volume');
+    expect(textOf(tree)).toContain('Intensity');
+    expect(textOf(tree)).toContain('Workout duration');
+    expect(textOf(tree)).toContain('Volume vs. last session');
+    expect(textOf(tree)).toContain('Personal records');
+    expect(textOf(tree)).toContain('Set-by-set volume');
+    expect(textOf(tree)).toContain('Muscles trained');
     expect(navigationVisibility).toEqual([true]);
     act(() => tree.root.findByType(WorkoutCompletionScreen).props.onDone());
     expect(navigationVisibility).toEqual([true, false]);
@@ -250,7 +258,10 @@ describe('WorkoutScreen first-completion feedback', () => {
     expect(completion.findByProps({ accessibilityLabel: 'REPLOOP logo' })).toBeTruthy();
     expect(footer.findAllByProps({ testID: 'post-workout-selfie-cta' })).toHaveLength(0);
     act(() => selfieButton.props.onPress());
-    expect(completion.findAllByType(Modal).some((modal) => modal.props.visible)).toBe(true);
+    const selfieModal = completion.findAllByType(Modal).find((modal) => modal.props.visible);
+    expect(selfieModal).toBeTruthy();
+    expect(selfieModal?.props.statusBarTranslucent).toBe(true);
+    expect(selfieModal?.props.navigationBarTranslucent).toBe(true);
     act(() => tree.unmount());
   });
 
