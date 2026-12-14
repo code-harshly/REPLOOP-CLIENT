@@ -11,14 +11,47 @@ export class ChatStreamError extends Error {
 type StreamEvent = {
   text?: unknown;
   error?: { message?: unknown };
+  usageWarning?: unknown;
 };
 
 type ChatJsonResponse = {
   content?: unknown;
   error?: { message?: unknown };
+  usageWarning?: unknown;
 };
 
-function parseStreamEvent(event: string, onText: (text: string) => void): void {
+export interface ChatUsageWarning {
+  dailyPercent: 50 | 75 | 90 | null;
+  monthlyPercent: 50 | 75 | 90 | null;
+}
+
+function parseUsageWarning(value: unknown): ChatUsageWarning | null {
+  if (!value || typeof value !== 'object') return null;
+  const warning = value as Record<string, unknown>;
+  const dailyPercent =
+    warning.dailyPercent === 50 || warning.dailyPercent === 75 || warning.dailyPercent === 90
+      ? warning.dailyPercent
+      : null;
+  const monthlyPercent =
+    warning.monthlyPercent === 50 || warning.monthlyPercent === 75 || warning.monthlyPercent === 90
+      ? warning.monthlyPercent
+      : null;
+  return dailyPercent || monthlyPercent ? { dailyPercent, monthlyPercent } : null;
+}
+
+function notifyUsageWarning(
+  value: unknown,
+  onUsageWarning?: (warning: ChatUsageWarning) => void
+): void {
+  const warning = parseUsageWarning(value);
+  if (warning) onUsageWarning?.(warning);
+}
+
+function parseStreamEvent(
+  event: string,
+  onText: (text: string) => void,
+  onUsageWarning?: (warning: ChatUsageWarning) => void
+): void {
   const data = event
     .split(/\r?\n/)
     .filter((line) => line.startsWith('data:'))
@@ -33,6 +66,7 @@ function parseStreamEvent(event: string, onText: (text: string) => void): void {
     throw new ChatStreamError('The AI server sent an unreadable streaming response.');
   }
 
+  notifyUsageWarning(payload.usageWarning, onUsageWarning);
   if (typeof payload.error?.message === 'string') {
     throw new ChatStreamError(payload.error.message);
   }
@@ -45,6 +79,7 @@ export function postChatStream(
   body: string,
   onText: (text: string) => void,
   signal?: AbortSignal,
+  onUsageWarning?: (warning: ChatUsageWarning) => void,
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     const request = new XMLHttpRequest();
@@ -66,13 +101,13 @@ export function postChatStream(
       eventBoundary.lastIndex = processedLength;
       let boundary = eventBoundary.exec(responseText);
       while (boundary) {
-        parseStreamEvent(responseText.slice(processedLength, boundary.index), onText);
+        parseStreamEvent(responseText.slice(processedLength, boundary.index), onText, onUsageWarning);
         processedLength = boundary.index + boundary[0].length;
         eventBoundary.lastIndex = processedLength;
         boundary = eventBoundary.exec(responseText);
       }
       if (flush && processedLength < responseText.length) {
-        parseStreamEvent(responseText.slice(processedLength), onText);
+        parseStreamEvent(responseText.slice(processedLength), onText, onUsageWarning);
         processedLength = responseText.length;
       }
     };
@@ -95,7 +130,8 @@ export function postChatStream(
         if (request.status < 200 || request.status >= 300) {
           let message = `AI server request failed (HTTP ${request.status}).`;
           try {
-            const response = JSON.parse(request.responseText) as { error?: { message?: unknown } };
+            const response = JSON.parse(request.responseText) as ChatJsonResponse;
+            notifyUsageWarning(response.usageWarning, onUsageWarning);
             if (typeof response.error?.message === 'string') message = response.error.message;
           } catch {
             // Keep the explicit HTTP status when the server error body is not JSON.
@@ -110,6 +146,7 @@ export function postChatStream(
           } catch {
             throw new ChatStreamError('The AI server sent an unreadable response.');
           }
+          notifyUsageWarning(response.usageWarning, onUsageWarning);
           if (typeof response.error?.message === 'string') {
             throw new ChatStreamError(response.error.message, request.status);
           }

@@ -23,6 +23,10 @@ const MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 const SUPABASE_URL = process.env.SUPABASE_URL || process.env.EXPO_PUBLIC_SUPABASE_URL;
 const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY || process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
 const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
+const CHAT_LIMITS = {
+  inputTokensPerRequest: 4_000,
+  outputTokensPerRequest: 160,
+} as const;
 
 const SYSTEM_PROMPT = `You are REPLOOP AI Coach, a friendly, knowledgeable fitness and nutrition companion for serious lifters.
 
@@ -47,6 +51,60 @@ const supabaseAuthClient =
 interface ChatTurn {
   role: 'user' | 'assistant';
   content: string;
+}
+
+interface ChatQuotaDecision {
+  allowed: boolean;
+  reason: string | null;
+  retryAfterSeconds: number | null;
+  dailyWarningPercent: 50 | 75 | 90 | null;
+  monthlyWarningPercent: 50 | 75 | 90 | null;
+}
+
+interface ChatUsageWarning {
+  dailyPercent: 50 | 75 | 90 | null;
+  monthlyPercent: 50 | 75 | 90 | null;
+}
+
+function parseUsageWarningPercent(value: unknown): 50 | 75 | 90 | null {
+  return value === 50 || value === 75 || value === 90 ? value : null;
+}
+
+function parseChatQuotaDecision(data: unknown): ChatQuotaDecision {
+  const row = Array.isArray(data) ? data[0] : data;
+  if (!row || typeof row !== 'object') {
+    throw new Error('The chat quota service returned an invalid response.');
+  }
+
+  const record = row as Record<string, unknown>;
+  if (typeof record.allowed !== 'boolean') {
+    throw new Error('The chat quota service returned an invalid decision.');
+  }
+  const retryAfter = Number(record.retry_after_seconds);
+  return {
+    allowed: record.allowed,
+    reason: typeof record.reason === 'string' ? record.reason : null,
+    retryAfterSeconds: Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : null,
+    dailyWarningPercent: parseUsageWarningPercent(record.warning_daily_percent),
+    monthlyWarningPercent: parseUsageWarningPercent(record.warning_monthly_percent),
+  };
+}
+
+function chatQuotaError(reason: string | null): { status: 413 | 429; code: string; message: string } {
+  switch (reason) {
+    case 'RATE_LIMIT_PER_MINUTE':
+      return { status: 429, code: 'RATE_LIMITED', message: 'You are sending messages too quickly. Please wait a minute and try again.' };
+    case 'RATE_LIMIT_PER_DAY':
+      return { status: 429, code: 'DAILY_REQUEST_LIMIT', message: 'You have reached today’s AI chat limit. Please try again tomorrow.' };
+    case 'INPUT_TOKEN_LIMIT':
+      return { status: 413, code: 'INPUT_TOKEN_LIMIT', message: 'This message and chat history are too long. Start a new chat or shorten the message.' };
+    case 'DAILY_TOKEN_LIMIT':
+      return { status: 429, code: 'DAILY_TOKEN_LIMIT', message: 'You have reached today’s AI chat usage limit. Please try again tomorrow.' };
+    case 'MONTHLY_TOKEN_LIMIT':
+      return { status: 429, code: 'MONTHLY_TOKEN_LIMIT', message: 'You have used this month’s AI chat allowance. It resets next month.' };
+    default:
+      throw new Error(`Unknown chat quota rejection reason: ${String(reason)}`);
+  }
 }
 
 function buildSystemInstruction(context: unknown): string {
@@ -159,9 +217,13 @@ function startServer() {
   app.post('/v1/chat', async (req: Request, res: Response): Promise<void> => {
     const requestStartedAt = Date.now();
     const requestId = String(res.locals.requestId || 'unknown');
+    let usageWarning: ChatUsageWarning | null = null;
     console.info(`[chat:${requestId}] request received (model: ${MODEL})`);
     const fail = (status: number, code: string, message: string): void => {
-      res.status(status).json({ error: { code, message } });
+      res.status(status).json({
+        ...(usageWarning ? { usageWarning } : {}),
+        error: { code, message },
+      });
     };
 
     const apiKey = process.env.GEMINI_API_KEY;
@@ -209,29 +271,118 @@ function startServer() {
       return;
     }
 
+    if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
+      fail(503, 'USAGE_LIMITS_NOT_CONFIGURED', 'AI chat limits are not configured on this server.');
+      return;
+    }
+
+    const userSupabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+      auth: { autoRefreshToken: false, persistSession: false },
+      global: { headers: { Authorization: `Bearer ${bearer[1]}` } },
+    });
+    const checkQuota = async (
+      functionName: 'reserve_ai_chat_request' | 'reserve_ai_chat_tokens',
+      args: Record<string, number>,
+    ): Promise<ChatQuotaDecision> => {
+      const { data, error } = await userSupabase.rpc(functionName, args);
+      if (error) throw error;
+      return parseChatQuotaDecision(data);
+    };
+
+    let requestQuota: ChatQuotaDecision;
+    try {
+      requestQuota = await checkQuota('reserve_ai_chat_request', {});
+    } catch (error) {
+      console.error(`[chat:${requestId}] unable to reserve request quota:`, error);
+      fail(503, 'USAGE_LIMITS_UNAVAILABLE', 'AI chat limits are temporarily unavailable. Please try again.');
+      return;
+    }
+    if (!requestQuota.allowed) {
+      try {
+        const quotaError = chatQuotaError(requestQuota.reason);
+        if (requestQuota.retryAfterSeconds) {
+          res.setHeader('Retry-After', String(requestQuota.retryAfterSeconds));
+        }
+        fail(quotaError.status, quotaError.code, quotaError.message);
+      } catch (error) {
+        console.error(`[chat:${requestId}] invalid request quota response:`, error);
+        fail(503, 'USAGE_LIMITS_UNAVAILABLE', 'AI chat limits are temporarily unavailable. Please try again.');
+      }
+      return;
+    }
+
     const history = toGeminiHistory(recentMessages.slice(0, -1));
+    const systemInstruction = buildSystemInstruction(context);
+    const contextLength = JSON.stringify(context ?? null)?.length ?? 0;
+    const genAI = new GoogleGenerativeAI(apiKey);
+    const model = genAI.getGenerativeModel({
+      model: MODEL,
+      systemInstruction,
+    });
+
+    let inputTokenCount: number;
+    try {
+      const tokenCount = await model.countTokens({
+        generateContentRequest: {
+          contents: [
+            ...history,
+            { role: 'user', parts: [{ text: lastUserTurn.content }] },
+          ],
+          systemInstruction,
+        },
+      });
+      inputTokenCount = tokenCount.totalTokens;
+    } catch (error) {
+      console.error(`[chat:${requestId}] Gemini input token counting failed:`, error);
+      fail(503, 'TOKEN_COUNT_UNAVAILABLE', 'Could not check the message size. Please try again.');
+      return;
+    }
+
+    if (inputTokenCount > CHAT_LIMITS.inputTokensPerRequest) {
+      fail(413, 'INPUT_TOKEN_LIMIT', 'This message and chat history are too long. Start a new chat or shorten the message.');
+      return;
+    }
+
+    let tokenQuota: ChatQuotaDecision;
+    try {
+      tokenQuota = await checkQuota('reserve_ai_chat_tokens', {
+        p_input_tokens: inputTokenCount,
+      });
+    } catch (error) {
+      console.error(`[chat:${requestId}] unable to reserve token quota:`, error);
+      fail(503, 'USAGE_LIMITS_UNAVAILABLE', 'AI chat limits are temporarily unavailable. Please try again.');
+      return;
+    }
+    if (tokenQuota.dailyWarningPercent || tokenQuota.monthlyWarningPercent) {
+      usageWarning = {
+        dailyPercent: tokenQuota.dailyWarningPercent,
+        monthlyPercent: tokenQuota.monthlyWarningPercent,
+      };
+    }
+    if (!tokenQuota.allowed) {
+      try {
+        const quotaError = chatQuotaError(tokenQuota.reason);
+        if (tokenQuota.retryAfterSeconds) {
+          res.setHeader('Retry-After', String(tokenQuota.retryAfterSeconds));
+        }
+        fail(quotaError.status, quotaError.code, quotaError.message);
+      } catch (error) {
+        console.error(`[chat:${requestId}] invalid token quota response:`, error);
+        fail(503, 'USAGE_LIMITS_UNAVAILABLE', 'AI chat limits are temporarily unavailable. Please try again.');
+      }
+      return;
+    }
 
     try {
-      const genAI = new GoogleGenerativeAI(apiKey);
-      // The system prompt must be passed as an instruction, not concatenated
-      // into the user turn — otherwise the model treats our own guidance as
-      // something the athlete said.
-      const systemInstruction = buildSystemInstruction(context);
-      const contextLength = JSON.stringify(context ?? null)?.length ?? 0;
-      const model = genAI.getGenerativeModel({
-        model: MODEL,
-        systemInstruction,
-      });
-
       const chat = model.startChat({
         history,
         generationConfig: {
-          maxOutputTokens: 320,
+          maxOutputTokens: CHAT_LIMITS.outputTokensPerRequest,
         },
       });
 
       console.info(
-        `[chat:${requestId}] sending to Gemini (history: ${history.length} turns, context: ${contextLength} chars)`
+        `[chat:${requestId}] sending to Gemini (history: ${history.length} turns, context: ${contextLength} chars, input: ${inputTokenCount} tokens)`
       );
       const result = await sendWithGeminiRetry(
         () => chat.sendMessageStream(lastUserTurn.content),
@@ -248,6 +399,9 @@ function startServer() {
         'X-Accel-Buffering': 'no',
       });
       res.flushHeaders();
+      if (usageWarning) {
+        res.write(`data: ${JSON.stringify({ usageWarning })}\n\n`);
+      }
 
       let hasText = false;
       for await (const chunk of result.stream) {

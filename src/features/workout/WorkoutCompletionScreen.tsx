@@ -1,5 +1,14 @@
 import React, { useEffect, useMemo, useRef } from 'react';
-import { Animated, Modal, Pressable, ScrollView, Text, View } from 'react-native';
+import {
+  AccessibilityInfo,
+  Animated,
+  Easing,
+  Modal,
+  Pressable,
+  ScrollView,
+  Text,
+  View,
+} from 'react-native';
 import { useAudioPlayer } from 'expo-audio';
 import { Image as ExpoImage } from 'expo-image';
 import { Camera, ChartNoAxesColumnIncreasing, ChevronRight, Clock3, Dumbbell } from 'lucide-react-native';
@@ -54,7 +63,11 @@ export const WorkoutCompletionScreen: React.FC<WorkoutCompletionScreenProps> = (
 }) => {
   const insets = useSafeAreaInsets();
   const player = useAudioPlayer(CELEBRATION_CHIME);
-  const entrance = useRef(new Animated.Value(0)).current;
+  const logoEntrance = useRef(new Animated.Value(0)).current;
+  const celebration = useRef(new Animated.Value(0)).current;
+  const headingEntrance = useRef(new Animated.Value(0)).current;
+  const subtitleEntrance = useRef(new Animated.Value(0)).current;
+  const contentEntrance = useRef(new Animated.Value(0)).current;
   const [isSelfieOpen, setIsSelfieOpen] = React.useState(false);
   const summary = useMemo(
     () => getWorkoutCompletionSummary(session, allSessions, allSets, EXERCISE_LIBRARY),
@@ -74,19 +87,70 @@ export const WorkoutCompletionScreen: React.FC<WorkoutCompletionScreenProps> = (
 
   useEffect(() => {
     confirm();
-    Animated.spring(entrance, {
-      toValue: 1,
-      useNativeDriver: true,
-      speed: 18,
-      bounciness: 7,
-    }).start();
+    let mounted = true;
+    const startSequence = async () => {
+      const reduceMotion = await AccessibilityInfo.isReduceMotionEnabled();
+      if (!mounted) return;
+      const animations = reduceMotion
+        ? [
+            Animated.timing(logoEntrance, { toValue: 1, duration: 1, useNativeDriver: true }),
+            Animated.timing(headingEntrance, { toValue: 1, duration: 1, useNativeDriver: true }),
+            Animated.timing(subtitleEntrance, { toValue: 1, duration: 1, useNativeDriver: true }),
+            Animated.timing(contentEntrance, { toValue: 1, duration: 1, useNativeDriver: true }),
+          ]
+        : [
+            Animated.spring(logoEntrance, {
+              toValue: 1,
+              speed: 30,
+              bounciness: 4,
+              useNativeDriver: true,
+            }),
+            Animated.timing(celebration, {
+              toValue: 1,
+              duration: 480,
+              easing: Easing.out(Easing.cubic),
+              useNativeDriver: true,
+            }),
+            Animated.timing(headingEntrance, {
+              toValue: 1,
+              duration: 300,
+              easing: Easing.out(Easing.cubic),
+              useNativeDriver: true,
+              delay: 70,
+            }),
+            Animated.timing(subtitleEntrance, {
+              toValue: 1,
+              duration: 300,
+              easing: Easing.out(Easing.cubic),
+              useNativeDriver: true,
+              delay: 130,
+            }),
+            Animated.timing(contentEntrance, {
+              toValue: 1,
+              duration: 320,
+              easing: Easing.out(Easing.cubic),
+              useNativeDriver: true,
+              delay: 180,
+            }),
+          ];
+      Animated.parallel(animations).start();
+    };
+    void startSequence();
     try {
       player.volume = 0.45;
       player.play();
     } catch (error) {
       console.warn('Unable to play workout completion sound.', error);
     }
-  }, [entrance, player]);
+    return () => {
+      mounted = false;
+      logoEntrance.stopAnimation();
+      celebration.stopAnimation();
+      headingEntrance.stopAnimation();
+      subtitleEntrance.stopAnimation();
+      contentEntrance.stopAnimation();
+    };
+  }, [logoEntrance, celebration, headingEntrance, subtitleEntrance, contentEntrance, player]);
 
   const comparison = summary.volumeComparison;
   const comparisonMessage = !comparison
@@ -104,6 +168,37 @@ export const WorkoutCompletionScreen: React.FC<WorkoutCompletionScreenProps> = (
   }));
   const intensityLabel =
     summary.intensityPerHour == null ? '—' : summary.intensityPerHour.toFixed(1);
+  const logoScale = logoEntrance.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0.82, 1],
+  });
+  const logoOpacity = logoEntrance.interpolate({
+    inputRange: [0, 0.45, 1],
+    outputRange: [0, 0.8, 1],
+  });
+  const headingOpacity = headingEntrance;
+  const headingTranslateY = headingEntrance.interpolate({
+    inputRange: [0, 1],
+    outputRange: [18, 0],
+  });
+  const subtitleOpacity = subtitleEntrance;
+  const subtitleTranslateY = subtitleEntrance.interpolate({
+    inputRange: [0, 1],
+    outputRange: [10, 0],
+  });
+  const contentOpacity = contentEntrance;
+  const contentTranslateY = contentEntrance.interpolate({
+    inputRange: [0, 1],
+    outputRange: [10, 0],
+  });
+  const particles = [
+    { left: 4, top: 12, width: 5, height: 2, rotation: '-35deg' },
+    { left: 16, top: 2, width: 7, height: 2, rotation: '-15deg' },
+    { left: 70, top: 4, width: 6, height: 2, rotation: '18deg' },
+    { left: 82, top: 18, width: 4, height: 4, rotation: '45deg' },
+    { left: 64, top: 58, width: 8, height: 2, rotation: '32deg' },
+    { left: 10, top: 54, width: 6, height: 2, rotation: '-28deg' },
+  ];
 
   return (
     <View style={{ flex: 1, backgroundColor: MONOCHROME.background }}>
@@ -118,20 +213,58 @@ export const WorkoutCompletionScreen: React.FC<WorkoutCompletionScreenProps> = (
       >
         <Animated.View
           testID="workout-completion-hero"
-          style={{
-            opacity: entrance,
-            transform: [{ scale: entrance.interpolate({ inputRange: [0, 1], outputRange: [0.86, 1] }) }],
-          }}
+          style={{ opacity: 1 }}
         >
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-            <ExpoImage
-              source={require('../../../assets/splash.png')}
-              style={{ width: 46, height: 46 }}
-              contentFit="contain"
-              accessibilityLabel="REPLOOP logo"
-            />
+          <View style={{ position: 'relative', flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+            {particles.map((particle, index) => {
+              const phase = celebration.interpolate({
+                inputRange: [0, 0.42, 1],
+                outputRange: [0, index % 2 === 0 ? 0.8 : 0.5, 0],
+              });
+              const expand = celebration.interpolate({
+                inputRange: [0, 1],
+                outputRange: [0.4, index % 2 === 0 ? 1.55 : 1.25],
+              });
+              return (
+                <Animated.View
+                  key={`${particle.left}-${particle.top}`}
+                  pointerEvents="none"
+                  style={{
+                    position: 'absolute',
+                    left: particle.left,
+                    top: particle.top,
+                    width: particle.width,
+                    height: particle.height,
+                    borderRadius: particle.width,
+                    backgroundColor: index % 2 === 0 ? '#FFFFFF' : '#A0A0A0',
+                    opacity: phase,
+                    transform: [
+                      { scale: expand },
+                      { rotate: particle.rotation },
+                    ],
+                  }}
+                />
+              );
+            })}
+            <Animated.View
+              style={{
+                width: 68,
+                height: 68,
+                opacity: logoOpacity,
+                transform: [{ scale: logoScale }],
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <ExpoImage
+                source={require('../../../assets/splash.png')}
+                style={{ width: 68, height: 68 }}
+                contentFit="contain"
+                accessibilityLabel="REPLOOP logo"
+              />
+            </Animated.View>
             <View>
-              <Text style={{ color: MONOCHROME.primary, fontSize: 14, fontWeight: '800', letterSpacing: 1.4 }}>
+              <Text style={{ color: MONOCHROME.primary, fontSize: 16, fontWeight: '900', letterSpacing: 1.8 }}>
                 REPLOOP
               </Text>
               <Text style={{ color: MONOCHROME.secondary, fontSize: 13, marginTop: 3 }}>
@@ -139,25 +272,40 @@ export const WorkoutCompletionScreen: React.FC<WorkoutCompletionScreenProps> = (
               </Text>
             </View>
           </View>
-          <Text
+          <Animated.Text
             style={{
               color: MONOCHROME.primary,
               fontSize: 36,
               fontWeight: '800',
               letterSpacing: -0.8,
               marginTop: 26,
+              opacity: headingOpacity,
+              transform: [{ translateY: headingTranslateY }],
             }}
           >
             Nice work!
-          </Text>
-          <Text
+          </Animated.Text>
+          <Animated.Text
             numberOfLines={2}
-            style={{ color: MONOCHROME.secondary, fontSize: 16, lineHeight: 23, marginTop: 8 }}
+            style={{
+              color: MONOCHROME.secondary,
+              fontSize: 16,
+              lineHeight: 23,
+              marginTop: 8,
+              opacity: subtitleOpacity,
+              transform: [{ translateY: subtitleTranslateY }],
+            }}
           >
             You completed {session.name}
-          </Text>
+          </Animated.Text>
         </Animated.View>
 
+        <Animated.View
+          style={{
+            opacity: contentOpacity,
+            transform: [{ translateY: contentTranslateY }],
+          }}
+        >
         <Pressable
           testID="post-workout-selfie-cta"
           accessibilityRole="button"
@@ -406,6 +554,7 @@ export const WorkoutCompletionScreen: React.FC<WorkoutCompletionScreenProps> = (
             </Text>
           )}
         </View>
+        </Animated.View>
       </ScrollView>
 
       <View

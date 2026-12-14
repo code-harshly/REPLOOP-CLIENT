@@ -11,21 +11,29 @@ import {
   shouldRequestGalleryPermission,
 } from './PostWorkoutSelfieScreen';
 
+const mockTakePictureAsync = jest.fn();
+
 jest.mock('expo-camera', () => {
   const ReactModule = require('react');
   const { View: NativeView } = require('react-native');
   return {
     CameraView: ReactModule.forwardRef(
       (
-        props: React.ComponentProps<typeof NativeView> & { onCameraReady?: () => void },
+        props: React.ComponentProps<typeof NativeView> & {
+          facing?: 'front' | 'back';
+          mirror?: boolean;
+          onCameraReady?: () => void;
+        },
         ref: React.Ref<unknown>,
       ) => {
         ReactModule.useImperativeHandle(ref, () => ({
-          takePictureAsync: jest.fn().mockResolvedValue({ uri: 'file://raw-selfie.jpg' }),
+          takePictureAsync: mockTakePictureAsync,
         }));
         return ReactModule.createElement(NativeView, {
           testID: 'mock-camera-view',
           style: props.style,
+          facing: props.facing,
+          mirror: props.mirror,
           onCameraReady: props.onCameraReady,
         });
       },
@@ -89,6 +97,10 @@ function textOf(tree: ReturnType<typeof create>) {
 }
 
 describe('PostWorkoutSelfieScreen', () => {
+  beforeEach(() => {
+    mockTakePictureAsync.mockResolvedValue({ uri: 'file://raw-selfie.jpg' });
+  });
+
   it('avoids media-library permission prompts on Android 13 and newer', () => {
     expect(shouldRequestGalleryPermission('android', 32)).toBe(true);
     expect(shouldRequestGalleryPermission('android', 33)).toBe(false);
@@ -146,6 +158,10 @@ describe('PostWorkoutSelfieScreen', () => {
     expect(shutterStyle.width).toBe(82);
     expect(shutterStyle.backgroundColor).toBe('#FFFFFF');
     expect(shutterStyle.borderColor).toBe('#FFFFFF');
+    expect(tree.root.findByProps({ testID: 'mock-camera-view' }).props).toMatchObject({
+      facing: 'front',
+      mirror: true,
+    });
     expect(text).not.toContain('FILTER');
     expect(text).not.toContain('Gym Contrast');
     expect(text).not.toContain('Neon Cyan');
@@ -158,6 +174,18 @@ describe('PostWorkoutSelfieScreen', () => {
     expect(cameraViewStyle.filter).toBeUndefined();
     expect(tree.root.findAllByProps({ accessibilityLabel: 'Toggle workout stats overlay placement' }))
       .toHaveLength(0);
+    act(() => tree.unmount());
+  });
+
+  it('mirrors front-camera captures to match the preview but leaves the back camera natural', () => {
+    const tree = mountSelfie();
+    const cameraView = tree.root.findByProps({ testID: 'mock-camera-view' });
+    expect(cameraView.props).toMatchObject({ facing: 'front', mirror: true });
+
+    act(() => {
+      tree.root.findByProps({ accessibilityLabel: 'Flip camera' }).props.onPress();
+    });
+    expect(cameraView.props).toMatchObject({ facing: 'back', mirror: false });
     act(() => tree.unmount());
   });
 
@@ -196,6 +224,12 @@ describe('PostWorkoutSelfieScreen', () => {
     });
     await act(async () => {
       await tree.root.findByProps({ accessibilityLabel: 'Take workout selfie' }).props.onPress();
+    });
+    expect(mockTakePictureAsync).toHaveBeenCalledWith({
+      quality: 0.95,
+      exif: false,
+      skipProcessing: false,
+      imageType: 'jpg',
     });
     act(() => {
       tree.root.findByType(Image).props.onLoadEnd();

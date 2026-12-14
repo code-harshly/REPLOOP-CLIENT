@@ -62,7 +62,7 @@
     "/chat": {
       "post": {
         "summary": "AI Coach completion",
-        "description": "Requires a valid Supabase access token. Proxies a conversation to Gemini with compact, question-relevant context from the client's local records. Context is treated as data rather than instructions. Request bodies are capped at 256 KB; the injected context is truncated at 6 KB.",
+        "description": "Requires a valid Supabase access token. Proxies a conversation to Gemini with compact, question-relevant context from the client's local records. Context is treated as data rather than instructions. Request bodies are capped at 256 KB; injected context is truncated at 6 KB. Enforces per-account quotas: 10 requests/minute, 100 requests/UTC day, 4,000 input tokens/request, 25,000 reserved tokens/UTC day, 500,000 reserved tokens/UTC month, and 160 output tokens/request. The client receives one-time-per-period usage alerts at 50%, 75%, and 90% of both token allowances.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "required": true,
@@ -97,13 +97,16 @@
         },
         "responses": {
           "200": {
-            "description": "Coach reply",
+            "description": "Server-sent chat events. Usage warning events arrive before reply text when a daily or monthly threshold is crossed.",
             "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "content": { "type": "string" }
+              "text/event-stream": {
+                "schema": { "type": "string" },
+                "examples": {
+                  "usageWarning": {
+                    "value": "data: {\"usageWarning\":{\"dailyPercent\":50,\"monthlyPercent\":null}}\n\n"
+                  },
+                  "reply": {
+                    "value": "data: {\"text\":\"Keep the next session light.\"}\n\n"
                   }
                 }
               }
@@ -120,6 +123,19 @@
                   },
                   "noUserMessage": {
                     "value": { "error": { "code": "NO_USER_MESSAGE", "message": "No user message found." } }
+                  }
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Prompt and retained chat history exceed the per-request input-token limit",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" },
+                "examples": {
+                  "inputTokenLimit": {
+                    "value": { "error": { "code": "INPUT_TOKEN_LIMIT", "message": "This message and chat history are too long. Start a new chat or shorten the message." } }
                   }
                 }
               }
@@ -149,8 +165,30 @@
               }
             }
           },
+          "429": {
+            "description": "Per-account request or token quota has been reached",
+            "headers": {
+              "Retry-After": {
+                "schema": { "type": "integer" },
+                "description": "Seconds until the relevant minute/day/month quota resets, when applicable."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" },
+                "examples": {
+                  "rateLimited": {
+                    "value": { "error": { "code": "RATE_LIMITED", "message": "You are sending messages too quickly. Please wait a minute and try again." } }
+                  },
+                  "monthlyLimit": {
+                    "value": { "error": { "code": "MONTHLY_TOKEN_LIMIT", "message": "You have used this month’s AI chat allowance. It resets next month." } }
+                  }
+                }
+              }
+            }
+          },
           "503": {
-            "description": "Authentication or Gemini service is not configured/available",
+            "description": "Authentication, usage limits, or Gemini service is not configured/available",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" },
@@ -163,6 +201,9 @@
                   },
                   "authUnavailable": {
                     "value": { "error": { "code": "AUTH_UNAVAILABLE", "message": "Sign-in verification is temporarily unavailable. Please try again." } }
+                  },
+                  "usageLimitsUnavailable": {
+                    "value": { "error": { "code": "USAGE_LIMITS_UNAVAILABLE", "message": "AI chat limits are temporarily unavailable. Please try again." } }
                   }
                 }
               }
@@ -196,6 +237,14 @@
                   "UNAUTHORIZED",
                   "INVALID_MESSAGES",
                   "NO_USER_MESSAGE",
+                  "INPUT_TOKEN_LIMIT",
+                  "TOKEN_COUNT_UNAVAILABLE",
+                  "RATE_LIMITED",
+                  "DAILY_REQUEST_LIMIT",
+                  "DAILY_TOKEN_LIMIT",
+                  "MONTHLY_TOKEN_LIMIT",
+                  "USAGE_LIMITS_NOT_CONFIGURED",
+                  "USAGE_LIMITS_UNAVAILABLE",
                   "EMPTY_RESPONSE",
                   "GEMINI_UNAVAILABLE",
                   "CHAT_FAILED"
@@ -203,6 +252,23 @@
               },
               "message": { "type": "string" }
             }
+          },
+          "usageWarning": { "$ref": "#/components/schemas/UsageWarning" }
+        }
+      },
+      "UsageWarning": {
+        "type": "object",
+        "description": "Included in a chat event or quota error response when a usage threshold is reached.",
+        "properties": {
+          "dailyPercent": {
+            "type": "integer",
+            "enum": [50, 75, 90],
+            "nullable": true
+          },
+          "monthlyPercent": {
+            "type": "integer",
+            "enum": [50, 75, 90],
+            "nullable": true
           }
         }
       }

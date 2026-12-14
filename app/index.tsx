@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useRef, startTransition } from 'react';
 import { View, StyleSheet, Text, BackHandler, AppState } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import { Apple } from 'lucide-react-native';
+import { Apple, Compass } from 'lucide-react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../src/theme/tokens';
 import { FloatingNav, TabId } from '../src/components/nav/FloatingNav';
@@ -39,6 +39,8 @@ import { resolveHardwareBackTarget } from '../src/lib/backNav';
 import { toLocalDateKey } from '../src/lib/dates';
 import { WeeklyStepsProvider } from '../src/lib/useWeeklySteps';
 import { User, MealSlot } from '../src/types';
+
+const COACH_TAB_AVAILABLE = false;
 
 export default function MainApp() {
   const { tokens } = useTheme();
@@ -401,10 +403,60 @@ export default function MainApp() {
               />
           )}
           {currentTab === 'coach' && (
+            COACH_TAB_AVAILABLE ? (
               <CoachScreen
                 onManageCoach={() => setIsMyCoachOpen(true)}
                 onOpenChat={(coachId, coachName) => setCoachChatCtx({ coachId, coachName })}
               />
+            ) : (
+              <View
+                testID="coach-coming-soon"
+                style={{
+                  flex: 1,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  paddingHorizontal: 32,
+                  paddingBottom: 90,
+                }}
+              >
+                <View
+                  style={{
+                    width: 76,
+                    height: 76,
+                    borderRadius: 38,
+                    borderWidth: 1,
+                    borderColor: tokens.border,
+                    backgroundColor: tokens.surface,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    marginBottom: 22,
+                  }}
+                >
+                  <Compass size={34} color={tokens.accent} />
+                </View>
+                <Text
+                  style={{
+                    color: tokens.textPrimary,
+                    fontSize: 26,
+                    fontWeight: '800',
+                    textAlign: 'center',
+                  }}
+                >
+                  Coming soon
+                </Text>
+                <Text
+                  style={{
+                    color: tokens.textSecondary,
+                    fontSize: 15,
+                    lineHeight: 22,
+                    marginTop: 10,
+                    textAlign: 'center',
+                  }}
+                >
+                  The Coach experience is being prepared and will be available in a future update.
+                </Text>
+              </View>
+            )
           )}
         </View>
 
@@ -514,7 +566,7 @@ export default function MainApp() {
           currentTab={currentTab}
           onSelectTab={handleSelectTab}
           onOpenAiSheet={handleOpenAiSheet}
-          dots={{ coach: hasCoachUnread }}
+          dots={{ coach: COACH_TAB_AVAILABLE && hasCoachUnread }}
           visible={!isOverlayOpen && !isTemplateEditorOpen && !isWorkoutCompletionOpen}
         />
       </View>

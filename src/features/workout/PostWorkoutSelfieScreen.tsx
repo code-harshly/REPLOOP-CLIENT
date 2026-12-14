@@ -114,7 +114,12 @@ export const PostWorkoutSelfieScreen: React.FC<PostWorkoutSelfieScreenProps> = (
     }
     setIsBusy(true);
     try {
-      const photo = await cameraRef.current.takePictureAsync({ quality: 0.95 });
+      const photo = await cameraRef.current.takePictureAsync({
+        quality: 0.95,
+        exif: false,
+        skipProcessing: false,
+        imageType: 'jpg',
+      });
       if (!photo?.uri) {
         throw new Error('The camera did not return a photo.');
       }
@@ -302,6 +307,7 @@ export const PostWorkoutSelfieScreen: React.FC<PostWorkoutSelfieScreenProps> = (
         style={StyleSheetAbsoluteFill}
         facing={facing}
         flash={flash}
+        mirror={facing === 'front'}
         onCameraReady={() => setCameraReady(true)}
         onMountError={(event) => {
           setCameraReady(false);

@@ -1692,7 +1692,17 @@ const useAiChat = (initialPrompt?: string) => {
           setIsStreamingReply(true);
           queueResponseText(text);
         },
-        controller.signal
+        controller.signal,
+        (warning) => {
+          const warningMessages: string[] = [];
+          if (warning.dailyPercent) {
+            warningMessages.push(`You've used ${warning.dailyPercent}% of today's AI chat token allowance.`);
+          }
+          if (warning.monthlyPercent) {
+            warningMessages.push(`You've used ${warning.monthlyPercent}% of this month's AI chat token allowance.`);
+          }
+          Alert.alert('AI chat usage', warningMessages.join('\n'));
+        }
       );
       flushResponseRemainder();
       await wordQueue;

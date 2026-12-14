@@ -15,6 +15,11 @@ Loaded from `.env` at startup (see `.env.example`).
 | `SUPABASE_ANON_KEY` or `EXPO_PUBLIC_SUPABASE_ANON_KEY` | for the Coach | public project key; never use a service-role key |
 | `PORT` | no | defaults to `3000` |
 
+Apply the current `supabase/ai_chat_limits.sql` to the same Supabase project
+before deploying this version of the API. Re-apply it after updates; it adds
+the usage-warning state and replaces the token-reservation RPC. Chat quota
+enforcement fails closed if the migration is missing or unavailable.
+
 `GET /v1/health/ready` reports whether the Gemini key and Supabase auth
 configuration are present, so a misconfigured deploy is visible in monitoring.
 
@@ -45,6 +50,16 @@ the token with Supabase before forwarding a prompt to Gemini. The client sends a
 compact, relevant snapshot from its local store only when the user explicitly
 asks about their own records. Casual conversation and general fitness questions
 do not include that snapshot. The server does not persist prompts or context.
+The server also enforces authenticated-account quotas in Supabase: 10 requests
+per minute, 100 requests per UTC day, a 4,000-token input ceiling per request,
+25,000 reserved tokens per UTC day, and 500,000 reserved tokens per UTC month.
+The 160-token output allowance is reserved for each request before it reaches
+Gemini, so quota accounting is conservative. The user is alerted once when
+daily and monthly usage first reaches 50%, 75%, and 90%; daily alerts reset at
+UTC midnight and monthly alerts reset at the start of the UTC month. The monthly
+token ceiling is a budget proxy for the ₹200 plan, not an exact INR invoice cap;
+actual provider cost depends on the selected model, billing tier, and exchange
+rate.
 Workout snapshots include the latest completed session separately from the
 45-day recent workout history, so a last-workout question can still be answered
 when the previous session was more than 45 days ago. The model is instructed to
@@ -64,6 +79,14 @@ uses HTTP 200 and carries the code in its event. Codes are stable:
 | `API_KEY_MISSING` | 503 | server has no `GEMINI_API_KEY` |
 | `INVALID_MESSAGES` | 400 | missing or empty `messages` |
 | `NO_USER_MESSAGE` | 400 | no `role: "user"` turn |
+| `INPUT_TOKEN_LIMIT` | 413 | prompt and history exceed 4,000 tokens |
+| `TOKEN_COUNT_UNAVAILABLE` | 503 | Gemini could not count prompt tokens; generation is blocked |
+| `RATE_LIMITED` | 429 | more than 10 chat requests in a minute |
+| `DAILY_REQUEST_LIMIT` | 429 | more than 100 chat requests in a UTC day |
+| `DAILY_TOKEN_LIMIT` | 429 | daily reserved-token allowance is exhausted |
+| `MONTHLY_TOKEN_LIMIT` | 429 | monthly reserved-token allowance is exhausted |
+| `USAGE_LIMITS_NOT_CONFIGURED` | 503 | server is missing Supabase URL or anon key |
+| `USAGE_LIMITS_UNAVAILABLE` | 503 | Supabase quota check failed; generation is blocked |
 | `EMPTY_RESPONSE` | 200 (SSE) | model returned nothing |
 | `GEMINI_UNAVAILABLE` | 503 | Gemini remained overloaded after automatic retries |
 | `CHAT_FAILED` | 502 | upstream Gemini call failed |
@@ -78,11 +101,13 @@ truncated at 6 KB.
 
 ## 4. Privacy, cost and abuse
 
-The chat endpoint requires a valid Supabase access token, but this is not a
-per-user rate limit. Before exposing it publicly:
+Per-account rate and reserved-token limits are enforced in Supabase; they do
+not prevent someone from creating multiple accounts. Before exposing the API
+publicly:
 
-- Add a per-user rate limit at the API or hosting edge.
-- Watch spend on the Gemini project. Set a budget alert.
+- Watch spend on the Gemini project and set a provider-side budget alert. The
+  per-account monthly token ceiling is a conservative proxy, not a hard INR
+  billing cap.
 - The Coach sends relevant personal data (profile metrics, meal logs, workout
   sets, weight history, and coach-assigned plans) to Google Gemini. Ensure this
   is disclosed in the privacy policy and user-facing consent before production.
@@ -113,8 +138,9 @@ npm run typecheck && npm run lint && npm test
 npm run api
 ```
 
-The server is stateless — no database, no session, nothing to migrate. Restart
-is always safe.
+The server stores no sessions or prompts; quota counters are durable in
+Supabase. Apply the current `supabase/ai_chat_limits.sql` before deploying.
+Restarting the API is safe.
 
 ## 7. Backups
 
