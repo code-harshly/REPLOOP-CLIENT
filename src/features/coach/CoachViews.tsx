@@ -37,6 +37,7 @@ import { GlassToggle } from '../../components/ui/GlassToggle';
 import { safeStorage } from '../../storage/storageAdapter';
 import { isPremiumUser } from '../../lib/premium';
 import { PremiumSheet } from '../explore/PremiumSheet';
+import { captureAnalyticsEvent } from '../../lib/analytics';
 import { apiUrl, authHeaders, isApiConfigured } from '../../lib/apiConfig';
 import { getRecentChatMessages } from '../../lib/chatHistory';
 import { ensureSupabaseSession } from '../auth/authService';
@@ -1557,6 +1558,7 @@ const useAiChat = (initialPrompt?: string) => {
       ]);
       return;
     }
+    captureAnalyticsEvent('ai_diagnostic_clicked', { source: 'direct_chat' });
     setIsLoading(true);
 
     let controller: AbortController | undefined;
@@ -2037,7 +2039,7 @@ export const AiChatModal: React.FC<{
           <AiChatThread {...chat} chatVisible={isOpen} onGetMembership={() => setShowPremium(true)} />
         </View>
       </BottomSheet>
-      <PremiumSheet isOpen={showPremium} onClose={() => setShowPremium(false)} />
+      <PremiumSheet isOpen={showPremium} onClose={() => setShowPremium(false)} source="coach" />
     </>
   );
 };
@@ -2224,7 +2226,7 @@ export const AiChatScreen: React.FC<{
         onGetMembership={() => setShowPremium(true)}
         showChatActions={false}
       />
-      <PremiumSheet isOpen={showPremium} onClose={() => setShowPremium(false)} />
+      <PremiumSheet isOpen={showPremium} onClose={() => setShowPremium(false)} source="direct_chat" />
     </View>
   );
 };

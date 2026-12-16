@@ -7,6 +7,7 @@ import { getSupabase, isSupabaseConfigured, assertSupabaseUrlValid, supabaseUrl 
 import { setAccessToken } from '../../lib/apiConfig';
 import { safeStorage } from '../../storage/storageAdapter';
 import { validateDob } from '../../lib/calc';
+import { captureAnalyticsEvent, identifyAnalyticsUser, resetAnalyticsIdentity } from '../../lib/analytics';
 import type { User } from '../../types';
 
 // Social providers are lazy-required inside the functions that need them so
@@ -260,6 +261,7 @@ export async function signUpWithEmail(
     throw toAuthError(e);
   }
   if (!data.session) {
+    if (data.user) captureAnalyticsEvent('signup_completed', { provider: 'email' });
     // Email confirmation required — user must confirm then sign in.
     throw new AuthError('UNKNOWN', 'Account created. Please confirm your email, then sign in.');
   }
@@ -271,6 +273,8 @@ export async function signUpWithEmail(
     expiresAt: (data.session.expires_at || 0) * 1000,
   };
   await persistSession(session);
+  identifyAnalyticsUser(session.supabaseUserId, session.email);
+  captureAnalyticsEvent('signup_completed', { provider: 'email' });
   return session;
 }
 
@@ -299,6 +303,7 @@ export async function signInWithEmail(email: string, password: string): Promise<
     expiresAt: (data.session.expires_at || 0) * 1000,
   };
   await persistSession(session);
+  identifyAnalyticsUser(session.supabaseUserId, session.email);
   return session;
 }
 
@@ -308,6 +313,7 @@ export async function signOut(): Promise<void> {
     await client?.auth.signOut();
   } catch { /* ignore */ }
   await persistSession(null);
+  resetAnalyticsIdentity();
 }
 
 /**
@@ -420,6 +426,7 @@ export async function signInWithApple(): Promise<AuthSession> {
       appleName || metadataDisplayName(data.user)
     );
     await persistSession(session);
+    identifyAnalyticsUser(session.supabaseUserId, session.email);
     return session;
   } catch (e: any) {
     if (e instanceof AuthError) throw e;
@@ -511,6 +518,7 @@ export async function signInWithGoogle(): Promise<AuthSession> {
       metadataDisplayName(data.user)
     );
     await persistSession(session);
+    identifyAnalyticsUser(session.supabaseUserId, session.email);
     return session;
   } catch (e: any) {
     if (e instanceof AuthError) throw e;

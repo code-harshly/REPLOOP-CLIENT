@@ -6,6 +6,7 @@ import { GlassToggle } from '../../components/ui/GlassToggle';
 import { localDb, generateId } from '../../db/localDb';
 import { toLocalDateKey } from '../../lib/dates';
 import { defaultMealSlot } from '../../lib/mealSlot';
+import { captureAnalyticsEvent } from '../../lib/analytics';
 import { EXPLORE_PACKS, EXPLORE_TEMPLATES, type ExplorePack, type ExploreTemplate } from '../../data/exploreTemplates';
 import { MEAL_PACKS, EXPLORE_MEALS, mealTotals, type MealPack, type ExploreMeal } from '../../data/exploreMeals';
 import {
@@ -385,6 +386,11 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
       updatedAt: now,
     };
     localDb.upsertFoodLog(log);
+    captureAnalyticsEvent('diet_logged', {
+      meal_type: log.mealSlot,
+      calories: log.kcal,
+      input_method: 'quick_add',
+    });
     markMealDone(m.id);
   };
 
@@ -692,7 +698,7 @@ export const ExploreScreen: React.FC<ExploreScreenProps> = ({
         onUnlock={() => { setDietProgramDetail(null); setShowPremium(true); }}
       />
 
-      <PremiumSheet isOpen={showPremium} onClose={() => setShowPremium(false)} />
+      <PremiumSheet isOpen={showPremium} onClose={() => setShowPremium(false)} source="explore" />
 
       <Dialog
         isOpen={duplicateConfirm !== null}

@@ -26,6 +26,7 @@ import { PostWorkoutSelfieScreen } from './PostWorkoutSelfieScreen';
 import { getPostWorkoutDiagnostics } from './workoutDiagnostics';
 import { WorkoutDiagnosticCard } from './WorkoutDiagnosticCard';
 import { useWorkoutDiagnosticCooldowns } from './useWorkoutDiagnosticCooldowns';
+import { captureAnalyticsEvent } from '../../lib/analytics';
 
 const CELEBRATION_CHIME = require('../../../assets/celebration.wav');
 const MONOCHROME = {
@@ -433,6 +434,10 @@ export const WorkoutCompletionScreen: React.FC<WorkoutCompletionScreenProps> = (
               monochrome
               onDismiss={() => suppress(diagnostic.type, diagnostic.cooldownScopeId)}
               onFix={() => {
+                captureAnalyticsEvent('ai_diagnostic_clicked', {
+                  source: 'inline_diagnostic',
+                  trigger_type: diagnostic.type,
+                });
                 suppress(diagnostic.type, diagnostic.cooldownScopeId);
                 onAskAiAboutExercise?.(diagnostic.prompt);
               }}

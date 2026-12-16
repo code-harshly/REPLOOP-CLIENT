@@ -1,6 +1,7 @@
 import { Stack } from 'expo-router';
 import { useEffect, useState } from 'react';
 import * as SplashScreen from 'expo-splash-screen';
+import { PostHogProvider } from 'posthog-react-native';
 import { ThemeProvider, useTheme } from '../src/theme/tokens';
 import { localDb } from '../src/db/localDb';
 import { StatusBar } from 'expo-status-bar';
@@ -9,7 +10,7 @@ import {
   addRevenueCatCustomerInfoListener,
   initializeRevenueCat,
 } from '../src/lib/revenueCat';
-import { initializeAnalytics } from '../src/lib/analytics';
+import { getAnalyticsClient, initializeAnalytics } from '../src/lib/analytics';
 
 // Keep splash visible until app is ready.
 // Background color is set to black in app.json splash config.
@@ -107,9 +108,18 @@ export default function RootLayout() {
   // it causes a black flash when it unmounts just before the themed app mounts.
   if (!isReady) return null;
 
-  return (
+  const app = (
     <ThemeProvider>
       <ThemedRoot />
     </ThemeProvider>
   );
+  const analyticsClient = getAnalyticsClient();
+  return analyticsClient ? (
+    <PostHogProvider
+      client={analyticsClient}
+      autocapture={{ captureScreens: false, captureTouches: false }}
+    >
+      {app}
+    </PostHogProvider>
+  ) : app;
 }

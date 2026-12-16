@@ -4,6 +4,7 @@ import { Image as ExpoImage } from 'expo-image';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as AppleAuthentication from 'expo-apple-authentication';
 import { useTheme } from '../../theme/tokens';
+import { captureAnalyticsEvent } from '../../lib/analytics';
 import { localDb, generateId } from '../../db/localDb';
 import { User, ConsentRecord } from '../../types';
 import { Dialog } from '../../components/ui/Modals';
@@ -274,6 +275,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
           setError(dobResult.error);
           return;
         }
+        await localDb.switchUser(session.supabaseUserId);
+        try {
+          await syncEngine.triggerSync('post_auth_pull');
+        } catch { /* continue with the local profile */ }
+        const existing = localDb.getUser();
+        if (existing && existing.id === session.supabaseUserId && (existing.dobSet || existing.profileCompleted)) {
+          finalizeSocialUser(existing);
+          return;
+        }
+        const isNewAccount = !existing || existing.id !== session.supabaseUserId;
         const user: User = toLocalUser(session, {
           name: socialName,
           dob: dobResult.dob,
@@ -281,12 +292,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
           dobSet: dobResult.dobSet,
           sexSet: true,
         });
-        await localDb.switchUser(user.id);
-        buildConsents(user.id).forEach(c => localDb.addConsent(c));
+        if (isNewAccount) buildConsents(user.id).forEach(c => localDb.addConsent(c));
         localDb.setUser(user);
         await flushLocalStore();
-        // Fresh account — see email signup above.
-        await prepareOnboardingForNewUser(user.id);
+        if (isNewAccount) {
+          await prepareOnboardingForNewUser(user.id);
+          captureAnalyticsEvent('signup_completed', { provider });
+        }
         finalizeSocialUser(user);
       } else {
         // Login tab: pull FIRST so the cloud profile wins for returning
@@ -355,6 +367,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
       await flushLocalStore();
       if (pendingSocial.isNewAccount) {
         await prepareOnboardingForNewUser(merged.id);
+        captureAnalyticsEvent('signup_completed', { provider: pendingSocial.provider });
       }
       setPendingSocial(null);
       finalizeSocialUser(merged);

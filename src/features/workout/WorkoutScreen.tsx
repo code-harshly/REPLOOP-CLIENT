@@ -60,6 +60,7 @@ import { ExercisePickerScreen } from './ExercisePickerScreen';
 import { ExerciseThumbnail } from './ExerciseThumbnail';
 import { ReploopFeedbackScreen } from '../feedback/ReploopFeedbackScreen';
 import { WorkoutCompletionScreen } from './WorkoutCompletionScreen';
+import { captureAnalyticsEvent } from '../../lib/analytics';
 
 export function shouldRequestFirstWorkoutFeedback(
   sessions: Pick<WorkoutSession, 'id' | 'status' | 'deletedAt'>[],
@@ -382,6 +383,12 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({
     };
 
     localDb.upsertSession(updated);
+    const user = localDb.getUser();
+    captureAnalyticsEvent('workout_logged', {
+      unit: user?.unitPrefs?.weight === 'lb' ? 'lbs' : 'kg',
+      sets_count: localDb.getSets().filter((set) => set.sessionId === activeSession.id && !set.deletedAt).length,
+      duration_minutes: Math.max(1, Math.round(duration / 60)),
+    });
     setActiveSession(null);
     setFeedbackWorkoutName(activeSession.name);
     setFeedbackAfterCompletion(shouldAskForFeedback);
@@ -948,7 +955,7 @@ export const WorkoutScreen: React.FC<WorkoutScreenProps> = ({
         onStartWorkout={(tmpl) => handleStartSession(tmpl)}
       />
 
-      <PremiumSheet isOpen={showPremium} onClose={() => setShowPremium(false)} />
+      <PremiumSheet isOpen={showPremium} onClose={() => setShowPremium(false)} source="workout" />
 
       <Dialog
         isOpen={isCreateWorkoutOptionsOpen}

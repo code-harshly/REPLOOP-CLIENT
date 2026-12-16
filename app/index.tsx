@@ -574,7 +574,7 @@ export default function MainApp() {
 
       {/* Sheet-style modals rendered outside so they cover the full SafeAreaView */}
       <AuthModal isOpen={isAuthOpen} onClose={() => setIsAuthOpen(false)} onSuccess={handleAuthSuccess} />
-      <PremiumSheet isOpen={isAiPaywallOpen} onClose={handleAiPaywallClose} />
+      <PremiumSheet isOpen={isAiPaywallOpen} onClose={handleAiPaywallClose} source="home_ai" />
       <Dialog
         isOpen={showExitConfirm}
         onClose={() => setShowExitConfirm(false)}

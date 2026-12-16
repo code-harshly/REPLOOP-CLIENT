@@ -468,14 +468,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: SPACING.md }}>
             <Text style={{ flex: 1, fontSize: 12, lineHeight: 18, color: tokens.textSecondary }}>
               {isAnalyticsConfigured()
-                ? 'App opens and subscription flow events only. No account, workout, nutrition, health, profile, or chat content is sent.'
+                ? 'Account-linked funnel events include workout and diet metrics, AI feature use, paywall views, and subscription starts. PostHog receives your account ID and email, but not exercise or food names or chat messages.'
                 : 'Analytics is unavailable until PostHog is configured.'}
             </Text>
             {isAnalyticsConfigured() ? (
               <GlassSwitch
                 value={analyticsEnabled}
                 onChange={handleToggleAnalytics}
-                accessibilityLabel="Share anonymous product analytics"
+                accessibilityLabel="Share account-linked product analytics"
               />
             ) : null}
           </View>
@@ -501,7 +501,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         </Card>
       </ScrollView>
 
-      <PremiumSheet isOpen={showPremium} onClose={() => setShowPremium(false)} />
+      <PremiumSheet isOpen={showPremium} onClose={() => setShowPremium(false)} source="settings" />
 
       {/* Targets Modal */}
       {showTargetsModal && (
@@ -540,7 +540,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           <View style={{ gap: SPACING.md }}>
             <Text style={{ fontSize: 13, lineHeight: 20, color: tokens.textSecondary }}>
               {showLegalModal === 'disclaimer' && "Reploop is not a medical app. Consult a doctor before starting any exercise or diet program."}
-              {showLegalModal === 'privacy' && "Your data is stored locally and may sync to your account. If you use AI Coach, your messages and relevant profile, meal, workout, weight, and coach-plan data are sent to Google Gemini to generate replies. REPLOOP does not store AI prompts or context on its API server; Google's handling is subject to its applicable privacy policies. If configured, PostHog receives app-open and subscription-flow events plus basic app/device/network information under a pseudonymous device identifier; these events are not linked to your REPLOOP account. No workout, nutrition, health, profile, or chat content is sent to PostHog. Analytics is on by default and can be disabled in Settings → Analytics. We do not sell your health data."}
+              {showLegalModal === 'privacy' && "Your data is stored locally and may sync to your account. If you use AI Coach, your messages and relevant profile, meal, workout, weight, and coach-plan data are sent to Google Gemini to generate replies. REPLOOP does not store AI prompts or context on its API server; Google's handling is subject to its applicable privacy policies. If configured and enabled, PostHog receives account-linked funnel events with your account ID and email, basic app/device/network information, workout unit/set-count/duration metrics, meal type/calories/input method, AI feature-use source, and subscription plan/price. We do not send exercise or food names or chat messages to PostHog. Analytics can be disabled in Settings → Analytics. We do not sell your health data."}
               {showLegalModal === 'terms' && "By using the app, you agree to our terms of service and assume all responsibility for your physical training."}
             </Text>
             <Button onPress={() => setShowLegalModal(null)} variant="secondary" fullWidth>Dismiss</Button>

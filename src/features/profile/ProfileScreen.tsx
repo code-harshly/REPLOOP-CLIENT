@@ -603,7 +603,7 @@ const ProfileOverview: React.FC<{
         </View>
       </Dialog>
 
-      <PremiumSheet isOpen={showPremium} onClose={() => setShowPremium(false)} />
+      <PremiumSheet isOpen={showPremium} onClose={() => setShowPremium(false)} source="profile" />
       <Modal
         visible={showLeaderboardSetup}
         animationType="slide"

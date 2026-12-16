@@ -8,7 +8,7 @@ detailed in [compliance.md §7](compliance.md#7-open-gaps).
 | Guideline | Status | Notes |
 |---|---|---|
 | **5.1.1(v)** in-app account deletion | **PARTIAL until production is configured** | Settings → Delete Account calls the authenticated API, which deletes the Supabase auth user and associated data. Verify the production API has `SUPABASE_SERVICE_ROLE_KEY` and test deletion end to end. |
-| **5.1.1(iv)** data use disclosure | **GAP** | PostHog receives pseudonymous app-open and subscription-flow events plus basic app/device/network metadata when configured. Update App Privacy details before release; workout, nutrition, health, profile and chat content are not sent to PostHog. |
+| **5.1.1(iv)** data use disclosure | **GAP** | PostHog receives account-linked funnel events (account ID/email, workout and diet metrics, AI feature use, paywall source, subscription plan/price) plus basic app/device/network metadata when configured. Update App Privacy details before release. |
 | **1.4.1** health & fitness | OK | Disclaimer shown at sign-up with required agreement, and permanently in Settings. The Coach's system prompt also refuses medical questions. |
 | **2.1.1** data minimization | OK | Steps and sleep are read for display and never leave the device. |
 | **4.8** Sign in with Apple | **N/A** | Only email/password is offered, so the requirement does not currently apply. It returns if social sign-in is added. |
@@ -19,7 +19,7 @@ detailed in [compliance.md §7](compliance.md#7-open-gaps).
 | Policy | Status | Notes |
 |---|---|---|
 | **User Data policy** | OK | Prominent in-app disclosure before collecting workout and dietary data; consent is required and recorded. |
-| **Data safety** | **GAP** | Declare PostHog product analytics and its app/device/network metadata in the Data safety form before release. Analytics is enabled by default and can be disabled in Settings. |
+| **Data safety** | **GAP** | Declare account-linked PostHog product analytics, the account ID/email, funnel properties, and app/device/network metadata in the Data safety form before release. Analytics is enabled by default and can be disabled in Settings. |
 | **Target audience / Families** | OK | Sign-up requires a validated date of birth and rejects under-13s. Declare 13+ in the store listing. |
 | **Data deletion** | **PARTIAL until deployed** | In-app deletion is implemented. Publish `https://reploop.space/delete-account`, verify its email-request process is monitored, and enter that URL in Play Console. |
 | **Deceptive behaviour / health claims** | OK | Factual tracking only; no therapeutic claims. |

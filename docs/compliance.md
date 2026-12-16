@@ -57,7 +57,7 @@ not implemented.
 | Exercise catalog metadata | bundled app data | exercise search, instructions, and workout logging |
 | Exercise illustrations | RepDB-hosted WebP loaded on demand and device-cached | optional exercise form reference |
 | Food logs, water logs, custom foods, recipes | device + Supabase `sync_records` | the product |
-| Product analytics | PostHog, when configured | app opens, paywall views, and subscription flow outcomes; pseudonymous device ID and basic app/device/network metadata; no account ID or workout, nutrition, health, profile, or chat content |
+| Product analytics | PostHog, when configured | account-linked funnel events with account ID and email; workout unit/set count/duration, meal type/calories/input method, AI feature-use source, paywall source, and subscription plan/price; basic app/device/network metadata; no exercise or food names or chat messages |
 | Consent records | device + Supabase `sync_records` | §1 |
 | Coarse steps and sleep | device only | never synced |
 
@@ -133,11 +133,12 @@ corresponding store rather than as done.
    now has `/delete-account` with the in-app path and an email request option.
    Deploy it, enter the public URL in Play Console, and ensure support can
    verify and process email requests.
-2. **Store analytics disclosures need review.** The app now sends limited,
-   pseudonymous app-open and subscription-flow events plus technical metadata
-   to PostHog when configured. Update the App Store privacy details and Google
-   Play Data safety form before release, and confirm PostHog project retention
-   and access settings.
+2. **Store analytics disclosures need review.** The app sends account-linked
+   funnel events, including account ID and email plus workout and diet metrics,
+   AI feature use, paywall source, and subscription plan/price, to PostHog when
+   configured. Update the App Store privacy details and Google Play Data safety
+   form before release, and confirm PostHog project retention and access
+   settings.
 3. **AI Coach sends personal data to Google.** A first-use consent prompt and
    in-app privacy disclosure now explain that chat messages and relevant logged
    data are sent to Gemini. Consent can be withdrawn in Settings. Confirm the

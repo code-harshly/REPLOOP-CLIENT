@@ -9,6 +9,7 @@ import {
   FoodLog,
 } from '../../types';
 import { localDb, generateId } from '../../db/localDb';
+import { captureAnalyticsEvent } from '../../lib/analytics';
 import {
   Button,
   Card,
@@ -233,6 +234,11 @@ export const AddFoodForm: React.FC<AddFoodFormProps> = ({
     };
 
     localDb.upsertFoodLog(log);
+    captureAnalyticsEvent('diet_logged', {
+      meal_type: log.mealSlot,
+      calories: log.kcal,
+      input_method: 'manual',
+    });
     onClose();
   };
 
@@ -257,6 +263,11 @@ export const AddFoodForm: React.FC<AddFoodFormProps> = ({
       updatedAt: now,
     };
     localDb.upsertFoodLog(log);
+    captureAnalyticsEvent('diet_logged', {
+      meal_type: log.mealSlot,
+      calories: log.kcal,
+      input_method: 'quick_add',
+    });
     onClose();
   };
 
@@ -383,6 +394,11 @@ export const AddFoodForm: React.FC<AddFoodFormProps> = ({
     };
 
     localDb.upsertFoodLog(log);
+    captureAnalyticsEvent('diet_logged', {
+      meal_type: log.mealSlot,
+      calories: log.kcal,
+      input_method: 'manual',
+    });
     onClose();
   };
 

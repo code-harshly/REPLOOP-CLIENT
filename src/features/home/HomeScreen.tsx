@@ -2233,7 +2233,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           onFeaturePackQuote={handleFeaturePackQuote}
           onOpenPremium={() => setShowPremium(true)}
         />
-        <PremiumSheet isOpen={showPremium} onClose={() => setShowPremium(false)} />
+        <PremiumSheet isOpen={showPremium} onClose={() => setShowPremium(false)} source="home" />
       </ScrollView>
     </View>
   );

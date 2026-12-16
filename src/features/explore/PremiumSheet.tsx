@@ -23,9 +23,10 @@ import { captureAnalyticsEvent } from '../../lib/analytics';
 interface PremiumSheetProps {
   isOpen: boolean;
   onClose: () => void;
+  source: string;
 }
 
-export const PremiumSheet: React.FC<PremiumSheetProps> = ({ isOpen, onClose }) => {
+export const PremiumSheet: React.FC<PremiumSheetProps> = ({ isOpen, onClose, source }) => {
   const { resolvedMode } = useTheme();
   const [billingCycle, setBillingCycle] = useState<BillingCycle>('annual');
   const [currency] = useState<CurrencyCode>(() => detectDefaultCurrency());
@@ -35,8 +36,8 @@ export const PremiumSheet: React.FC<PremiumSheetProps> = ({ isOpen, onClose }) =
   const status = premiumStatus(localDb.getUser());
 
   useEffect(() => {
-    if (isOpen) captureAnalyticsEvent('paywall_viewed');
-  }, [isOpen]);
+    if (isOpen) captureAnalyticsEvent('paywall_viewed', { source });
+  }, [isOpen, source]);
 
   const applyRevenueCatStatus = (customerInfo: import('react-native-purchases').CustomerInfo) => {
     const rcStatus = statusFromCustomerInfo(customerInfo);
@@ -67,7 +68,6 @@ export const PremiumSheet: React.FC<PremiumSheetProps> = ({ isOpen, onClose }) =
 
     if (purchaseBusy) return;
     setPurchaseBusy(true);
-    captureAnalyticsEvent('purchase_flow_started', { billing_cycle: billingCycle });
     try {
       const pkg = await findRevenueCatPackage(billingCycle);
       if (!pkg) {
@@ -84,14 +84,15 @@ export const PremiumSheet: React.FC<PremiumSheetProps> = ({ isOpen, onClose }) =
         Alert.alert('Purchase incomplete', 'The purchase completed, but no REPLOOP entitlement is active.');
         return;
       }
-      captureAnalyticsEvent('purchase_succeeded', { billing_cycle: billingCycle });
+      captureAnalyticsEvent('subscription_started', {
+        plan_id: pkg.product.identifier,
+        currency: pkg.product.currencyCode,
+        price: pkg.product.price,
+      });
       onClose();
     } catch (error) {
       const rcError = error as { userCancelled?: boolean; message?: string };
-      if (rcError.userCancelled) {
-        captureAnalyticsEvent('purchase_cancelled', { billing_cycle: billingCycle });
-      } else {
-        captureAnalyticsEvent('purchase_failed', { billing_cycle: billingCycle });
+      if (!rcError.userCancelled) {
         Alert.alert('Purchase failed', rcError.message ?? 'Please try again.');
       }
     } finally {

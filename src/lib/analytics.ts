@@ -1,6 +1,32 @@
 import { PostHog } from 'posthog-react-native';
 import { safeStorage } from '../storage/storageAdapter';
 
+export type AnalyticsEventProperties = {
+  signup_completed: { provider: 'email' | 'google' | 'apple' };
+  workout_logged: {
+    unit: 'kg' | 'lbs';
+    sets_count: number;
+    duration_minutes: number;
+  };
+  diet_logged: {
+    meal_type?: string;
+    calories: number;
+    input_method: 'manual' | 'ai_scan' | 'quick_add';
+  };
+  ai_diagnostic_clicked: {
+    source: 'inline_diagnostic' | 'direct_chat';
+    trigger_type?: string;
+  };
+  paywall_viewed: { source: string };
+  subscription_started: {
+    plan_id: string;
+    currency: string;
+    price: number;
+  };
+};
+
+export type AnalyticsEventName = keyof AnalyticsEventProperties;
+
 const projectToken = (process.env.EXPO_PUBLIC_POSTHOG_PROJECT_TOKEN ?? '').trim();
 const host =
   (process.env.EXPO_PUBLIC_POSTHOG_HOST ?? '').trim() || 'https://us.i.posthog.com';
@@ -51,9 +77,11 @@ function getClient(): PostHog | null {
 }
 
 function flushEvents(analytics: PostHog): void {
-  void analytics.flush().catch((error: unknown) => {
-    console.warn('[PostHog] Event flush failed.', error);
-  });
+  try {
+    void analytics.flush().catch(logPostHogDeliveryError);
+  } catch (error) {
+    logPostHogDeliveryError(error);
+  }
 }
 
 export function isAnalyticsConfigured(): boolean {
@@ -62,6 +90,10 @@ export function isAnalyticsConfigured(): boolean {
 
 export function isAnalyticsEnabled(): boolean {
   return initialized && enabled;
+}
+
+export function getAnalyticsClient(): PostHog | null {
+  return client;
 }
 
 export async function initializeAnalytics(): Promise<boolean> {
@@ -78,8 +110,6 @@ export async function initializeAnalytics(): Promise<boolean> {
     enabled = preference !== 'false';
     if (enabled) {
       await analytics.optIn();
-      analytics.capture('app_opened');
-      await analytics.flush();
     } else {
       await analytics.optOut();
     }
@@ -109,11 +139,33 @@ export async function setAnalyticsEnabled(nextEnabled: boolean): Promise<void> {
   initialized = true;
 }
 
-export function captureAnalyticsEvent(
-  event: 'paywall_viewed' | 'purchase_flow_started' | 'purchase_succeeded' | 'purchase_cancelled' | 'purchase_failed',
-  properties?: { billing_cycle?: 'annual' | 'monthly' },
+export function captureAnalyticsEvent<Event extends AnalyticsEventName>(
+  event: Event,
+  properties: AnalyticsEventProperties[Event],
 ): void {
   if (!initialized || !enabled || !client) return;
-  client.capture(event, properties);
-  flushEvents(client);
+  try {
+    client.capture(event, properties);
+    flushEvents(client);
+  } catch (error) {
+    logPostHogDeliveryError(error);
+  }
+}
+
+export function identifyAnalyticsUser(userId: string, email: string): void {
+  if (!initialized || !enabled || !client) return;
+  try {
+    client.identify(userId, { email });
+  } catch (error) {
+    logPostHogDeliveryError(error);
+  }
+}
+
+export function resetAnalyticsIdentity(): void {
+  if (!client) return;
+  try {
+    client.reset();
+  } catch (error) {
+    logPostHogDeliveryError(error);
+  }
 }
