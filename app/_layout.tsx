@@ -5,6 +5,11 @@ import { ThemeProvider, useTheme } from '../src/theme/tokens';
 import { localDb } from '../src/db/localDb';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import {
+  addRevenueCatCustomerInfoListener,
+  initializeRevenueCat,
+} from '../src/lib/revenueCat';
+import { initializeAnalytics } from '../src/lib/analytics';
 
 // Keep splash visible until app is ready.
 // Background color is set to black in app.json splash config.
@@ -46,11 +51,42 @@ export default function RootLayout() {
   const [isReady, setIsReady] = useState(false);
 
   useEffect(() => {
+    let removeRevenueCatListener: (() => void) | null = null;
+    let removeLocalDbListener: (() => void) | null = null;
     async function prepare() {
       try {
+        try {
+          const configured = await initializeAnalytics();
+          if (!configured) {
+            console.warn('[PostHog] Missing project token in the app bundle.');
+          }
+        } catch (error) {
+          console.warn('[PostHog] Initialization failed.', error);
+        }
+
         if ((localDb as any).init) {
           await (localDb as any).init();
         }
+        let revenueCatUserId = localDb.getUser()?.id ?? null;
+        await initializeRevenueCat(revenueCatUserId);
+        removeLocalDbListener = localDb.subscribe(() => {
+          const nextUserId = localDb.getUser()?.id ?? null;
+          if (nextUserId === revenueCatUserId) return;
+          revenueCatUserId = nextUserId;
+          void initializeRevenueCat(nextUserId).catch((error: unknown) => {
+            console.warn('[RevenueCat] Could not update customer identity.', error);
+          });
+        });
+        removeRevenueCatListener = addRevenueCatCustomerInfoListener((status) => {
+          const user = localDb.getUser();
+          if (!user) return;
+          localDb.setUser({
+            ...user,
+            premiumPlan: status.planId,
+            premiumExpiresAt: status.expiresAt,
+            updatedAt: new Date().toISOString(),
+          });
+        });
       } catch (e) {
         console.warn(e);
       } finally {
@@ -59,6 +95,10 @@ export default function RootLayout() {
       }
     }
     prepare();
+    return () => {
+      removeRevenueCatListener?.();
+      removeLocalDbListener?.();
+    };
   }, []);
 
   // While not ready, the native splash screen (black bg) is shown by

@@ -13,7 +13,12 @@ Loaded from `.env` at startup (see `.env.example`).
 | `GEMINI_MODEL` | no | defaults to `gemini-3.5-flash-lite` (low-latency model) |
 | `SUPABASE_URL` or `EXPO_PUBLIC_SUPABASE_URL` | for the Coach | validates the signed-in user's access token |
 | `SUPABASE_ANON_KEY` or `EXPO_PUBLIC_SUPABASE_ANON_KEY` | for the Coach | public project key; never use a service-role key |
+| `SUPABASE_SERVICE_ROLE_KEY` | for permanent account deletion | server-only; required by `DELETE /v1/account`, never expose to the app |
 | `PORT` | no | defaults to `3000` |
+
+The mobile app also needs `EXPO_PUBLIC_API_URL` set to this API's public HTTPS
+URL in the EAS build environment. Without it, the AI Coach and in-app account
+deletion endpoint cannot be reached from a native build.
 
 Apply the current `supabase/ai_chat_limits.sql` to the same Supabase project
 before deploying this version of the API. Re-apply it after updates; it adds
@@ -21,7 +26,8 @@ the usage-warning state and replaces the token-reservation RPC. Chat quota
 enforcement fails closed if the migration is missing or unavailable.
 
 `GET /v1/health/ready` reports whether the Gemini key and Supabase auth
-configuration are present, so a misconfigured deploy is visible in monitoring.
+configuration are present, plus whether server-side account deletion is
+configured, so a misconfigured deploy is visible in monitoring.
 
 Chat server logs include a request ID and stage timings. If the app times out,
 check whether the last log is `verifying Supabase session` or `sending to
@@ -40,7 +46,13 @@ the user's prompt or personal data.
 |---|---|
 | `GET /v1/health/live` | liveness probe |
 | `GET /v1/health/ready` | readiness + config echo |
+| `DELETE /v1/account` | authenticated permanent account deletion |
 | `POST /v1/chat` | Coach proxy to Gemini |
+
+`DELETE /v1/account` verifies the caller's Supabase access token, deletes the
+account's profile picture and Supabase auth identity using the server-only
+service-role key, and returns success only after deletion. The mobile app does
+not sign out or wipe local data if the endpoint fails.
 
 `POST /v1/chat` takes `{ messages, context? }` and returns a
 `text/event-stream` response. Each event is `data: {"text":"..."}`; an error
@@ -142,7 +154,17 @@ The server stores no sessions or prompts; quota counters are durable in
 Supabase. Apply the current `supabase/ai_chat_limits.sql` before deploying.
 Restarting the API is safe.
 
-## 7. Backups
+## 7. Android release credentials
+
+Use EAS-managed credentials for production builds and submissions. In the
+client project, run `eas credentials --platform android` and configure the
+production Android keystore plus the Google Play service-account key. The
+service-account key is stored in EAS Credentials; do not commit a JSON key or a
+production keystore. The EAS production build profile produces an AAB. Verify
+the configured key matches the Play app's upload certificate before the first
+submission.
+
+## 8. Backups
 
 Not applicable to this process. Durable user data lives in Supabase; configure
 PITR and backups there, not here.

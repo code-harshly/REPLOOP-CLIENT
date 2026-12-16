@@ -51,6 +51,7 @@ import {
   type CoachContextInput,
 } from './coachContext';
 import { ChatStreamError, postChatStream } from '../../lib/chatStream';
+import { activeAiCoachConsent, AI_COACH_CONSENT_VERSION } from '../../lib/consents';
 
 /** One directory row: public card + aggregates + my relationship to them. */
 export interface DirectoryEntry {
@@ -1232,8 +1233,6 @@ export const AI_MEMBERSHIP_PROMPT =
 
 /** Gemini can take longer under load; keep the client timeout above normal cold-start latency. */
 const CHAT_TIMEOUT_MS = 90000;
-const AI_COACH_CONSENT_VERSION = 'ai-coach-gemini-1.0';
-
 /**
  * A compact snapshot of the athlete's own data, sent alongside the chat so the
  * Coach can answer from their logs instead of generic advice. The server
@@ -1632,12 +1631,7 @@ const useAiChat = (initialPrompt?: string) => {
         ]);
         return;
       }
-      const hasAiConsent = localDb.getConsents().some(
-        (consent) =>
-          consent.userId === session.userId &&
-          consent.type === 'data_processing' &&
-          consent.documentVersion === AI_COACH_CONSENT_VERSION
-      );
+      const hasAiConsent = Boolean(activeAiCoachConsent(localDb.getConsents(), session.userId));
       if (!hasAiConsent) {
         await new Promise<void>((resolve) => {
           Alert.alert(

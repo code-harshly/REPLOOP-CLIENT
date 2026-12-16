@@ -42,6 +42,9 @@ interface PaywallScreenProps {
   onRemovePromoCode: () => void;
   onDismiss: () => void;
   onActivateSubscription: () => void;
+  onRestorePurchases?: () => void;
+  purchaseBusy?: boolean;
+  restoreBusy?: boolean;
 }
 
 const FEATURES = [
@@ -115,6 +118,9 @@ export const PaywallScreen: React.FC<PaywallScreenProps> = ({
   onRemovePromoCode,
   onDismiss,
   onActivateSubscription,
+  onRestorePurchases,
+  purchaseBusy = false,
+  restoreBusy = false,
 }) => {
   const [activeModal, setActiveModal] = useState<ActiveModalType>(null);
   const [showUpgradeOptions, setShowUpgradeOptions] = useState(false);
@@ -341,13 +347,16 @@ export const PaywallScreen: React.FC<PaywallScreenProps> = ({
         {/* Primary CTA */}
         <Pressable
           onPress={() => setActiveModal('trial')}
+          disabled={purchaseBusy}
           accessibilityRole="button"
           style={({ pressed }) => [styles.ctaButton, pressed && styles.ctaPressed]}
         >
-          <Text style={styles.ctaText}>{pricing.ctaLabel}</Text>
+          <Text style={styles.ctaText}>
+            {purchaseBusy ? 'Processing purchase...' : pricing.ctaLabel}
+          </Text>
         </Pressable>
         <Text style={[styles.testModeNote, { color: palette.priceUnit }]}>
-          Test mode · no payment is processed yet
+          Secure in-app purchase powered by RevenueCat
         </Text>
 
         {/* Footer Legal Buttons */}
@@ -401,6 +410,8 @@ export const PaywallScreen: React.FC<PaywallScreenProps> = ({
         onApplyPromoCode={onApplyPromoCode}
         onRemovePromoCode={onRemovePromoCode}
         onSwitchToPromoModal={() => setActiveModal('promo')}
+        onRestorePurchases={onRestorePurchases ?? (() => undefined)}
+        restoreBusy={restoreBusy}
       />
     </View>
   );

@@ -716,6 +716,18 @@ class LocalDatabase {
     this.persist();
   }
 
+  public withdrawConsent(id: string): void {
+    const index = this.state.consents.findIndex((consent) => consent.id === id);
+    if (index < 0 || this.state.consents[index].withdrawnAt) return;
+    const withdrawn = {
+      ...this.state.consents[index],
+      withdrawnAt: new Date().toISOString(),
+    };
+    this.state.consents[index] = withdrawn;
+    this.enqueueMutation('consent', id, 'upsert', withdrawn);
+    this.persist();
+  }
+
   public saveDietProfile(profile: DietProfile) {
     this.state.dietProfile = profile;
     this.enqueueMutation('dietProfile', profile.id, 'upsert', profile);

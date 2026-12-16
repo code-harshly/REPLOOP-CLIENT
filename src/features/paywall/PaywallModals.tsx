@@ -30,6 +30,8 @@ interface PaywallModalsProps {
   onApplyPromoCode: (code: string) => void;
   onRemovePromoCode: () => void;
   onSwitchToPromoModal: () => void;
+  onRestorePurchases: () => void;
+  restoreBusy?: boolean;
 }
 
 export const PaywallModals: React.FC<PaywallModalsProps> = ({
@@ -43,6 +45,8 @@ export const PaywallModals: React.FC<PaywallModalsProps> = ({
   onApplyPromoCode,
   onRemovePromoCode,
   onSwitchToPromoModal,
+  onRestorePurchases,
+  restoreBusy = false,
 }) => {
   const [promoInput, setPromoInput] = useState('');
   const [promoError, setPromoError] = useState<string | null>(null);
@@ -256,10 +260,11 @@ export const PaywallModals: React.FC<PaywallModalsProps> = ({
           {activeModal === 'restore' && (
             <View style={styles.sectionGap}>
               <Text style={[styles.bodyText, { color: palette.modalBody }]}>
-                Purchase restoration will be available once Google Play billing is connected.
+                Restore your purchases from Google Play or the App Store.
               </Text>
               <Pressable
-                onPress={handleClose}
+                onPress={onRestorePurchases}
+                disabled={restoreBusy}
                 accessibilityRole="button"
                 style={({ pressed }) => [
                   styles.secondaryButton,
@@ -268,7 +273,7 @@ export const PaywallModals: React.FC<PaywallModalsProps> = ({
                 ]}
               >
                 <Text style={[styles.secondaryButtonText, { color: palette.modalTitle }]}>
-                  Done
+                  {restoreBusy ? 'Restoring...' : 'Restore purchases'}
                 </Text>
               </Pressable>
             </View>

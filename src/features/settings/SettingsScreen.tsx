@@ -12,12 +12,19 @@ import {
   SectionHeader,
   NumberInput,
   Screen,
+  GlassSwitch,
 } from '../../components/ui/BasicComponents';
 import { SPACING, BORDER_RADIUS } from '../../theme/spacing';
 import { BottomSheet } from '../../components/ui/Modals';
 import { PremiumSheet } from '../explore/PremiumSheet';
 import { ReportProblemCard } from './ReportProblemCard';
 import { FREE_TEMPLATE_LIMIT, premiumStatus } from '../../lib/premium';
+import {
+  isAnalyticsConfigured,
+  isAnalyticsEnabled,
+  setAnalyticsEnabled,
+} from '../../lib/analytics';
+import { activeAiCoachConsent } from '../../lib/consents';
 import {
   RefreshCw,
   LogOut,
@@ -52,6 +59,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const [syncStatus, setSyncStatus] = useState(syncEngine.getStatus());
   const [isAirplane, setIsAirplane] = useState(syncEngine.getAirplaneMode());
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
+  const [analyticsEnabled, setAnalyticsEnabledState] = useState(isAnalyticsEnabled());
+  const [analyticsBusy, setAnalyticsBusy] = useState(false);
 
   // Modals
   const [showPremium, setShowPremium] = useState(false);
@@ -92,6 +101,56 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
       setSyncMessage(result.message || 'Sync failed.');
     }
     setTimeout(() => setSyncMessage(null), 8000);
+  };
+
+  const handleToggleAnalytics = async (nextEnabled: boolean) => {
+    if (analyticsBusy) return;
+    setAnalyticsBusy(true);
+    try {
+      await setAnalyticsEnabled(nextEnabled);
+      setAnalyticsEnabledState(nextEnabled);
+    } catch (error) {
+      Alert.alert(
+        'Could not update analytics preference',
+        error instanceof Error ? error.message : 'Please try again.',
+      );
+    } finally {
+      setAnalyticsBusy(false);
+    }
+  };
+
+  const handleWithdrawAiCoachConsent = () => {
+    const consent = activeAiCoachConsent(localDb.getConsents(), localDb.getUser()?.id);
+    if (!consent) return;
+    Alert.alert(
+      'Withdraw AI Coach data sharing?',
+      'New AI Coach messages and your relevant records will not be sent to Google Gemini unless you agree again. Your consent history will be retained.',
+      [
+        { text: 'Keep enabled', style: 'cancel' },
+        {
+          text: 'Withdraw',
+          style: 'destructive',
+          onPress: () => {
+            localDb.withdrawConsent(consent.id);
+            void syncEngine.triggerSync('ai_coach_consent_withdrawn').then((result) => {
+              if (!result.success) {
+                Alert.alert(
+                  'Saved on this device',
+                  'Your withdrawal will sync when the connection is available.',
+                );
+              }
+            }).catch((error: unknown) => {
+              Alert.alert(
+                'Saved on this device',
+                error instanceof Error
+                  ? `Could not sync the withdrawal yet: ${error.message}`
+                  : 'Could not sync the withdrawal yet. It will retry when the connection is available.',
+              );
+            });
+          },
+        },
+      ],
+    );
   };
 
   const handleTestCloud = async () => {
@@ -390,6 +449,43 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           </Pressable>
         </Card>
 
+        <Card style={{ gap: SPACING.elementGap }}>
+          <SectionHeader title="AI Coach data sharing" subtitle="Optional sharing with Google Gemini" />
+          <Text style={{ fontSize: 12, lineHeight: 18, color: tokens.textSecondary }}>
+            {activeAiCoachConsent(localDb.getConsents(), localDb.getUser()?.id)
+              ? 'Enabled. Relevant records are sent only when you ask the AI Coach about your own data.'
+              : 'Off. The AI Coach will ask before sending messages or relevant records to Google Gemini.'}
+          </Text>
+          {activeAiCoachConsent(localDb.getConsents(), localDb.getUser()?.id) ? (
+            <Button variant="secondary" fullWidth onPress={handleWithdrawAiCoachConsent}>
+              Withdraw AI Coach data consent
+            </Button>
+          ) : null}
+        </Card>
+
+        <Card style={{ gap: SPACING.elementGap }}>
+          <SectionHeader title="Analytics" subtitle="Optional product usage measurement" />
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: SPACING.md }}>
+            <Text style={{ flex: 1, fontSize: 12, lineHeight: 18, color: tokens.textSecondary }}>
+              {isAnalyticsConfigured()
+                ? 'App opens and subscription flow events only. No account, workout, nutrition, health, profile, or chat content is sent.'
+                : 'Analytics is unavailable until PostHog is configured.'}
+            </Text>
+            {isAnalyticsConfigured() ? (
+              <GlassSwitch
+                value={analyticsEnabled}
+                onChange={handleToggleAnalytics}
+                accessibilityLabel="Share anonymous product analytics"
+              />
+            ) : null}
+          </View>
+          {analyticsBusy ? (
+            <Text style={{ fontSize: 11, color: tokens.textSecondary }}>
+              Updating analytics preference…
+            </Text>
+          ) : null}
+        </Card>
+
         <ReportProblemCard appName="REPLOOP" />
 
         {/* Sign out */}
@@ -444,7 +540,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           <View style={{ gap: SPACING.md }}>
             <Text style={{ fontSize: 13, lineHeight: 20, color: tokens.textSecondary }}>
               {showLegalModal === 'disclaimer' && "Reploop is not a medical app. Consult a doctor before starting any exercise or diet program."}
-              {showLegalModal === 'privacy' && "Your data is stored locally and may sync to your account. If you use AI Coach, your messages and relevant profile, meal, workout, weight, and coach-plan data are sent to Google Gemini to generate replies. REPLOOP does not store AI prompts or context on its API server; Google's handling is subject to its applicable privacy policies. We do not sell your health data."}
+              {showLegalModal === 'privacy' && "Your data is stored locally and may sync to your account. If you use AI Coach, your messages and relevant profile, meal, workout, weight, and coach-plan data are sent to Google Gemini to generate replies. REPLOOP does not store AI prompts or context on its API server; Google's handling is subject to its applicable privacy policies. If configured, PostHog receives app-open and subscription-flow events plus basic app/device/network information under a pseudonymous device identifier; these events are not linked to your REPLOOP account. No workout, nutrition, health, profile, or chat content is sent to PostHog. Analytics is on by default and can be disabled in Settings → Analytics. We do not sell your health data."}
               {showLegalModal === 'terms' && "By using the app, you agree to our terms of service and assume all responsibility for your physical training."}
             </Text>
             <Button onPress={() => setShowLegalModal(null)} variant="secondary" fullWidth>Dismiss</Button>

@@ -12,6 +12,10 @@ Service, Privacy Policy, and Data Processing. Each acceptance is recorded as a
 store and replicated to the cloud with everything else. The legal texts stay
 reachable from Settings after sign-up.
 
+AI Coach data-sharing consent can be withdrawn in Settings. The original
+acceptance remains as an audit record with `withdrawnAt`; the Coach asks for
+consent again before sending another message or relevant records to Gemini.
+
 ## 2. Age gate (13+)
 
 REPLOOP is a 13+ app. Google Play's Families Policy requires a declared target
@@ -53,8 +57,13 @@ not implemented.
 | Exercise catalog metadata | bundled app data | exercise search, instructions, and workout logging |
 | Exercise illustrations | RepDB-hosted WebP loaded on demand and device-cached | optional exercise form reference |
 | Food logs, water logs, custom foods, recipes | device + Supabase `sync_records` | the product |
+| Product analytics | PostHog, when configured | app opens, paywall views, and subscription flow outcomes; pseudonymous device ID and basic app/device/network metadata; no account ID or workout, nutrition, health, profile, or chat content |
 | Consent records | device + Supabase `sync_records` | §1 |
 | Coarse steps and sleep | device only | never synced |
+
+PostHog analytics is enabled by default when configured. Users can opt out in
+Settings → Analytics; the choice is stored on the device and PostHog stops
+capturing subsequent events. Session replay and touch autocapture are disabled.
 
 Step totals are read from HealthKit on iOS and Health Connect on Android, with
 the device pedometer used for live updates while REPLOOP is open. The OS health
@@ -82,22 +91,20 @@ sessions, sets, templates, food logs, water logs, custom foods, and recipes
 entirely on-device and opens the system share sheet. It works offline and the
 data never transits a server we operate.
 
-**Erasure (Art. 17).** Settings → Delete Account requires typing `DELETE`, then:
-1. calls `deleteCloudAccount()`, which deletes the athlete's rows from
-   `sync_records`, `processed_mutations`, and `profiles` — RLS scopes every
-   statement to the signed-in `auth.uid()`, so it can only ever delete that one
-   account;
-2. signs out;
-3. awaits `localDb.wipe()`, which clears memory and removes the device copy.
+**Erasure (Art. 17).** Settings → Delete Account requires typing `DELETE`, then
+calls `DELETE /v1/account` with the signed-in access token. The API verifies
+the token and uses its server-only Supabase service-role key to remove the
+profile picture and delete the authenticated user; the database cascades remove
+that user's profile and sync rows. The app signs out and awaits `localDb.wipe()`
+only after the server confirms deletion.
 
 Writes are serialised, so a save already in flight cannot land after the wipe
 and put the data back. This is covered by a regression test.
 
-**Known gap:** removing the Supabase **auth identity** itself needs the
-service-role key, which cannot ship in the app. App data is deleted immediately;
-the login record persists until a trusted server deletes the auth user. All
-three tables cascade on `auth.users` deletion, so once that happens nothing
-remains. Do not claim full Art. 17 erasure until this is wired up.
+The API must have `SUPABASE_SERVICE_ROLE_KEY` configured in its private server
+environment. The key must never be included in the mobile app. If deletion is
+not configured or fails, the app reports the error and does not wipe the local
+copy.
 
 ## 5. Caloric safety
 
@@ -122,20 +129,23 @@ medical questions and refer to a qualified professional.
 These are **not** implemented. Treat them as release blockers for the
 corresponding store rather than as done.
 
-1. **Auth identity not deleted** — see §4. All app data goes; the Supabase login
-   record persists until a trusted server deletes the auth user.
-2. **No cloud-side data export URL.** Play's data-deletion policy wants a web
-   URL as well as the in-app path. Export is currently in-app only.
-3. **No consent withdrawal flow.** Consent can be given but not withdrawn
-   without deleting the account.
-4. **No parental-consent flow for ages 13–15** where GDPR-K requires it.
-5. **No analytics or crash reporting.** Nothing is collected; keep it that way,
-   or update the store privacy labels first.
-6. **AI Coach sends personal data to Google.** A first-use consent prompt and
+1. **Publish and operate the account-deletion request page.** The landing page
+   now has `/delete-account` with the in-app path and an email request option.
+   Deploy it, enter the public URL in Play Console, and ensure support can
+   verify and process email requests.
+2. **Store analytics disclosures need review.** The app now sends limited,
+   pseudonymous app-open and subscription-flow events plus technical metadata
+   to PostHog when configured. Update the App Store privacy details and Google
+   Play Data safety form before release, and confirm PostHog project retention
+   and access settings.
+3. **AI Coach sends personal data to Google.** A first-use consent prompt and
    in-app privacy disclosure now explain that chat messages and relevant logged
-   data are sent to Gemini. Confirm the wording and Google's data-handling terms
-   are appropriate before enabling the Coach in production; consent withdrawal
-   is not yet supported.
+   data are sent to Gemini. Consent can be withdrawn in Settings. Confirm the
+   wording and Google's data-handling terms are appropriate before enabling
+   the Coach in production.
+4. **Parental consent for ages 13–15** is not implemented where GDPR-K requires
+   it. Keep those jurisdictions out of the launch until the applicable
+   requirements are addressed.
 
 ### Closed since the last review
 
@@ -146,5 +156,9 @@ corresponding store rather than as done.
   from day one (§2).
 - ~~Account deletion removed nothing~~ — `deleteCloudAccount()` clears
   `sync_records`, `processed_mutations`, and `profiles` under RLS (§4).
+- ~~Supabase auth identity persisted after deletion~~ — the authenticated
+  `DELETE /v1/account` API now removes the profile picture and auth user (§4).
+- ~~AI Coach consent could not be withdrawn~~ — Settings records a withdrawal
+  while retaining the original consent event (§1).
 - ~~Consent records were device-only~~ — they now sync, so the audit trail
   survives a lost or wiped device (§1).

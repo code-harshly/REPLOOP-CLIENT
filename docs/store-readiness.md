@@ -7,8 +7,8 @@ detailed in [compliance.md §7](compliance.md#7-open-gaps).
 
 | Guideline | Status | Notes |
 |---|---|---|
-| **5.1.1(v)** in-app account deletion | **PARTIAL** | Settings → Delete Account removes all app data from Supabase and the device. Removing the auth identity needs a service-role call that is not wired up. |
-| **5.1.1(iv)** data use disclosure | OK | Privacy Nutrition Labels declare health & fitness data linked to user ID for sync. No tracking, no ad brokers, no third-party websites. |
+| **5.1.1(v)** in-app account deletion | **PARTIAL until production is configured** | Settings → Delete Account calls the authenticated API, which deletes the Supabase auth user and associated data. Verify the production API has `SUPABASE_SERVICE_ROLE_KEY` and test deletion end to end. |
+| **5.1.1(iv)** data use disclosure | **GAP** | PostHog receives pseudonymous app-open and subscription-flow events plus basic app/device/network metadata when configured. Update App Privacy details before release; workout, nutrition, health, profile and chat content are not sent to PostHog. |
 | **1.4.1** health & fitness | OK | Disclaimer shown at sign-up with required agreement, and permanently in Settings. The Coach's system prompt also refuses medical questions. |
 | **2.1.1** data minimization | OK | Steps and sleep are read for display and never leave the device. |
 | **4.8** Sign in with Apple | **N/A** | Only email/password is offered, so the requirement does not currently apply. It returns if social sign-in is added. |
@@ -19,8 +19,9 @@ detailed in [compliance.md §7](compliance.md#7-open-gaps).
 | Policy | Status | Notes |
 |---|---|---|
 | **User Data policy** | OK | Prominent in-app disclosure before collecting workout and dietary data; consent is required and recorded. |
+| **Data safety** | **GAP** | Declare PostHog product analytics and its app/device/network metadata in the Data safety form before release. Analytics is enabled by default and can be disabled in Settings. |
 | **Target audience / Families** | OK | Sign-up requires a validated date of birth and rejects under-13s. Declare 13+ in the store listing. |
-| **Data deletion** | **PARTIAL** | In-app deletion works. The required web URL does not exist. |
+| **Data deletion** | **PARTIAL until deployed** | In-app deletion is implemented. Publish `https://reploop.space/delete-account`, verify its email-request process is monitored, and enter that URL in Play Console. |
 | **Deceptive behaviour / health claims** | OK | Factual tracking only; no therapeutic claims. |
 | **Health apps** | OK | Reads pedometer and sleep for display; disclosures are in the store listing. |
 
@@ -33,6 +34,17 @@ the profile. `validateDob()` rejects malformed dates, impossible dates such as
 [compliance.md §2](compliance.md#2-age-gate-13).
 
 Not implemented: parental consent for ages 13–15, where GDPR-K requires it.
+Keep affected jurisdictions out of the launch until the requirement is met.
+
+## Release setup that requires account access
+
+- Configure the Android production keystore and Google Play service account in
+  EAS Credentials. `eas.json` uses EAS-managed submission credentials; no
+  service-account JSON key belongs in the repository.
+- Set production EAS environment variables, including `EXPO_PUBLIC_API_URL`,
+  Supabase public configuration, and the production RevenueCat public SDK keys.
+- Complete the App Store privacy details and Play Data safety form for PostHog
+  analytics and AI Coach data sent to Google Gemini.
 
 ## Pre-submission checklist
 

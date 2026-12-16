@@ -83,6 +83,7 @@ export interface ConsentRecord {
   type: 'terms' | 'privacy' | 'data_processing' | 'disclaimer' | 'coach_sharing';
   documentVersion: string;
   acceptedAt: string;
+  withdrawnAt?: string;
   ip?: string;
 }
 

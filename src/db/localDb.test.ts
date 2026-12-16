@@ -317,6 +317,21 @@ describe('applyPullRows merge rules', () => {
     });
     expect(localDb.getOutbox().some((m) => m.entity === 'consent' && m.entityId === 'c1')).toBe(true);
   });
+
+  it('records consent withdrawal and enqueues it for cloud sync', () => {
+    localDb.addConsent({
+      id: 'c1',
+      userId: 'u1',
+      type: 'data_processing',
+      documentVersion: 'ai-coach-gemini-1.0',
+      acceptedAt: '2026-01-01T00:00:00.000Z',
+    });
+
+    localDb.withdrawConsent('c1');
+
+    expect(localDb.getConsents().find((consent) => consent.id === 'c1')?.withdrawnAt).toBeTruthy();
+    expect(localDb.getOutbox().find((mutation) => mutation.entityId === 'c1')?.payload.withdrawnAt).toBeTruthy();
+  });
 });
 
 describe('per-account isolation', () => {

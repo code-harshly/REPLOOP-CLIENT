@@ -26,6 +26,26 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
   },
 }));
 
+jest.mock('react-native-purchases', () => ({
+  __esModule: true,
+  default: {
+    isConfigured: jest.fn(async () => false),
+    configure: jest.fn(),
+    setLogLevel: jest.fn(),
+    getAppUserID: jest.fn(async () => 'anonymous'),
+    isAnonymous: jest.fn(async () => true),
+    logIn: jest.fn(),
+    logOut: jest.fn(),
+    getCustomerInfo: jest.fn(async () => ({ entitlements: { active: {} } })),
+    getOfferings: jest.fn(async () => ({ current: null, all: {} })),
+    purchasePackage: jest.fn(async () => ({ customerInfo: { entitlements: { active: {} } } })),
+    restorePurchases: jest.fn(async () => ({ entitlements: { active: {} } })),
+    addCustomerInfoUpdateListener: jest.fn(),
+    removeCustomerInfoUpdateListener: jest.fn(),
+  },
+  LOG_LEVEL: { DEBUG: 0, ERROR: 1 },
+}));
+
 afterEach(() => {
   store.clear();
 });
