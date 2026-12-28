@@ -110,7 +110,10 @@
       "expo-sharing",
       "expo-image",
       "expo-audio",
-      "expo-localization"
+      "expo-localization",
+      "expo-secure-store",
+      "expo-status-bar",
+      "expo-asset"
     ],
     "experiments": {
       "typedRoutes": true
