@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { View, Text, Modal, ScrollView, Pressable, StyleSheet, Platform, KeyboardAvoidingView } from 'react-native';
 import { Image as ExpoImage } from 'expo-image';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -6,19 +6,29 @@ import * as AppleAuthentication from 'expo-apple-authentication';
 import { useTheme } from '../../theme/tokens';
 import { captureAnalyticsEvent } from '../../lib/analytics';
 import { localDb, generateId } from '../../db/localDb';
-import { User, ConsentRecord } from '../../types';
+import { User, ConsentRecord, type Sex } from '../../types';
 import { Dialog } from '../../components/ui/Modals';
-import { Button, Input, SegmentedControl, GlassSwitch, DobInput } from '../../components/ui/BasicComponents';
+import { Button, Input, GlassSwitch } from '../../components/ui/BasicComponents';
+import { GoogleLogo } from '../../components/ui/GoogleLogo';
 import { validateDob, MINIMUM_APP_AGE } from '../../lib/calc';
 import { ShieldAlert, Apple } from 'lucide-react-native';
 import { signInWithEmail, signUpWithEmail, signInWithApple, signInWithGoogle, isAppleAuthAvailable, toLocalUser, syncProfileToCloud, AuthError, type AuthSession } from './authService';
 import { prepareOnboardingForNewUser } from '../onboarding/onboardingService';
 import { syncEngine } from '../../sync/syncEngine';
+import { DateOfBirthField, EmailAuthScreen } from './EmailAuthScreen';
+import { isValidEmail } from '../newExperience/utils/rhythm';
+import { AtmosphericGlow } from '../newExperience/components/AtmosphericGlow';
 
 interface AuthModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSuccess: (user: User) => void;
+  initialMode?: 'login' | 'signup';
+  startWithGoogleLogin?: boolean;
+  startWithGoogleSignup?: boolean;
+  initialSex?: Sex | null;
+  appliedReferralCode?: string | null;
+  appliedReferralBenefit?: string | null;
 }
 
 /**
@@ -36,19 +46,27 @@ async function flushLocalStore(): Promise<void> {
   }
 }
 
-export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess }) => {
+export const AuthModal: React.FC<AuthModalProps> = ({
+  isOpen,
+  onClose,
+  onSuccess,
+  initialMode = 'signup',
+  startWithGoogleLogin = false,
+  startWithGoogleSignup = false,
+  initialSex = null,
+  appliedReferralCode = null,
+  appliedReferralBenefit = null,
+}) => {
   const { tokens } = useTheme();
   const [mode, setMode] = useState<'login' | 'signup'>('signup');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
 
-  // Collected at signup rather than seeded with placeholders: the age gate
-  // needs a real DOB. Height/weight stay in the onboarding metrics step —
-  // toLocalUser defaults (178cm/80kg) cover the gap until onboarding saves
-  // the real values and rebuilds macro targets.
+  // DOB is collected during signup; sex comes from the preceding onboarding
+  // flow or remains unset until the mandatory post-signup onboarding.
   const [dob, setDob] = useState('');
-  const [sex, setSex] = useState<'male' | 'female'>('male');
 
   // Single consent switch covering the Terms + Privacy Policy, local &
   // cloud data processing, and the medical disclaimer (compliance §1/§6).
@@ -63,6 +81,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
   const [appleAvailable, setAppleAvailable] = useState(false);
   const [appleChecked, setAppleChecked] = useState(false);
   const [socialBusy, setSocialBusy] = useState<null | 'apple' | 'google'>(null);
+  const [socialLaunchAfterConsent, setSocialLaunchAfterConsent] = useState<null | 'apple' | 'google'>(null);
+  const [directSocialAutoComplete, setDirectSocialAutoComplete] = useState(false);
   // A fresh social session whose owner has no profile yet (typically a new
   // account created from the login tab). The modal stays open on a compact
   // details step until DOB + consents are supplied, so the age gate
@@ -72,6 +92,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
     provider: 'apple' | 'google';
     isNewAccount: boolean;
   } | null>(null);
+  const autoGoogleLoginStarted = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -80,14 +101,19 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
       setSocialBusy(null);
       setError(null);
       setAppleChecked(false);
+      setMode(startWithGoogleLogin ? 'login' : initialMode);
       void isAppleAuthAvailable().then((v) => {
         if (cancelled) return;
         setAppleAvailable(v);
         setAppleChecked(true);
       });
+    } else {
+      setSocialLaunchAfterConsent(null);
+      setDirectSocialAutoComplete(false);
+      setShowMedicalModal(false);
     }
     return () => { cancelled = true; };
-  }, [isOpen]);
+  }, [initialSex, isOpen, initialMode, startWithGoogleLogin]);
 
   // Top clearance that does not depend on measured insets: inside an iOS
   // modal (especially under Expo Go), the safe-area top inset has been
@@ -101,6 +127,15 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
   // fields plus three consent rows, and the mark steps down so everything still
   // lands on one screen.
   const markSize = mode === 'signup' ? 88 : 120;
+  // User.sex is non-nullable; this placeholder stays unconfirmed until onboarding.
+  const accountSex: Sex = initialSex ?? 'male';
+
+  const handleSwitchMode = (nextMode: 'login' | 'signup') => {
+    if (mode === nextMode) return;
+    setMode(nextMode);
+    setConfirmPassword('');
+    setError(null);
+  };
 
   const handleSubmit = async () => {
     setError(null);
@@ -109,14 +144,22 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
       setError('Email and password are required.');
       return;
     }
+    if (!isValidEmail(email)) {
+      setError('Enter a valid email address.');
+      return;
+    }
 
     if (mode === 'signup') {
-      if (!name.trim()) {
+      if (name.trim().length < 2) {
         setError('Please enter your name.');
         return;
       }
       if (password.length < 8) {
         setError('Password must be at least 8 characters.');
+        return;
+      }
+      if (password !== confirmPassword) {
+        setError('Passwords do not match.');
         return;
       }
       // Age gate: REPLOOP is 13+, and the under-18 calorie protections depend
@@ -142,9 +185,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
         const user: User = toLocalUser(session, {
           name: name.trim(),
           dob: dob.trim(),
-          sex,
+          sex: accountSex,
           dobSet: true,
-          sexSet: true,
+          sexSet: initialSex !== null,
         });
         await localDb.switchUser(user.id);
         const consents: ConsentRecord[] = [
@@ -250,18 +293,24 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
     return { dob: dob.trim(), dobSet: true };
   };
 
-  const handleSocial = async (provider: 'apple' | 'google') => {
+  const handleSocial = async (
+    provider: 'apple' | 'google',
+    consentGranted = false,
+    authMode: 'login' | 'signup' = mode
+  ) => {
     if (socialBusy || submitting) return;
     setError(null);
 
     // Signup-tab gate: consent only. Name comes from the provider and DOB is
     // optional (resolved after auth) — email signup keeps its own gates.
-    if (mode === 'signup') {
-      if (!consentsAccepted) {
+    if (authMode === 'signup') {
+      if (!consentsAccepted && !consentGranted) {
+        setSocialLaunchAfterConsent(provider);
         setShowMedicalModal(true);
         return;
       }
     }
+    setSocialLaunchAfterConsent(null);
 
     setSocialBusy(provider);
     try {
@@ -269,7 +318,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
       // Typed name wins; otherwise the provider-supplied name; email prefix
       // only as a last resort (e.g. Apple private relay on repeat grants).
       const socialName = name.trim() || session.displayName || session.email.split('@')[0];
-      if (mode === 'signup') {
+      if (authMode === 'signup') {
         const dobResult = resolveSocialDob();
         if ('error' in dobResult) {
           setError(dobResult.error);
@@ -288,9 +337,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
         const user: User = toLocalUser(session, {
           name: socialName,
           dob: dobResult.dob,
-          sex,
+          sex: initialSex ?? (existing?.sexSet ? existing.sex : accountSex),
           dobSet: dobResult.dobSet,
-          sexSet: true,
+          sexSet: initialSex !== null || existing?.sexSet === true,
         });
         if (isNewAccount) buildConsents(user.id).forEach(c => localDb.addConsent(c));
         localDb.setUser(user);
@@ -302,9 +351,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
         finalizeSocialUser(user);
       } else {
         // Login tab: pull FIRST so the cloud profile wins for returning
-        // athletes (same ordering as email sign-in). A genuinely new account
-        // has nothing to pull — it falls into the details step below for
-        // consents (DOB optional) instead of placeholder defaults.
+        // athletes (same ordering as email sign-in). New accounts started
+        // from the welcome button only need consent; other login attempts use
+        // the details step below.
         await localDb.switchUser(session.supabaseUserId);
         try {
           await syncEngine.triggerSync('post_auth_pull');
@@ -313,12 +362,17 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
         if (existing && existing.id === session.supabaseUserId && (existing.dobSet || existing.profileCompleted)) {
           finalizeSocialUser(existing);
         } else {
-          if (!name.trim()) setName(session.displayName || session.email.split('@')[0]);
           setPendingSocial({
             session,
             provider,
             isNewAccount: !existing || existing.id !== session.supabaseUserId,
           });
+          if (startWithGoogleLogin) {
+            setDirectSocialAutoComplete(true);
+            setShowMedicalModal(true);
+          } else if (!name.trim()) {
+            setName(session.displayName || session.email.split('@')[0]);
+          }
         }
       }
     } catch (e: any) {
@@ -328,36 +382,53 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
     }
   };
 
-  /** Complete a fresh social account with the consent details (DOB optional). */
-  const handlePendingSocialContinue = async () => {
+  const handleSocialRef = useRef(handleSocial);
+  handleSocialRef.current = handleSocial;
+
+  useEffect(() => {
+    if (!isOpen) {
+      autoGoogleLoginStarted.current = false;
+      return;
+    }
+    if ((!startWithGoogleLogin && !startWithGoogleSignup) || autoGoogleLoginStarted.current) return;
+    autoGoogleLoginStarted.current = true;
+    void handleSocialRef.current(
+      'google',
+      false,
+      startWithGoogleSignup ? 'signup' : 'login',
+    );
+  }, [isOpen, startWithGoogleLogin, startWithGoogleSignup]);
+
+  /** Complete a new social account after consent, optionally collecting profile details. */
+  const handlePendingSocialContinue = async (consentGranted = false) => {
     if (!pendingSocial) return;
     const session = pendingSocial.session;
     setError(null);
-    const displayName = name.trim() || session.displayName || session.email.split('@')[0];
+    const displayName = (startWithGoogleLogin ? '' : name.trim()) || session.displayName || session.email.split('@')[0];
     if (!displayName) {
       setError('Please enter your name.');
       return;
     }
-    const dobResult = resolveSocialDob();
+    const dobResult = startWithGoogleLogin ? { dobSet: false } : resolveSocialDob();
     if ('error' in dobResult) {
       setError(dobResult.error);
       return;
     }
-    if (!consentsAccepted) {
+    if (!consentsAccepted && !consentGranted) {
       setShowMedicalModal(true);
       return;
     }
     setSocialBusy('google');
     try {
+      const current = localDb.getUser();
       const user: User = toLocalUser(session, {
         name: displayName,
         dob: dobResult.dob,
-        sex,
+        sex: initialSex ?? (current?.id === session.supabaseUserId && current.sexSet ? current.sex : accountSex),
         dobSet: dobResult.dobSet,
-        sexSet: true,
+        sexSet: initialSex !== null || (current?.id === session.supabaseUserId && current.sexSet === true),
       });
       // Preserve the profile-fetched name when a pull restored one meanwhile.
-      const current = localDb.getUser();
       const merged: User =
         current && current.id === user.id && current.name && current.name !== session.email.split('@')[0]
           ? { ...user, name: current.name }
@@ -388,19 +459,37 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
       await localDb.wipe();
     } catch { /* ignore */ }
     setPendingSocial(null);
+    setDirectSocialAutoComplete(false);
     setError(null);
   };
 
   return (
-    <Modal visible={isOpen} transparent animationType="slide" onRequestClose={onClose}>
+    <Modal
+      visible={isOpen}
+      transparent
+      animationType="slide"
+      onRequestClose={onClose}
+      statusBarTranslucent={Platform.OS === 'android'}
+      navigationBarTranslucent={Platform.OS === 'android'}
+    >
       {/* Fully opaque and theme-coloured: solid black in dark mode, solid white
           in light. Nothing shows through from the screen underneath. */}
-      <View style={[styles.backdrop, { backgroundColor: tokens.bg }]}>
+      <View style={[styles.backdrop, { backgroundColor: pendingSocial ? tokens.bg : '#000000' }]}>
+        {!pendingSocial ? <AtmosphericGlow theme="cobalt" /> : null}
         {/* Explicit edges: the brand mark must clear the notch/status bar on
             every iOS device even if library edge defaults ever change. Top is
             handled manually via topPad (see above), so it is excluded here to
             avoid double padding when insets do measure correctly. */}
-        <SafeAreaView edges={['left', 'right', 'bottom']} style={[styles.safe, { paddingTop: topPad }]}>
+        <SafeAreaView
+          edges={['left', 'right', 'bottom']}
+          style={[
+            styles.safe,
+            !pendingSocial && styles.safeFullBleed,
+            { paddingTop: topPad },
+          ]}
+        >
+          {pendingSocial ? (
+            <>
           {/* REPLOOP branding, on the page background above the form. */}
           <View style={styles.brand}>
             <View style={[styles.logoTile, { width: markSize, height: markSize, borderRadius: markSize * 0.29 }]}>
@@ -420,12 +509,24 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
           >
             <View style={[styles.card, { borderColor: tokens.border }]}>
               <Text style={[styles.title, { color: tokens.textPrimary }]}>
-                {pendingSocial ? 'Almost done' : mode === 'signup' ? 'Create Account' : 'Welcome Back'}
+                {pendingSocial
+                  ? startWithGoogleLogin ? 'Welcome Back' : 'Almost done'
+                  : mode === 'signup' ? 'Create your account' : 'Welcome back'}
               </Text>
 
-                {pendingSocial ? (
+              {!pendingSocial ? (
+                <Text style={[styles.subtitle, { color: tokens.textSecondary }]}>
+                  {mode === 'signup'
+                    ? 'Save your workouts, PRs, and nutrition targets across devices.'
+                    : 'Sign in to pick up your workouts, PRs, and daily macros.'}
+                </Text>
+              ) : null}
+
+              {pendingSocial ? (
                 <Text style={[styles.hint, { color: tokens.textSecondary, marginBottom: 10 }]}>
-                  Your {pendingSocial.provider === 'apple' ? 'Apple' : 'Google'} account is connected. Add these details to finish creating your account.
+                  {startWithGoogleLogin
+                    ? 'Google is connected. Accept the consent prompt to continue. You can complete optional profile details later in Settings.'
+                    : `Your ${pendingSocial.provider === 'apple' ? 'Apple' : 'Google'} account is connected. Add these details to finish creating your account.`}
                 </Text>
               ) : null}
 
@@ -446,7 +547,60 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
                 style={styles.scroll}
                 contentContainerStyle={styles.form}
               >
-              {pendingSocial ? (
+              {!pendingSocial ? (
+                <View style={styles.modeTabs} accessibilityRole="tablist">
+                  {(['login', 'signup'] as const).map((nextMode) => {
+                    const selected = mode === nextMode;
+                    return (
+                      <Pressable
+                        key={nextMode}
+                        onPress={() => handleSwitchMode(nextMode)}
+                        accessibilityRole="tab"
+                        accessibilityState={{ selected }}
+                        accessibilityLabel={nextMode === 'login' ? 'Sign in' : 'Create account'}
+                        style={styles.modeTab}
+                      >
+                        <Text
+                          style={[
+                            styles.modeTabText,
+                            { color: selected ? tokens.textPrimary : tokens.textSecondary },
+                          ]}
+                        >
+                          {nextMode === 'login' ? 'Sign in' : 'Create account'}
+                        </Text>
+                        <View
+                          style={[
+                            styles.modeIndicator,
+                            selected && { backgroundColor: tokens.accent },
+                          ]}
+                        />
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              ) : null}
+              {pendingSocial && startWithGoogleLogin ? (
+                <>
+                  <Text style={[styles.hint, { color: tokens.textSecondary }]}>
+                    {`${MINIMUM_APP_AGE}+ only. Height and weight are collected during onboarding.`}
+                  </Text>
+                  <Button
+                    onPress={() => setShowMedicalModal(true)}
+                    fullWidth
+                    size="md"
+                    variant="secondary"
+                    style={styles.whiteFormButton}
+                    textColor="#111113"
+                  >
+                    {socialBusy ? 'Please wait…' : 'Accept terms to continue'}
+                  </Button>
+                  <Pressable onPress={handlePendingSocialBack} style={styles.toggle}>
+                    <Text style={[styles.toggleText, { color: tokens.textSecondary }]}>
+                      Back to sign in
+                    </Text>
+                  </Pressable>
+                </>
+              ) : pendingSocial ? (
                 <>
                   <Input
                     label="Full Name"
@@ -454,31 +608,18 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
                     onChange={setName}
                     style={styles.field}
                   />
-                  <View style={styles.row}>
-                    <View style={styles.col}>
-                      <DobInput
-                        value={dob}
-                        onChange={setDob}
-                        style={styles.field}
-                      />
-                    </View>
-                    <View style={styles.col}>
-                      <Text style={[styles.fieldLabel, { color: tokens.textSecondary }]}>Sex</Text>
-                      <View style={styles.segmentWrap}>
-                        <SegmentedControl
-                          options={[
-                            { value: 'male', label: 'Male' },
-                            { value: 'female', label: 'Female' },
-                          ]}
-                          value={sex}
-                          onChange={setSex}
-                        />
-                      </View>
-                    </View>
-                  </View>
+                  <DateOfBirthField
+                    value={dob}
+                    onChange={(value) => {
+                      setDob(value);
+                      setError(null);
+                    }}
+                    hasError={Boolean(error?.toLowerCase().includes('date of birth'))}
+                    style={styles.field}
+                  />
 
                   <Text style={[styles.hint, { color: tokens.textSecondary }]}>
-                    {`${MINIMUM_APP_AGE}+ only. Height and weight are collected next, during onboarding, to set your calorie and macro targets.`}
+                    {`${MINIMUM_APP_AGE}+ only. Height, weight, and sex are collected in onboarding before your calorie and macro targets are calculated.`}
                   </Text>
 
                   <View style={styles.consents}>
@@ -520,54 +661,37 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
                 />
               ) : null}
 
-              <View style={styles.row}>
-                <View style={[styles.col, { flex: 1.4 }]}>
-                    <Input
-                      label="Email"
-                      value={email}
-                      onChange={setEmail}
-                      style={styles.field}
-                    />
-                </View>
-                <View style={styles.col}>
-                  <Input
-                    label="Password"
-                    value={password}
-                    onChange={setPassword}
-                    placeholder="••••••••"
-                    secure
-                    style={styles.field}
-                  />
-                </View>
+              <View style={styles.formStack}>
+                <Input
+                  label="Email"
+                  value={email}
+                  onChange={setEmail}
+                  style={styles.field}
+                />
+                <Input
+                  label="Password"
+                  value={password}
+                  onChange={setPassword}
+                  placeholder="••••••••"
+                  secure
+                  style={styles.field}
+                />
               </View>
 
               {mode === 'signup' ? (
                 <>
-                  <View style={styles.row}>
-                    <View style={styles.col}>
-                      <DobInput
-                        value={dob}
-                        onChange={setDob}
-                        style={styles.field}
-                      />
-                    </View>
-                    <View style={styles.col}>
-                      <Text style={[styles.fieldLabel, { color: tokens.textSecondary }]}>Sex</Text>
-                      <View style={styles.segmentWrap}>
-                        <SegmentedControl
-                          options={[
-                            { value: 'male', label: 'Male' },
-                            { value: 'female', label: 'Female' },
-                          ]}
-                          value={sex}
-                          onChange={setSex}
-                        />
-                      </View>
-                    </View>
-                  </View>
+                  <DateOfBirthField
+                    value={dob}
+                    onChange={(value) => {
+                      setDob(value);
+                      setError(null);
+                    }}
+                    hasError={Boolean(error?.toLowerCase().includes('date of birth'))}
+                    style={styles.field}
+                  />
 
                   <Text style={[styles.hint, { color: tokens.textSecondary }]}>
-                    {`${MINIMUM_APP_AGE}+ only. Height and weight are collected next, during onboarding, to set your calorie and macro targets.`}
+                    {`${MINIMUM_APP_AGE}+ only. Height, weight, and sex are collected in onboarding before your calorie and macro targets are calculated.`}
                   </Text>
 
                   <View style={styles.consents}>
@@ -596,85 +720,104 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
                 {submitting ? 'Please wait…' : mode === 'signup' ? 'Sign Up' : 'Sign In'}
               </Button>
 
-              <Pressable
-                onPress={() => setMode(mode === 'signup' ? 'login' : 'signup')}
-                style={styles.toggle}
-              >
-                <Text style={[styles.toggleText, { color: tokens.textSecondary }]}>
-                  {mode === 'signup' ? 'Already have an account? Sign in' : "Don't have an account? Sign up"}
-                </Text>
-              </Pressable>
+              <>
+                <View style={styles.dividerRow}>
+                  <View style={[styles.dividerLine, { backgroundColor: tokens.border }]} />
+                  <Text style={[styles.dividerText, { color: tokens.textSecondary }]}>or</Text>
+                  <View style={[styles.dividerLine, { backgroundColor: tokens.border }]} />
+                </View>
 
-              {Platform.OS !== 'android' || mode !== 'signup' ? (
-                <>
-                  <View style={styles.dividerRow}>
-                    <View style={[styles.dividerLine, { backgroundColor: tokens.border }]} />
-                    <Text style={[styles.dividerText, { color: tokens.textSecondary }]}>or</Text>
-                    <View style={[styles.dividerLine, { backgroundColor: tokens.border }]} />
-                  </View>
+                {appleAvailable && Platform.OS === 'ios' ? (
+                  <AppleAuthentication.AppleAuthenticationButton
+                    buttonType={AppleAuthentication.AppleAuthenticationButtonType.SIGN_IN}
+                    buttonStyle={AppleAuthentication.AppleAuthenticationButtonStyle.WHITE}
+                    cornerRadius={12}
+                    style={styles.appleButton}
+                    onPress={() => void handleSocial('apple')}
+                  />
+                ) : null}
+                {appleAvailable && Platform.OS === 'ios' && socialBusy === 'apple' ? (
+                  <Text style={[styles.hint, { color: tokens.textSecondary, textAlign: 'center' }]}>
+                    Waiting for Apple…
+                  </Text>
+                ) : null}
 
-                  {appleAvailable && Platform.OS === 'ios' ? (
-                    <AppleAuthentication.AppleAuthenticationButton
-                      buttonType={AppleAuthentication.AppleAuthenticationButtonType.SIGN_IN}
-                      buttonStyle={AppleAuthentication.AppleAuthenticationButtonStyle.WHITE}
-                      cornerRadius={12}
-                      style={styles.appleButton}
-                      onPress={() => void handleSocial('apple')}
-                    />
-                  ) : null}
-                  {appleAvailable && Platform.OS === 'ios' && socialBusy === 'apple' ? (
-                    <Text style={[styles.hint, { color: tokens.textSecondary, textAlign: 'center' }]}>
-                      Waiting for Apple…
-                    </Text>
-                  ) : null}
-
+                <Pressable
+                  onPress={() => void handleSocial('google')}
+                  disabled={socialBusy !== null || submitting}
+                  style={[
+                    styles.googleButton,
+                    { opacity: socialBusy !== null || submitting ? 0.6 : 1 },
+                  ]}
+                >
+                  <GoogleLogo size={20} />
+                  <Text style={styles.googleLabel}>
+                    {socialBusy === 'google'
+                      ? 'Please wait…'
+                      : mode === 'signup'
+                        ? 'Sign up with Google'
+                        : 'Continue with Google'}
+                  </Text>
+                </Pressable>
+                {Platform.OS === 'ios' && appleChecked && !appleAvailable ? (
                   <Pressable
-                    onPress={() => void handleSocial('google')}
+                    onPress={() => void handleSocial('apple')}
                     disabled={socialBusy !== null || submitting}
                     style={[
-                      styles.googleButton,
-                      { opacity: socialBusy !== null || submitting ? 0.6 : 1 },
+                      styles.appleFallbackButton,
+                      {
+                        backgroundColor: '#FFFFFF',
+                        borderColor: tokens.border,
+                        opacity: socialBusy !== null || submitting ? 0.6 : 1,
+                      },
                     ]}
                   >
-                    <Text style={styles.googleG}>G</Text>
-                    <Text style={styles.googleLabel}>
-                      {socialBusy === 'google'
+                    <Apple size={18} color="#111113" />
+                    <Text style={[styles.appleFallbackLabel, { color: '#111113' }]}>
+                      {socialBusy === 'apple'
                         ? 'Please wait…'
                         : mode === 'signup'
-                          ? 'Sign up with Google'
-                          : 'Continue with Google'}
+                          ? 'Sign up with Apple'
+                          : 'Continue with Apple'}
                     </Text>
                   </Pressable>
-                  {Platform.OS === 'ios' && appleChecked && !appleAvailable ? (
-                    <Pressable
-                      onPress={() => void handleSocial('apple')}
-                      disabled={socialBusy !== null || submitting}
-                      style={[
-                        styles.appleFallbackButton,
-                        {
-                          backgroundColor: '#FFFFFF',
-                          borderColor: tokens.border,
-                          opacity: socialBusy !== null || submitting ? 0.6 : 1,
-                        },
-                      ]}
-                    >
-                      <Apple size={18} color="#111113" />
-                      <Text style={[styles.appleFallbackLabel, { color: '#111113' }]}>
-                        {socialBusy === 'apple'
-                          ? 'Please wait…'
-                          : mode === 'signup'
-                            ? 'Sign up with Apple'
-                            : 'Continue with Apple'}
-                      </Text>
-                    </Pressable>
-                  ) : null}
-                </>
-              ) : null}
+                ) : null}
+              </>
                 </>
               )}
               </ScrollView>
             </View>
           </KeyboardAvoidingView>
+            </>
+          ) : (
+            <EmailAuthScreen
+              mode={mode}
+              name={name}
+              email={email}
+              password={password}
+              confirmPassword={confirmPassword}
+              dob={dob}
+              consentsAccepted={consentsAccepted}
+              error={error}
+              submitting={submitting}
+              socialBusy={socialBusy}
+              appleAvailable={appleAvailable}
+              appleChecked={appleChecked}
+              onBack={onClose}
+              onModeChange={handleSwitchMode}
+              onNameChange={setName}
+              onEmailChange={setEmail}
+              onPasswordChange={setPassword}
+              onConfirmPasswordChange={setConfirmPassword}
+              onDobChange={setDob}
+              onConsentToggle={() => setConsentsAccepted((accepted) => !accepted)}
+              onClearError={() => setError(null)}
+              onSubmit={() => void handleSubmit()}
+              onSocialPress={(provider) => void handleSocial(provider)}
+              appliedReferralCode={appliedReferralCode}
+              appliedReferralBenefit={appliedReferralBenefit}
+            />
+          )}
         </SafeAreaView>
       </View>
 
@@ -686,6 +829,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
         onConfirm={() => {
           setConsentsAccepted(true);
           setShowMedicalModal(false);
+          if (socialLaunchAfterConsent) {
+            const provider = socialLaunchAfterConsent;
+            setSocialLaunchAfterConsent(null);
+            void handleSocial(provider, true);
+          } else if (directSocialAutoComplete) {
+            setDirectSocialAutoComplete(false);
+            void handlePendingSocialContinue(true);
+          }
         }}
       >
         <View className="flex-row items-center mb-2">
@@ -731,6 +882,9 @@ const styles = StyleSheet.create({
     flex: 1,
     paddingHorizontal: 16,
   },
+  safeFullBleed: {
+    paddingHorizontal: 0,
+  },
   brand: {
     alignItems: 'center',
     paddingTop: 8,
@@ -764,16 +918,23 @@ const styles = StyleSheet.create({
     maxHeight: '100%',
     borderRadius: 24,
     borderWidth: 1,
+    backgroundColor: 'rgba(15,15,18,0.98)',
     paddingHorizontal: 16,
     paddingTop: 14,
     paddingBottom: 12,
     overflow: 'hidden',
   },
   title: {
-    fontSize: 17,
+    fontSize: 28,
+    lineHeight: 34,
     fontWeight: '800',
-    letterSpacing: -0.3,
-    marginBottom: 10,
+    letterSpacing: -0.7,
+    marginBottom: 6,
+  },
+  subtitle: {
+    fontSize: 14,
+    lineHeight: 20,
+    marginBottom: 14,
   },
   errorBanner: {
     paddingHorizontal: 12,
@@ -796,27 +957,33 @@ const styles = StyleSheet.create({
     gap: 10,
     paddingBottom: 4,
   },
-  field: {
-    marginBottom: 0,
-  },
-  fieldLabel: {
-    fontSize: 13,
-    fontWeight: '500',
-    marginBottom: 8,
-  },
-  row: {
-    flexDirection: 'row',
+  formStack: {
     gap: 10,
   },
-  col: {
-    flex: 1,
-    minWidth: 0,
+  modeTabs: {
+    flexDirection: 'row',
+    marginBottom: 6,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255,255,255,0.12)',
   },
-  // SegmentedControl has no fixed height; centring it keeps the Sex control's
-  // baseline aligned with the Date of Birth field beside it.
-  segmentWrap: {
-    height: 48,
+  modeTab: {
+    flex: 1,
+    minHeight: 42,
+    alignItems: 'center',
     justifyContent: 'center',
+    gap: 8,
+  },
+  modeTabText: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  modeIndicator: {
+    width: '100%',
+    height: 2,
+    backgroundColor: 'transparent',
+  },
+  field: {
+    marginBottom: 0,
   },
   hint: {
     fontSize: 11,
@@ -885,18 +1052,15 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 10,
     height: 48,
-    borderRadius: 12,
+    borderRadius: 8,
+    borderColor: '#747775',
+    borderWidth: 1,
     backgroundColor: '#FFFFFF',
   },
   whiteFormButton: {
     marginTop: -8,
     backgroundColor: '#FFFFFF',
     borderColor: '#D4D4D8',
-  },
-  googleG: {
-    fontSize: 18,
-    fontWeight: '900',
-    color: '#00b4d8',
   },
   googleLabel: {
     fontSize: 15,

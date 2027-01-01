@@ -328,7 +328,6 @@ function startServer() {
             ...history,
             { role: 'user', parts: [{ text: lastUserTurn.content }] },
           ],
-          systemInstruction,
         },
       });
       inputTokenCount = tokenCount.totalTokens;

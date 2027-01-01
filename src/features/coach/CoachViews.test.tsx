@@ -322,18 +322,15 @@ describe('AI chat membership gate', () => {
     };
   }
 
-  /** Type into the composer and tap send (walk up from the send icon). */
+  /** Type into the composer and press send. */
   async function sendMessage(tree: ReturnType<typeof create>, text: string) {
     const input = tree.root.findByType(TextInput);
     act(() => {
       input.props.onChangeText(text);
     });
-    const sendIcon = tree.root.findByProps({ accessibilityLabel: 'Send message' });
-    let node: any = sendIcon.parent;
-    while (node && typeof node.props?.onPress !== 'function') node = node.parent;
-    expect(node).toBeTruthy();
+    const sendButton = tree.root.findByProps({ accessibilityLabel: 'Send message' });
     await act(async () => {
-      await node.props.onPress();
+      await sendButton.props.onPress();
     });
   }
 
@@ -376,14 +373,70 @@ describe('AI chat membership gate', () => {
     act(() => tree.unmount());
   });
 
+  it('colors the membership action with the active chat accent', async () => {
+    localDb.setUser(makeUser(false));
+    const tree = mount(<AiChatScreen onBack={() => {}} />);
+    const input = tree.root.findByType(TextInput);
+    act(() => input.props.onChangeText('best chest workout?'));
+    const sendButton = tree.root.findByProps({ accessibilityLabel: 'Send message' });
+    await act(async () => {
+      await sendButton.props.onPress();
+    });
+
+    const membershipButton = tree.root.findByProps({ accessibilityLabel: 'Get Membership' });
+    expect(membershipButton.props.style.backgroundColor).toBe('#FF8D5E');
+    expect(membershipButton.findByType(Text).props.style.color).toBe('#180A06');
+    act(() => tree.unmount());
+  });
+
+  it('uses the recovery accent for recovery conversations instead of defaulting green', async () => {
+    localDb.setUser(makeUser(false));
+    const tree = mount(<AiChatScreen onBack={() => {}} />);
+    const input = tree.root.findByType(TextInput);
+    act(() => input.props.onChangeText('How can I improve recovery?'));
+    const sendButton = tree.root.findByProps({ accessibilityLabel: 'Send message' });
+    await act(async () => {
+      await sendButton.props.onPress();
+    });
+
+    const membershipButton = tree.root.findByProps({ accessibilityLabel: 'Get Membership' });
+    expect(membershipButton.props.style.backgroundColor).toBe('#8EC5FF');
+    expect(membershipButton.findByType(Text).props.style.color).toBe('#07111E');
+    act(() => tree.unmount());
+  });
+
+  it('uses the diet accent for calorie conversations', async () => {
+    localDb.setUser(makeUser(false));
+    const tree = mount(<AiChatScreen onBack={() => {}} />);
+    await sendMessage(tree, 'How should I adjust my calories?');
+
+    const membershipButton = tree.root.findByProps({ accessibilityLabel: 'Get Membership' });
+    expect(membershipButton.props.style.backgroundColor).toBe('#A7E86E');
+    act(() => tree.unmount());
+  });
+
+  it('randomizes the accent for each newly opened chat', async () => {
+    jest.spyOn(Math, 'random').mockReturnValue(0.8);
+    localDb.setUser(makeUser(false));
+    const first = mount(<AiChatScreen onBack={() => {}} />);
+    await sendMessage(first, 'best chest workout?');
+    act(() => first.unmount());
+
+    const second = mount(<AiChatScreen onBack={() => {}} />);
+    await act(async () => {});
+    await sendMessage(second, 'I need advice');
+    const membershipButton = second.root.findByProps({ accessibilityLabel: 'Get Membership' });
+    expect(membershipButton.props.style.backgroundColor).toBe('#FFD479');
+    act(() => second.unmount());
+  });
+
   it('prefills the AI composer with the exercise-specific plateau prompt', () => {
     localDb.setUser(makeUser(false));
     const prompt = 'I hit a plateau on Bench Press. Help me out.';
     const tree = mount(<AiChatScreen onBack={() => {}} initialPrompt={prompt} />);
-
     const composer = tree.root
       .findAllByType(TextInput)
-      .find((input) => input.props.placeholder === 'Ask anything...');
+      .find((input) => input.props.placeholder === 'Ask REPLOOP AI…');
     expect(composer?.props.value).toBe(prompt);
     act(() => tree.unmount());
   });
@@ -651,20 +704,22 @@ describe('AI chat membership gate', () => {
     act(() => tree.unmount());
   });
 
-  it('keeps the first exchange after close and reopen', async () => {
+  it('opens a fresh chat after reopen while preserving the previous conversation', async () => {
     localDb.setUser(makeUser(false));
     const first = mount(<AiChatScreen onBack={() => {}} />);
     await sendMessage(first, 'best chest workout?');
     expect(JSON.stringify(first.toJSON())).toContain(AI_MEMBERSHIP_PROMPT);
     act(() => first.unmount());
 
-    // Remount (reopen / refresh): history, including the first user message
-    // and the paywall reply, must still be there — not just the greeting.
+    // Reopening starts a blank thread, but the previous exchange remains saved.
     const second = mount(<AiChatScreen onBack={() => {}} />);
     await act(async () => {});
     const text = JSON.stringify(second.toJSON());
-    expect(text).toContain('best chest workout?');
-    expect(text).toContain(AI_MEMBERSHIP_PROMPT);
+    expect(text).toContain('Hello! I am your REPLOOP AI Coach');
+    expect(text).not.toContain('best chest workout?');
+    expect(text).not.toContain(AI_MEMBERSHIP_PROMPT);
+    act(() => second.root.findByProps({ accessibilityLabel: 'Chat history' }).props.onPress());
+    expect(JSON.stringify(second.toJSON())).toContain('best chest workout?');
     act(() => second.unmount());
   });
 
@@ -711,13 +766,14 @@ describe('AI chat membership gate', () => {
     await sendMessage(tree, 'First conversation topic');
     expect(JSON.stringify(tree.toJSON())).toContain('First conversation topic');
 
-    act(() => tree.root.findByProps({ accessibilityLabel: 'New chat' }).props.onPress());
+    act(() => tree.root.findByProps({ accessibilityLabel: 'Chat history' }).props.onPress());
+    act(() => tree.root.findByProps({ accessibilityLabel: 'Start new chat' }).props.onPress());
     expect(JSON.stringify(tree.toJSON())).toContain('Hello! I am your REPLOOP AI Coach');
     expect(JSON.stringify(tree.toJSON())).not.toContain('First conversation topic');
 
     act(() => tree.root.findByProps({ accessibilityLabel: 'Chat history' }).props.onPress());
     const firstChat = tree.root.findByProps({
-      accessibilityLabel: 'Open chat: First conversation topic',
+      accessibilityLabel: 'Open conversation First conversation topic',
     });
     await act(async () => {
       await firstChat.props.onPress();
@@ -781,26 +837,25 @@ describe('AI chat membership gate', () => {
     act(() => tree.unmount());
   });
 
-  it('keeps the composer above the keyboard and multiline', () => {
+  it('keeps the reference-style single-line composer above the keyboard', () => {
     const tree = mount(<AiChatScreen onBack={() => {}} />);
-    expect(tree.root.findByType(TextInput).props.multiline).toBe(true);
-    // Splash brand kept on the send tile.
-    const sendIcon = tree.root.findByProps({ accessibilityLabel: 'Send message' });
-    expect(JSON.stringify(sendIcon.props.source)).toContain('splash.png');
+    expect(tree.root.findByType(TextInput).props.multiline).not.toBe(true);
+    expect(tree.root.findByType(TextInput).props.accessibilityLabel).toBe('Message REPLOOP AI');
+    expect(tree.root.findByProps({ accessibilityLabel: 'Send message' })).toBeTruthy();
     act(() => tree.unmount());
   });
 
-  it('shows chat actions in the top navbar without the assistant tagline', () => {
+  it('matches the reference chat header and opens history as a drawer', () => {
     const tree = mount(<AiChatScreen onBack={() => {}} />);
     const header = tree.root.findByProps({ testID: 'ai-chat-header' });
     const historyButton = tree.root.findByProps({ testID: 'ai-chat-header-history' });
-    const newChatButton = tree.root.findByProps({ testID: 'ai-chat-header-new' });
 
-    expect(header.props.style.paddingTop).toBe(METRICS.insets.top + 4);
-    expect(header.findAll((node) => node === historyButton || node === newChatButton)).toHaveLength(2);
+    expect(header.props.style.paddingTop).toBe(METRICS.insets.top + 12);
+    expect(header.findAll((node) => node === historyButton)).toHaveLength(1);
     expect(JSON.stringify(tree.toJSON())).not.toContain('Your personal training assistant');
     expect(historyButton.props.accessibilityLabel).toBe('Chat history');
-    expect(newChatButton.props.accessibilityLabel).toBe('New chat');
+    act(() => historyButton.props.onPress());
+    expect(tree.root.findByProps({ accessibilityLabel: 'Start new chat' })).toBeTruthy();
     act(() => tree.unmount());
   });
 

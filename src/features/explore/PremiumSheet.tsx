@@ -24,16 +24,28 @@ interface PremiumSheetProps {
   isOpen: boolean;
   onClose: () => void;
   source: string;
+  initialPromoCode?: string | null;
+  onPromoCodeChange?: (code: string | null) => void;
 }
 
-export const PremiumSheet: React.FC<PremiumSheetProps> = ({ isOpen, onClose, source }) => {
+export const PremiumSheet: React.FC<PremiumSheetProps> = ({
+  isOpen,
+  onClose,
+  source,
+  initialPromoCode = null,
+  onPromoCodeChange,
+}) => {
   const { resolvedMode } = useTheme();
   const [billingCycle, setBillingCycle] = useState<BillingCycle>('annual');
   const [currency] = useState<CurrencyCode>(() => detectDefaultCurrency());
-  const [appliedPromoCode, setAppliedPromoCode] = useState<string | null>(null);
+  const [appliedPromoCode, setAppliedPromoCode] = useState<string | null>(initialPromoCode);
   const [purchaseBusy, setPurchaseBusy] = useState(false);
   const [restoreBusy, setRestoreBusy] = useState(false);
   const status = premiumStatus(localDb.getUser());
+
+  useEffect(() => {
+    if (isOpen) setAppliedPromoCode(initialPromoCode);
+  }, [isOpen, initialPromoCode]);
 
   useEffect(() => {
     if (isOpen) captureAnalyticsEvent('paywall_viewed', { source });
@@ -128,6 +140,11 @@ export const PremiumSheet: React.FC<PremiumSheetProps> = ({ isOpen, onClose, sou
     }
   };
 
+  const handlePromoCodeChange = (code: string | null) => {
+    setAppliedPromoCode(code);
+    onPromoCodeChange?.(code);
+  };
+
   return (
     <Modal
       visible={isOpen}
@@ -143,8 +160,8 @@ export const PremiumSheet: React.FC<PremiumSheetProps> = ({ isOpen, onClose, sou
         isSubscribed={status.state === 'active'}
         canUpgradePlan={status.state === 'active'}
         onToggleBillingCycle={setBillingCycle}
-        onApplyPromoCode={setAppliedPromoCode}
-        onRemovePromoCode={() => setAppliedPromoCode(null)}
+        onApplyPromoCode={(code) => handlePromoCodeChange(code)}
+        onRemovePromoCode={() => handlePromoCodeChange(null)}
         onDismiss={onClose}
         onActivateSubscription={handleActivateSubscription}
         onRestorePurchases={handleRestorePurchases}

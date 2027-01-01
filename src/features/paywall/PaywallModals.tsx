@@ -94,8 +94,10 @@ export const PaywallModals: React.FC<PaywallModalsProps> = ({
               <Text style={styles.kicker}>REPLOOP PRO</Text>
               <Text style={[styles.title, { color: palette.modalTitle }]}>
                 {activeModal === 'trial' &&
-                  (pricing.hasFreeTrial ? 'Confirm your 7-day free trial' : 'Confirm subscription')}
-                {activeModal === 'promo' && 'Enter a promo code'}
+                  (pricing.hasFreeTrial
+                    ? `Confirm your ${pricing.trialDays}-day free trial`
+                    : 'Confirm subscription')}
+                {activeModal === 'promo' && 'Have a referral code?'}
                 {activeModal === 'restore' && 'Restore Purchases'}
                 {activeModal === 'terms' && 'Terms of Use & Privacy'}
               </Text>
@@ -127,8 +129,8 @@ export const PaywallModals: React.FC<PaywallModalsProps> = ({
                 <Text style={[styles.summarySub, { color: palette.modalBody }]}>
                   {pricing.hasFreeTrial
                     ? billingCycle === 'annual'
-                      ? `7 days free, then ${pricing.formattedAnnualPrice}/year (Save ${pricing.savingsPercent}%)`
-                      : `7 days free, then ${pricing.formattedMonthlyPrice} billed monthly`
+                      ? `${pricing.trialDays} days free, then ${pricing.formattedAnnualPrice}/year (Save ${pricing.savingsPercent}%)`
+                      : `${pricing.trialDays} days free, then ${pricing.formattedMonthlyPrice} billed monthly`
                     : `Due today: ${pricing.formattedPrice} · No free trial without a promo code`}
                 </Text>
               </View>
@@ -158,7 +160,7 @@ export const PaywallModals: React.FC<PaywallModalsProps> = ({
               >
                 <Text style={styles.primaryButtonText}>
                   {pricing.hasFreeTrial
-                    ? 'Confirm 7-day free trial'
+                    ? `Confirm ${pricing.trialDays}-day free trial`
                     : `Confirm · ${pricing.formattedPrice}${pricing.unitLabel}`}
                 </Text>
               </Pressable>
@@ -181,7 +183,7 @@ export const PaywallModals: React.FC<PaywallModalsProps> = ({
                       { color: isDark ? '#48cae4' : '#0077b6' },
                     ]}
                   >
-                    Have a promo code? Unlock 7-day trial
+                    Have a referral code? Unlock 7-day trial
                   </Text>
                 </Pressable>
               )}
@@ -191,14 +193,14 @@ export const PaywallModals: React.FC<PaywallModalsProps> = ({
           {activeModal === 'promo' && (
             <View style={styles.sectionGap}>
               <Text style={[styles.bodyText, { color: palette.modalBody }]}>
-                A valid promo code is required to unlock the 7-day free trial. Without a promo code,
+                A valid referral code is required to unlock the 7-day free trial. Without a code,
                 billing starts immediately.
               </Text>
 
               {appliedPromoCode && (
                 <View style={styles.appliedBanner}>
                   <Text style={styles.appliedBannerText}>
-                    7-day free trial applied
+                    {pricing.trialDays}-day free trial applied · {appliedPromoCode}
                   </Text>
                   <Pressable
                     onPress={() => {
@@ -215,7 +217,7 @@ export const PaywallModals: React.FC<PaywallModalsProps> = ({
               )}
 
               <View>
-                <Text style={[styles.inputLabel, { color: palette.modalTitle }]}>Promo code</Text>
+                <Text style={[styles.inputLabel, { color: palette.modalTitle }]}>Referral code</Text>
                 <TextInput
                   value={promoInput}
                   onChangeText={(text) => {
@@ -226,6 +228,10 @@ export const PaywallModals: React.FC<PaywallModalsProps> = ({
                   placeholderTextColor={palette.modalMuted}
                   autoCapitalize="characters"
                   autoCorrect={false}
+                  autoComplete="off"
+                  maxLength={18}
+                  accessibilityLabel="Referral code"
+                  onSubmitEditing={handlePromoSubmit}
                   style={[
                     styles.input,
                     styles.promoInput,
@@ -252,7 +258,7 @@ export const PaywallModals: React.FC<PaywallModalsProps> = ({
                 accessibilityRole="button"
                 style={({ pressed }) => [styles.primaryButton, pressed && styles.pressed]}
               >
-                <Text style={styles.primaryButtonText}>Apply promo code</Text>
+                <Text style={styles.primaryButtonText}>Apply referral code</Text>
               </Pressable>
             </View>
           )}
@@ -285,7 +291,7 @@ export const PaywallModals: React.FC<PaywallModalsProps> = ({
                 <Text style={[styles.boldText, { color: palette.modalTitle }]}>
                   Free Trial &amp; Promo Codes:{' '}
                 </Text>
-                A 7-day free trial requires a valid promo code. Without a promo code, billing
+                A 7-day free trial requires a valid referral code. Without a code, billing
                 begins immediately at{' '}
                 <Text style={[styles.boldText, { color: palette.modalTitle }]}>
                   {billingCycle === 'annual'

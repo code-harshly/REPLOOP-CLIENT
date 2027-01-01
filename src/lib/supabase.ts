@@ -56,6 +56,7 @@ export function getSupabase(): SupabaseClient | null {
     auth: {
       persistSession: false, // we persist via SecureStore in authService
       autoRefreshToken: false,
+      flowType: 'pkce',
     },
   });
   return cached;

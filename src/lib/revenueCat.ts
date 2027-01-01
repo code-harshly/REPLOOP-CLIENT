@@ -8,7 +8,7 @@ import Purchases, {
 import type { PremiumPlanId } from './premium';
 
 const entitlementId =
-  (process.env.EXPO_PUBLIC_REVENUECAT_ENTITLEMENT_ID ?? 'pro').trim() || 'pro';
+  (process.env.EXPO_PUBLIC_REVENUECAT_ENTITLEMENT_ID ?? 'reploop_pro').trim() || 'reploop_pro';
 const offeringId =
   (process.env.EXPO_PUBLIC_REVENUECAT_OFFERING_ID ?? '').trim();
 
@@ -78,12 +78,14 @@ export function statusFromCustomerInfo(customerInfo: CustomerInfo): RevenueCatSt
   }
 
   const product = (entitlement.productIdentifier ?? '').toLowerCase();
-  const planId: PremiumPlanId | null =
+  const planId: PremiumPlanId =
     product.includes('year') || product.includes('annual')
       ? 'yearly'
       : product.includes('month')
         ? 'monthly'
-        : null;
+        : entitlement.expirationDate == null
+          ? 'lifetime'
+          : 'promotional';
 
   return {
     isActive: true,

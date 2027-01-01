@@ -59,6 +59,25 @@ describe('isPremiumUser', () => {
     ).toBe(false);
     expect(isPremiumUser(user({ premiumPlan: 'monthly' }), now)).toBe(false);
   });
+
+  it('keeps lifetime premium active without an expiry date', () => {
+    expect(isPremiumUser(user({ premiumPlan: 'lifetime', premiumExpiresAt: null }))).toBe(true);
+  });
+
+  it('honours the expiry of a dated promotional Pro grant', () => {
+    const now = new Date('2027-01-01T00:00:00.000Z');
+    const grantedUser = user({
+      premiumPlan: 'promotional',
+      premiumExpiresAt: '2126-01-01T00:00:00.000Z',
+    });
+
+    expect(isPremiumUser(grantedUser, now)).toBe(true);
+    expect(premiumStatus(grantedUser, now)).toMatchObject({
+      state: 'active',
+      planId: 'promotional',
+      planLabel: 'Pro',
+    });
+  });
 });
 
 describe('countBillableTemplates', () => {
@@ -135,9 +154,10 @@ describe('PREMIUM_PLANS', () => {
     expect(prices).toMatchObject({ monthly: '₹200', yearly: '₹2,000' });
   });
 
-  it('keeps PremiumPlanId in step with the plans', () => {
-    const ids: PremiumPlanId[] = ['monthly', 'yearly'];
-    expect(PREMIUM_PLANS.map((p) => p.id).sort()).toEqual([...ids].sort());
+  it('keeps lifetime access separate from recurring subscription plans', () => {
+    const lifetimePlan: PremiumPlanId = 'lifetime';
+    expect(lifetimePlan).toBe('lifetime');
+    expect(PREMIUM_PLANS.map((p) => p.id)).toEqual(['monthly', 'yearly']);
   });
 });
 
@@ -160,6 +180,16 @@ describe('premiumStatus', () => {
     expect(s.planLabel).toBe('Monthly');
     expect(s.daysLeft).toBe(24);
     expect(s.expiresAt).toBe('2026-10-23T12:00:00.000Z');
+  });
+
+  it('reads lifetime access as active without an expiry date', () => {
+    expect(premiumStatus(user({ premiumPlan: 'lifetime', premiumExpiresAt: null }), now)).toEqual({
+      state: 'active',
+      planId: 'lifetime',
+      planLabel: 'Lifetime',
+      daysLeft: null,
+      expiresAt: null,
+    });
   });
 
   it('reads past expiry as expired, keeping the old plan label', () => {

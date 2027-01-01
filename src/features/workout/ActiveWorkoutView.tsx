@@ -112,12 +112,9 @@ const SetCompletionControl: React.FC<{
   );
 };
 
-/**
- * Primary action blue for workout CTAs (Finish, Add Set, rest timer).
- * Blue-600 with white text stays legible in both themes; rows stay neutral.
- */
-const ACTION_BLUE = '#2563EB';
-const ON_ACTION_BLUE = '#FFFFFF';
+/** REPLOOP ocean blue for workout actions, with a high-contrast foreground. */
+const ACTION_BLUE = '#00B4D8';
+const ON_ACTION_BLUE = '#000000';
 
 export const ActiveWorkoutView: React.FC<ActiveWorkoutViewProps> = ({
   session,

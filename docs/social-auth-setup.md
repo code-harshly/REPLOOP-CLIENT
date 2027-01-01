@@ -36,8 +36,8 @@ Supabase Dashboard → Authentication → Providers:
    - Google Cloud Console → APIs & Services → Credentials → **OAuth client ID**
      (Web application) → paste Client ID + Client Secret into Supabase.
    - No extra native SDK is used: the app opens Google in the system browser
-     and Supabase exchanges the PKCE code, so only the Web client is needed
-     for auth to work.
+     and exchanges the PKCE code. The app configures Supabase Auth for PKCE;
+     only the Web client is needed for auth to work.
 3. Authentication → URL Configuration → **Redirect URLs**: add
    - `reploop://auth/callback` (CLIENTS prod/dev-client)
    - `reploop-coach://auth/callback` (COACH prod/dev-client)
@@ -63,8 +63,9 @@ Supabase Dashboard → Authentication → Providers:
 
 1. `npx expo start`, open a **development build** (recommended — native Apple
    sheet is unreliable in Expo Go on simulators; use a physical iPhone).
-2. Signup tab → fill name/DOB/consents → **Sign up with Google** → account is
-   created, onboarding opens.
+2. Welcome screen → **Continue with Google** → returning users sign in directly.
+   First-time Google accounts accept the consent prompt, then continue to
+   onboarding; optional profile details can be completed later in Settings.
 3. Login tab → **Continue with Google** on a second install → straight to the
    dashboard (cloud profile pulled first, same ordering as email login).
 4. Login tab with a Google account that has never signed in → "Almost done"
@@ -73,6 +74,10 @@ Supabase Dashboard → Authentication → Providers:
 
 ## 5. Files changed
 
+- `app/index.tsx` and `src/features/welcome/ReploopOnboarding.tsx` — welcome
+  screen starts Google signup directly; new social users continue to onboarding.
+- `src/components/ui/GoogleLogo.tsx` — shared multicolor Google mark used by
+  both welcome and auth buttons.
 - `src/features/auth/authService.ts` — `signInWithApple()`,
   `signInWithGoogle()`, `isAppleAuthAvailable()`, `getSocialRedirectUrl()`.
   Native modules are lazy-required so Jest/service imports never load them.

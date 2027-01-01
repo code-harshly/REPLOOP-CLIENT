@@ -8,6 +8,7 @@ import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import {
   addRevenueCatCustomerInfoListener,
+  getRevenueCatStatus,
   initializeRevenueCat,
 } from '../src/lib/revenueCat';
 import { getAnalyticsClient, initializeAnalytics } from '../src/lib/analytics';
@@ -69,25 +70,41 @@ export default function RootLayout() {
           await (localDb as any).init();
         }
         let revenueCatUserId = localDb.getUser()?.id ?? null;
-        await initializeRevenueCat(revenueCatUserId);
+        const syncCustomerInfoToLocalUser = async () => {
+          const status = await getRevenueCatStatus();
+          const user = localDb.getUser();
+          if (!status || !user) return;
+          localDb.setUser({
+            ...user,
+            premiumPlan: status.isActive ? status.planId : null,
+            premiumExpiresAt: status.isActive ? status.expiresAt : null,
+            updatedAt: new Date().toISOString(),
+          });
+        };
+        const revenueCatReady = await initializeRevenueCat(revenueCatUserId);
         removeLocalDbListener = localDb.subscribe(() => {
           const nextUserId = localDb.getUser()?.id ?? null;
           if (nextUserId === revenueCatUserId) return;
           revenueCatUserId = nextUserId;
-          void initializeRevenueCat(nextUserId).catch((error: unknown) => {
-            console.warn('[RevenueCat] Could not update customer identity.', error);
-          });
+          void initializeRevenueCat(nextUserId)
+            .then(async (initialized) => {
+              if (initialized) await syncCustomerInfoToLocalUser();
+            })
+            .catch((error: unknown) => {
+              console.warn('[RevenueCat] Could not update customer identity or entitlement.', error);
+            });
         });
         removeRevenueCatListener = addRevenueCatCustomerInfoListener((status) => {
           const user = localDb.getUser();
           if (!user) return;
           localDb.setUser({
             ...user,
-            premiumPlan: status.planId,
-            premiumExpiresAt: status.expiresAt,
+            premiumPlan: status.isActive ? status.planId : null,
+            premiumExpiresAt: status.isActive ? status.expiresAt : null,
             updatedAt: new Date().toISOString(),
           });
         });
+        if (revenueCatReady) await syncCustomerInfoToLocalUser();
       } catch (e) {
         console.warn(e);
       } finally {

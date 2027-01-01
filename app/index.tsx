@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useRef, startTransition } from 'react';
 import { View, StyleSheet, Text, BackHandler, AppState } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import { Apple, Compass } from 'lucide-react-native';
+import { Compass } from 'lucide-react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../src/theme/tokens';
 import { FloatingNav, TabId } from '../src/components/nav/FloatingNav';
@@ -12,7 +12,6 @@ import { DietScreen } from '../src/features/diet/DietScreen';
 import { AddFoodScreen } from '../src/features/diet/AddFoodScreen';
 import { CoachScreen, AiChatScreen } from '../src/features/coach/CoachViews';
 import { AiOnboardingFlow } from '../src/features/coach/aiOnboarding/AiOnboardingFlow';
-import { claimAiOnboarding } from '../src/features/coach/aiOnboarding/aiOnboardingStorage';
 import { PremiumSheet } from '../src/features/explore/PremiumSheet';
 import { SettingsScreen } from '../src/features/settings/SettingsScreen';
 import { MyCoachScreen } from '../src/features/mycoach/MyCoachScreen';
@@ -22,13 +21,13 @@ import { LeaderboardScreen } from '../src/features/leaderboard/LeaderboardScreen
 import { ExploreScreen } from '../src/features/explore/ExploreScreen';
 import { ProfileScreen } from '../src/features/profile/ProfileScreen';
 import { AuthModal } from '../src/features/auth/AuthModal';
-import { ReploopOnboarding } from '../src/features/welcome/ReploopOnboarding';
+import { OnboardingSequence } from '../src/features/newExperience/components/OnboardingSequence';
+import { ReferralCodeModal } from '../src/features/paywall/ReferralCodeModal';
+import { validatePromoCode } from '../src/features/paywall/pricing';
+import type { OnboardingAnswers } from '../src/features/newExperience/utils/rhythm';
+import { submitWelcomeOnboarding } from '../src/features/newExperience/onboardingPersistence';
 import { shouldShowOnboarding } from '../src/features/onboarding/onboardingService';
-import { OnboardingDemo } from '../src/features/onboardingDemo/OnboardingDemo';
-import {
-  getInitialOnboardingProfile,
-  submitNewOnboarding,
-} from '../src/features/onboardingDemo/onboardingPersistence';
+import { DEFAULT_ANSWERS } from '../src/features/newExperience/utils/rhythm';
 import { getStoredSession, signOut } from '../src/features/auth/authService';
 import { fetchHasUnreadCoachMessages, subscribeMyMessages } from '../src/features/mycoach/myCoachService';
 import { localDb } from '../src/db/localDb';
@@ -57,6 +56,18 @@ export default function MainApp() {
   const [coachChatCtx, setCoachChatCtx] = useState<{ coachId: string; coachName: string } | null>(null);
   const isCoachChatOpen = coachChatCtx !== null;
   const [isAuthOpen, setIsAuthOpen] = useState(false);
+  const [startGoogleLogin, setStartGoogleLogin] = useState(false);
+  const [startGoogleSignup, setStartGoogleSignup] = useState(false);
+  const [authInitialMode, setAuthInitialMode] = useState<'login' | 'signup'>('signup');
+  const [onboardingStep, setOnboardingStep] = useState(0);
+  const [onboardingAnswers, setOnboardingAnswers] = useState<OnboardingAnswers>(DEFAULT_ANSWERS);
+  const [pendingOnboardingAnswers, setPendingOnboardingAnswers] = useState<OnboardingAnswers | null>(null);
+  const [onboardingInitialView, setOnboardingInitialView] = useState<'welcome' | 'unlocked'>('welcome');
+  const [isSavingOnboarding, setIsSavingOnboarding] = useState(false);
+  const [onboardingSaveError, setOnboardingSaveError] = useState<string | null>(null);
+  const [referralModalVisible, setReferralModalVisible] = useState(false);
+  const [appliedReferralCode, setAppliedReferralCode] = useState<string | null>(null);
+  const [appliedReferralBenefit, setAppliedReferralBenefit] = useState<string | null>(null);
   const [isAiChatOpen, setIsAiChatOpen] = useState(false);
   const [aiChatInitialPrompt, setAiChatInitialPrompt] = useState<string | null>(null);
   const [isAiOnboardingOpen, setIsAiOnboardingOpen] = useState(false);
@@ -73,6 +84,18 @@ export default function MainApp() {
   const [isTemplateEditorOpen, setIsTemplateEditorOpen] = useState(false);
   const [isWorkoutCompletionOpen, setIsWorkoutCompletionOpen] = useState(false);
   const [showExitConfirm, setShowExitConfirm] = useState(false);
+
+  const updateAppliedReferralCode = (code: string | null) => {
+    setAppliedReferralCode(code);
+    if (!code) {
+      setAppliedReferralBenefit(null);
+      return;
+    }
+    const result = validatePromoCode(code);
+    setAppliedReferralBenefit(
+      result.valid ? `${result.trialDays}-day free trial unlocked` : null,
+    );
+  };
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', (nextState) => {
@@ -142,26 +165,24 @@ export default function MainApp() {
     });
   }, []);
 
-  const aiOnboardingOpenRef = useRef(false);
-  const handleOpenAiSheet = useCallback(async () => {
-    if (aiOnboardingOpenRef.current) return;
-    aiOnboardingOpenRef.current = true;
-    try {
-      const userId = localDb.getUser()?.id;
-      if (!userId || await claimAiOnboarding(userId)) {
-        setIsAiOnboardingOpen(true);
-      } else {
-        setIsAiChatOpen(true);
-      }
-    } finally {
-      aiOnboardingOpenRef.current = false;
+  const openAiEntry = useCallback((prompt: string | null = null) => {
+    setAiChatInitialPrompt(prompt);
+    if (isPremiumUser(localDb.getUser())) {
+      setIsAiOnboardingOpen(false);
+      setIsAiChatOpen(true);
+    } else {
+      setIsAiChatOpen(false);
+      setIsAiOnboardingOpen(true);
     }
   }, []);
 
+  const handleOpenAiSheet = useCallback(() => {
+    openAiEntry();
+  }, [openAiEntry]);
+
   const handleOpenAiChatWithPrompt = useCallback((prompt: string) => {
-    setAiChatInitialPrompt(prompt);
-    setIsAiChatOpen(true);
-  }, []);
+    openAiEntry(prompt);
+  }, [openAiEntry]);
 
   const handleAiOnboardingUnlock = useCallback(() => {
     setIsAiOnboardingOpen(false);
@@ -279,10 +300,83 @@ export default function MainApp() {
   };
 
   const handleAuthSuccess = async (u: User) => {
-    setUser(u);
+    const answersToSave = pendingOnboardingAnswers;
+    const authenticatedUser = answersToSave?.sex
+      ? { ...u, sex: answersToSave.sex, sexSet: true }
+      : u;
+    if (authenticatedUser !== u) localDb.setUser(authenticatedUser);
+    setUser(authenticatedUser);
     setIsAuthOpen(false);
+    setStartGoogleLogin(false);
+    setStartGoogleSignup(false);
+    setPendingOnboardingAnswers(null);
     // Newly signed-up users complete onboarding once before reaching Home.
-    if (await shouldShowOnboarding(u.id)) setIsOnboardingOpen(true);
+    if (!(await shouldShowOnboarding(u.id))) return;
+
+    if (answersToSave?.sex) {
+      setOnboardingAnswers(answersToSave);
+      setOnboardingStep(3);
+      setOnboardingInitialView('unlocked');
+      setOnboardingSaveError(null);
+      setIsOnboardingOpen(true);
+      setIsSavingOnboarding(true);
+      try {
+        setUser(await submitWelcomeOnboarding(answersToSave));
+        setIsOnboardingOpen(false);
+      } catch (error) {
+        setOnboardingSaveError(
+          error instanceof Error ? error.message : 'Your plan could not be saved. Please try again.',
+        );
+      } finally {
+        setIsSavingOnboarding(false);
+      }
+      return;
+    }
+
+    setOnboardingAnswers(DEFAULT_ANSWERS);
+    setOnboardingStep(0);
+    setOnboardingInitialView('welcome');
+    setOnboardingSaveError(null);
+    setIsOnboardingOpen(true);
+  };
+
+  const openGoogleAuth = (answers: OnboardingAnswers, mode: 'signin' | 'signup') => {
+    setPendingOnboardingAnswers(mode === 'signup' ? answers : null);
+    setAuthInitialMode(mode === 'signup' ? 'signup' : 'login');
+    setStartGoogleLogin(mode === 'signin');
+    setStartGoogleSignup(mode === 'signup');
+    setIsAuthOpen(true);
+  };
+
+  const openEmailAuth = (mode: 'signin' | 'signup', answers: OnboardingAnswers) => {
+    setPendingOnboardingAnswers(mode === 'signup' ? answers : null);
+    setAuthInitialMode(mode === 'signup' ? 'signup' : 'login');
+    setStartGoogleLogin(false);
+    setStartGoogleSignup(false);
+    setIsAuthOpen(true);
+  };
+
+  const closeAuth = () => {
+    setStartGoogleLogin(false);
+    setStartGoogleSignup(false);
+    setPendingOnboardingAnswers(null);
+    setIsAuthOpen(false);
+  };
+
+  const handleSaveOnboarding = async (answers: OnboardingAnswers) => {
+    if (isSavingOnboarding) return;
+    setIsSavingOnboarding(true);
+    setOnboardingSaveError(null);
+    try {
+      setUser(await submitWelcomeOnboarding(answers));
+      setIsOnboardingOpen(false);
+    } catch (error) {
+      setOnboardingSaveError(
+        error instanceof Error ? error.message : 'Your plan could not be saved. Please try again.',
+      );
+    } finally {
+      setIsSavingOnboarding(false);
+    }
   };
 
   const isOverlayOpen = isSettingsOpen || isMuscleAnalysisOpen || isLeaderboardOpen || isAiChatOpen || isAiOnboardingOpen || isAiPaywallOpen || isExploreOpen || isProfileOpen || isAddFoodOpen || isMyCoachOpen || isCoachChatOpen || isOnboardingOpen;
@@ -343,19 +437,33 @@ export default function MainApp() {
   if (!user) {
     return (
       <GestureHandlerRootView style={{ flex: 1, backgroundColor: '#000000' }}>
-        <ReploopOnboarding
-          logoSource={require('../assets/splash.png')}
-          theme="dark"
-          googleIcon={<Text style={{ color: '#00b4d8', fontSize: 18, fontWeight: '800' }}>G</Text>}
-          appleIcon={<Apple size={18} color="#111113" />}
-          onContinueWithGoogle={() => setIsAuthOpen(true)}
-          onContinueWithApple={() => setIsAuthOpen(true)}
-          onContinueWithEmail={() => setIsAuthOpen(true)}
+        <OnboardingSequence
+          stepIndex={onboardingStep}
+          initialView="welcome"
+          onChangeStep={setOnboardingStep}
+          appliedReferralCode={appliedReferralCode}
+          appliedReferralBenefit={appliedReferralBenefit}
+          onOpenReferral={() => setReferralModalVisible(true)}
+          onLoginWithGoogle={openGoogleAuth}
+          onOpenEmailAuth={(mode, answers) => openEmailAuth(mode, answers)}
         />
         <AuthModal
           isOpen={isAuthOpen}
-          onClose={() => setIsAuthOpen(false)}
+          onClose={closeAuth}
           onSuccess={handleAuthSuccess}
+          initialMode={authInitialMode}
+          startWithGoogleLogin={startGoogleLogin}
+          startWithGoogleSignup={startGoogleSignup}
+          initialSex={pendingOnboardingAnswers?.sex ?? null}
+          appliedReferralCode={appliedReferralCode}
+          appliedReferralBenefit={appliedReferralBenefit}
+        />
+        <ReferralCodeModal
+          visible={referralModalVisible}
+          initialCode={appliedReferralCode}
+          onClose={() => setReferralModalVisible(false)}
+          onApply={updateAppliedReferralCode}
+          onRemove={() => updateAppliedReferralCode(null)}
         />
       </GestureHandlerRootView>
     );
@@ -573,8 +681,21 @@ export default function MainApp() {
       </WeeklyStepsProvider>
 
       {/* Sheet-style modals rendered outside so they cover the full SafeAreaView */}
-      <AuthModal isOpen={isAuthOpen} onClose={() => setIsAuthOpen(false)} onSuccess={handleAuthSuccess} />
-      <PremiumSheet isOpen={isAiPaywallOpen} onClose={handleAiPaywallClose} source="home_ai" />
+      <AuthModal
+        isOpen={isAuthOpen}
+        onClose={closeAuth}
+        onSuccess={handleAuthSuccess}
+        initialSex={pendingOnboardingAnswers?.sex ?? null}
+        appliedReferralCode={appliedReferralCode}
+        appliedReferralBenefit={appliedReferralBenefit}
+      />
+      <PremiumSheet
+        isOpen={isAiPaywallOpen}
+        onClose={handleAiPaywallClose}
+        source="home_ai"
+        initialPromoCode={appliedReferralCode}
+        onPromoCodeChange={updateAppliedReferralCode}
+      />
       <Dialog
         isOpen={showExitConfirm}
         onClose={() => setShowExitConfirm(false)}
@@ -586,16 +707,28 @@ export default function MainApp() {
         cancelText="Stay"
       />
       {isOnboardingOpen ? (
-        <OnboardingDemo
-          isOpen
-          initialProfile={getInitialOnboardingProfile(user)}
-          onClose={() => setIsOnboardingOpen(false)}
-          onSave={async (profile) => {
-            await submitNewOnboarding(profile);
-            setIsOnboardingOpen(false);
-          }}
-        />
+        <View style={[styles.overlay, { backgroundColor: '#000000', zIndex: 30 }]}>
+          <OnboardingSequence
+            stepIndex={onboardingStep}
+            initialView={onboardingInitialView}
+            initialAnswers={onboardingAnswers}
+            onChangeStep={setOnboardingStep}
+            onComplete={handleSaveOnboarding}
+            isCompleting={isSavingOnboarding}
+            completionError={onboardingSaveError}
+            appliedReferralCode={appliedReferralCode}
+            appliedReferralBenefit={appliedReferralBenefit}
+            onOpenReferral={() => setReferralModalVisible(true)}
+          />
+        </View>
       ) : null}
+      <ReferralCodeModal
+        visible={referralModalVisible}
+        initialCode={appliedReferralCode}
+        onClose={() => setReferralModalVisible(false)}
+        onApply={updateAppliedReferralCode}
+        onRemove={() => updateAppliedReferralCode(null)}
+      />
     </SafeAreaView>
   );
 }

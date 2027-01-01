@@ -1,7 +1,5 @@
 import React, { useState, useRef, useMemo, useEffect, useCallback } from 'react';
-import { Alert, AppState, View, Text, ScrollView, Pressable, TextInput, Dimensions, RefreshControl, Animated, StatusBar, type ScrollViewInstance } from 'react-native';
-import { Image as ExpoImage } from 'expo-image';
-import { LinearGradient } from 'expo-linear-gradient';
+import { Alert, AppState, View, Text, ScrollView, Pressable, TextInput, Dimensions, RefreshControl, StatusBar, Platform, useWindowDimensions, type ScrollViewInstance } from 'react-native';
 import { localDb, generateId } from '../../db/localDb';
 import { toLocalDateKey } from '../../lib/dates';
 import { syncEngine } from '../../sync/syncEngine';
@@ -111,11 +109,23 @@ import {
   Settings,
   Plus,
   Clock3,
+  Send,
+  Trash2,
 } from 'lucide-react-native';
 import { useTheme } from '../../theme/tokens';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BottomSheet } from '../../components/ui/Modals';
 import { ProfilePicturePreview } from '../../components/ui/ProfilePicturePreview';
+import { AtmosphericGlow } from '../newExperience/components/AtmosphericGlow';
+import { BrandLogo } from '../newExperience/components/BrandLogo';
+import type { GlowTheme } from '../newExperience/utils/rhythm';
+
+const AI_CHAT_FONT_FAMILY = Platform.select({
+  web: '"Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "SF Pro Display", system-ui, sans-serif',
+  ios: 'System',
+  android: 'sans-serif',
+  default: 'System',
+});
 
 export const CoachScreen: React.FC<{
   onManageCoach: () => void;
@@ -1277,6 +1287,7 @@ type AiConversation = {
   title: string;
   updatedAt: string;
   messages: ChatMessage[];
+  theme: GlowTheme;
 };
 
 type AiChatStore = {
@@ -1297,12 +1308,13 @@ function aiChatDayFromTimestamp(value: string): string | null {
   return Number.isNaN(date.getTime()) ? null : aiChatDay(date);
 }
 
-function createAiConversation(): AiConversation {
+function createAiConversation(theme = getRandomAiChatTheme()): AiConversation {
   return {
     id: generateId(),
     title: 'New chat',
     updatedAt: new Date().toISOString(),
     messages: [AI_CHAT_GREETING],
+    theme,
   };
 }
 
@@ -1332,7 +1344,10 @@ async function loadAiChatStore(userId: string | null | undefined): Promise<AiCha
     if (Array.isArray(parsed)) {
       const messages = cleanAiMessages(parsed);
       if (messages.length === 0) return null;
-      const conversation = createAiConversation();
+      const latestUserMessage = [...messages].reverse().find((message) => message.role === 'user');
+      const conversation = createAiConversation(
+        getAiChatThemeForInput(latestUserMessage?.content ?? '', getAiChatGoalTheme()),
+      );
       conversation.messages = messages;
       conversation.title = titleForMessages(messages);
       return {
@@ -1350,11 +1365,15 @@ async function loadAiChatStore(userId: string | null | undefined): Promise<AiCha
       )
       .map((conversation) => {
         const messages = cleanAiMessages(conversation.messages);
+        const latestUserMessage = [...messages].reverse().find((message) => message.role === 'user');
         return {
           id: typeof conversation.id === 'string' ? conversation.id : generateId(),
           title: typeof conversation.title === 'string' ? conversation.title : titleForMessages(messages),
           updatedAt: typeof conversation.updatedAt === 'string' ? conversation.updatedAt : new Date().toISOString(),
           messages,
+          theme: isGlowTheme(conversation.theme)
+            ? conversation.theme
+            : getAiChatThemeForInput(latestUserMessage?.content ?? '', getAiChatGoalTheme()),
         };
       })
       .filter((conversation) => conversation.messages.length > 0)
@@ -1377,38 +1396,7 @@ async function loadAiChatStore(userId: string | null | undefined): Promise<AiCha
   }
 }
 
-/** Three bouncing dots for the AI "thinking" bubble. Core Animated loop. */
-const TypingDots: React.FC<{ color: string }> = ({ color }) => {
-  const t = useRef(new Animated.Value(0)).current;
-  useEffect(() => {
-    const loop = Animated.loop(
-      Animated.timing(t, { toValue: 1, duration: 900, useNativeDriver: true })
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [t]);
-  const dot = (i: number) => {
-    const start = i * 0.22;
-    return {
-      opacity: t.interpolate({
-        inputRange: [0, start + 0.01, start + 0.22, start + 0.44, 1].map((v) => Math.min(v, 1)),
-        outputRange: [0.3, 1, 1, 0.3, 0.3],
-      }),
-    };
-  };
-  return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }} accessibilityLabel="AI is thinking">
-      {[0, 1, 2].map((i) => (
-        <Animated.View
-          key={i}
-          style={[{ width: 7, height: 7, borderRadius: 3.5, backgroundColor: color }, dot(i)]}
-        />
-      ))}
-    </View>
-  );
-};
-
-const useAiChat = (initialPrompt?: string) => {
+const useAiChat = (initialPrompt?: string, startNewOnOpen = false) => {
   const [chatStore, setChatStore] = useState<AiChatStore>(() => {
     const conversation = createAiConversation();
     return {
@@ -1448,27 +1436,45 @@ const useAiChat = (initialPrompt?: string) => {
       conversations: current.conversations.map((conversation) => {
         if (conversation.id !== targetId) return conversation;
         const nextMessages = typeof update === 'function' ? update(conversation.messages) : update;
+        const latestUserMessage = nextMessages.slice().reverse().find((message) => message.role === 'user');
         return {
           ...conversation,
           messages: nextMessages.slice(-AI_CHAT_MAX_MESSAGES),
           title: titleForMessages(nextMessages),
           updatedAt: new Date().toISOString(),
+          theme: latestUserMessage
+            ? getAiChatThemeForInput(latestUserMessage.content, conversation.theme)
+            : conversation.theme,
         };
       }).sort((left, right) => right.updatedAt.localeCompare(left.updatedAt)),
     }));
   };
 
-  // Keep the current day's thread across close/reopen, but start a fresh one
-  // on the first open of a new local calendar day.
+  // Hydrate history before persisting, and create a fresh direct-screen thread on each open.
   useEffect(() => {
     let cancelled = false;
     void loadAiChatStore(localDb.getUser()?.id).then((saved) => {
       if (cancelled) return;
       const today = aiChatDay();
       if (saved && saved.activeChatDay === today) {
-        setChatStore(saved);
+        if (startNewOnOpen) {
+          const previousConversation = saved.conversations.find(
+            (item) => item.id === saved.activeChatId,
+          ) ?? saved.conversations[0];
+          const conversation = createAiConversation(getRandomAiChatTheme(previousConversation?.theme));
+          setChatStore({
+            ...saved,
+            conversations: [conversation, ...saved.conversations].slice(0, AI_CHAT_MAX_CONVERSATIONS),
+            activeChatId: conversation.id,
+          });
+        } else {
+          setChatStore(saved);
+        }
       } else if (saved) {
-        const conversation = createAiConversation();
+        const previousConversation = saved.conversations.find(
+          (item) => item.id === saved.activeChatId,
+        ) ?? saved.conversations[0];
+        const conversation = createAiConversation(getRandomAiChatTheme(previousConversation?.theme));
         setChatStore({
           conversations: [conversation, ...saved.conversations].slice(0, AI_CHAT_MAX_CONVERSATIONS),
           activeChatId: conversation.id,
@@ -1487,7 +1493,10 @@ const useAiChat = (initialPrompt?: string) => {
       const today = aiChatDay();
       setChatStore((current) => {
         if (current.activeChatDay === today) return current;
-        const conversation = createAiConversation();
+        const previousConversation = current.conversations.find(
+          (item) => item.id === current.activeChatId,
+        ) ?? current.conversations[0];
+        const conversation = createAiConversation(getRandomAiChatTheme(previousConversation?.theme));
         return {
           conversations: [conversation, ...current.conversations].slice(0, AI_CHAT_MAX_CONVERSATIONS),
           activeChatId: conversation.id,
@@ -1514,7 +1523,7 @@ const useAiChat = (initialPrompt?: string) => {
 
   const startNewChat = () => {
     if (isLoading) return;
-    const conversation = createAiConversation();
+    const conversation = createAiConversation(getRandomAiChatTheme(activeConversation?.theme));
     setChatStore((current) => ({
       conversations: [conversation, ...current.conversations].slice(0, AI_CHAT_MAX_CONVERSATIONS),
       activeChatId: conversation.id,
@@ -1529,6 +1538,26 @@ const useAiChat = (initialPrompt?: string) => {
     setChatStore((current) => ({ ...current, activeChatId: id }));
     setInput('');
     setHistoryOpen(false);
+  };
+
+  const deleteConversation = (id: string) => {
+    if (isLoading) return;
+    setChatStore((current) => {
+      const conversations = current.conversations.filter((conversation) => conversation.id !== id);
+      if (conversations.length === 0) {
+        const freshConversation = createAiConversation(getRandomAiChatTheme(activeConversation?.theme));
+        return {
+          ...current,
+          conversations: [freshConversation],
+          activeChatId: freshConversation.id,
+        };
+      }
+      return {
+        ...current,
+        conversations,
+        activeChatId: current.activeChatId === id ? conversations[0].id : current.activeChatId,
+      };
+    });
   };
 
   const sendText = async (raw: string) => {
@@ -1756,6 +1785,7 @@ const useAiChat = (initialPrompt?: string) => {
     setHistoryOpen,
     startNewChat,
     openConversation,
+    deleteConversation,
     hydrated,
   };
 };
@@ -1796,11 +1826,13 @@ const AiReplyBody: React.FC<{ content: string; color: string }> = ({ content, co
         selectable
         style={{
           color,
+          fontFamily: AI_CHAT_FONT_FAMILY,
           fontSize: line.kind === 'heading' ? 17 : 15,
           lineHeight: 22,
           fontWeight: line.kind === 'heading' ? '800' : '400',
           marginTop: line.kind === 'heading' && index > 0 ? 5 : 0,
           paddingLeft: line.kind === 'bullet' ? 2 : line.kind === 'ordered' ? 4 : 0,
+          includeFontPadding: false,
         }}
       >
         {line.kind === 'bullet' ? '• ' : null}
@@ -1814,6 +1846,111 @@ const AiReplyBody: React.FC<{ content: string; color: string }> = ({ content, co
   </View>
 );
 
+const AI_CHAT_QUICK_PROMPTS = [
+  'Build my first session',
+  'Adjust my calories',
+  'Why this split?',
+] as const;
+
+const AI_CHAT_ACCENTS: Record<GlowTheme, {
+  accent: string;
+  onAccent: string;
+  bubbleBg: string;
+  bubbleBorder: string;
+  composerBorder: string;
+  chipBorder: string;
+}> = {
+  warm: {
+    accent: '#F5E8D8',
+    onAccent: '#11100E',
+    bubbleBg: 'rgba(245, 232, 216, 0.14)',
+    bubbleBorder: 'rgba(245, 232, 216, 0.28)',
+    composerBorder: 'rgba(245, 232, 216, 0.24)',
+    chipBorder: 'rgba(245, 232, 216, 0.18)',
+  },
+  emerald: {
+    accent: '#A7E86E',
+    onAccent: '#0B1206',
+    bubbleBg: 'rgba(134, 214, 72, 0.15)',
+    bubbleBorder: 'rgba(167, 232, 110, 0.32)',
+    composerBorder: 'rgba(167, 232, 110, 0.28)',
+    chipBorder: 'rgba(167, 232, 110, 0.2)',
+  },
+  'emerald-deep': {
+    accent: '#C6DE64',
+    onAccent: '#0D1206',
+    bubbleBg: 'rgba(156, 198, 62, 0.15)',
+    bubbleBorder: 'rgba(198, 222, 100, 0.32)',
+    composerBorder: 'rgba(198, 222, 100, 0.26)',
+    chipBorder: 'rgba(198, 222, 100, 0.2)',
+  },
+  crimson: {
+    accent: '#FF8D5E',
+    onAccent: '#180A06',
+    bubbleBg: 'rgba(235, 86, 56, 0.18)',
+    bubbleBorder: 'rgba(255, 141, 94, 0.34)',
+    composerBorder: 'rgba(255, 141, 94, 0.28)',
+    chipBorder: 'rgba(255, 141, 94, 0.2)',
+  },
+  cobalt: {
+    accent: '#8EC5FF',
+    onAccent: '#07111E',
+    bubbleBg: 'rgba(78, 152, 240, 0.17)',
+    bubbleBorder: 'rgba(142, 197, 255, 0.34)',
+    composerBorder: 'rgba(142, 197, 255, 0.28)',
+    chipBorder: 'rgba(142, 197, 255, 0.2)',
+  },
+  amber: {
+    accent: '#FFD479',
+    onAccent: '#161005',
+    bubbleBg: 'rgba(232, 174, 62, 0.16)',
+    bubbleBorder: 'rgba(255, 212, 121, 0.34)',
+    composerBorder: 'rgba(255, 212, 121, 0.26)',
+    chipBorder: 'rgba(255, 212, 121, 0.2)',
+  },
+};
+
+const AI_CHAT_THEME_OPTIONS: readonly GlowTheme[] = [
+  'warm',
+  'emerald',
+  'emerald-deep',
+  'crimson',
+  'cobalt',
+  'amber',
+];
+
+function isGlowTheme(value: unknown): value is GlowTheme {
+  return typeof value === 'string' && AI_CHAT_THEME_OPTIONS.some((theme) => theme === value);
+}
+
+function getRandomAiChatTheme(previousTheme?: GlowTheme): GlowTheme {
+  const options = AI_CHAT_THEME_OPTIONS.filter((theme) => theme !== previousTheme);
+  return options[Math.floor(Math.random() * options.length)] ?? 'emerald';
+}
+
+function getAiChatGoalTheme(): GlowTheme {
+  switch (localDb.getUser()?.fitnessGoal) {
+    case 'fat_loss':
+      return 'crimson';
+    case 'strength':
+      return 'cobalt';
+    case 'maintenance':
+      return 'amber';
+    case 'muscle_gain':
+    default:
+      return 'emerald';
+  }
+}
+
+function getAiChatThemeForInput(input: string, fallbackTheme = getAiChatGoalTheme()): GlowTheme {
+  const text = input.toLowerCase();
+  if (['session', 'workout', 'push', 'pull', 'leg', 'lift', 'bench', 'squat'].some((term) => text.includes(term)) || /\bpr\b/.test(text)) return 'crimson';
+  if (['calorie', 'macro', 'protein', 'diet', 'eat', 'meal', 'cut'].some((term) => text.includes(term))) return 'emerald';
+  if (['sleep', 'recover', 'sore', 'rest', 'deload', 'tired'].some((term) => text.includes(term))) return 'cobalt';
+  if (['split', 'frequency', 'why', 'plan', 'week', 'schedule'].some((term) => text.includes(term))) return 'amber';
+  return fallbackTheme;
+}
+
 const AiChatThread: React.FC<ReturnType<typeof useAiChat> & {
   onGetMembership: () => void;
   showChatActions?: boolean;
@@ -1825,6 +1962,7 @@ const AiChatThread: React.FC<ReturnType<typeof useAiChat> & {
   isLoading,
   isStreamingReply,
   handleSend,
+  sendPreset,
   onGetMembership,
   conversations,
   activeChatId,
@@ -1832,16 +1970,26 @@ const AiChatThread: React.FC<ReturnType<typeof useAiChat> & {
   setHistoryOpen,
   startNewChat,
   openConversation,
+  deleteConversation,
   hydrated,
   showChatActions = true,
   chatVisible = true,
 }) => {
-  const { tokens, resolvedMode } = useTheme();
-  const aiSurface = resolvedMode === 'dark' ? 'rgba(6, 20, 25, 0.94)' : '#F8FAFC';
-  const composerSurface = resolvedMode === 'dark' ? aiSurface : '#F4F6F8';
-  const aiBorder = 'rgba(0, 180, 216, 0.22)';
+  const { tokens } = useTheme();
+  const { width } = useWindowDimensions();
+  const isWide = width >= 640;
+  const isCompact = width < 365;
+  const activeConversation = conversations.find((conversation) => conversation.id === activeChatId);
+  const latestUserMessage = [...messages].reverse().find((message) => message.role === 'user');
+  const activeTheme = latestUserMessage
+    ? getAiChatThemeForInput(latestUserMessage.content, activeConversation?.theme)
+    : activeConversation?.theme ?? getAiChatGoalTheme();
+  const themeAccent = AI_CHAT_ACCENTS[activeTheme];
+  const hasUserMessages = messages.some((message) => message.role === 'user');
   const scrollRef = useRef<ScrollViewInstance>(null);
   const scrollToEnd = (animated = true) => scrollRef.current?.scrollToEnd({ animated });
+  const threadMaxWidth = isWide ? 520 : 440;
+  const threadPadding = isCompact ? 14 : isWide ? 22 : 18;
 
   useEffect(() => {
     if (!hydrated || !chatVisible || historyOpen) return;
@@ -1889,44 +2037,56 @@ const AiChatThread: React.FC<ReturnType<typeof useAiChat> & {
         ref={scrollRef}
         onContentSizeChange={() => scrollToEnd(false)}
         style={{ flex: 1 }}
-        contentContainerStyle={{ paddingVertical: 4, flexGrow: 1 }}
+        contentContainerStyle={{
+          flexGrow: 1,
+          width: '100%',
+          maxWidth: threadMaxWidth,
+          alignSelf: 'center',
+          paddingHorizontal: threadPadding,
+          paddingTop: 20,
+          paddingBottom: 18,
+          gap: 20,
+        }}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
       >
-        {historyOpen ? (
+        {historyOpen && showChatActions ? (
           conversations.length > 0 ? conversations.map((conversation) => (
             <Pressable
               key={conversation.id}
               accessibilityRole="button"
               accessibilityLabel={`Open chat: ${conversation.title}`}
               onPress={() => openConversation(conversation.id)}
-              style={{ borderWidth: 1, borderColor: conversation.id === activeChatId ? tokens.accent : tokens.border, borderRadius: 14, backgroundColor: tokens.surfaceElevated, padding: 14, marginBottom: 10 }}
+              style={{ borderWidth: 1, borderColor: conversation.id === activeChatId ? themeAccent.accent : 'rgba(255,255,255,0.06)', borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.03)', padding: 14, marginBottom: 10 }}
             >
-              <Text numberOfLines={1} style={{ color: tokens.textPrimary, fontSize: 14, fontWeight: '700' }}>
+              <Text numberOfLines={1} style={{ color: '#FFFFFF', fontSize: 14, fontWeight: '700' }}>
                 {conversation.title}
               </Text>
-              <Text numberOfLines={1} style={{ color: tokens.textSecondary, fontSize: 12, marginTop: 5 }}>
+              <Text numberOfLines={1} style={{ color: 'rgba(255,255,255,0.48)', fontSize: 12, marginTop: 5 }}>
                 {conversation.messages.filter((message) => message.role === 'user').length} messages · {new Date(conversation.updatedAt).toLocaleDateString()}
               </Text>
             </Pressable>
           )) : (
-            <Text style={{ color: tokens.textSecondary, padding: 16 }}>No chat history yet.</Text>
+            <Text style={{ color: 'rgba(255,255,255,0.48)', padding: 16 }}>No chat history yet.</Text>
           )
         ) : messages.map((m, i) => {
           if (m.role === 'user') {
             return (
-              <View key={i} style={{ flexDirection: 'row', justifyContent: 'flex-end', marginBottom: 12 }}>
+              <View key={i} style={{ flexDirection: 'row', justifyContent: 'flex-end', width: '100%', paddingLeft: 44 }}>
                 <View
                   style={{
                     maxWidth: '80%',
-                    paddingHorizontal: 14,
-                    paddingVertical: 10,
+                    paddingHorizontal: 15,
+                    paddingVertical: 11,
                     borderRadius: 18,
-                    borderTopRightRadius: 6,
-                    backgroundColor: tokens.accent,
+                    borderBottomRightRadius: 5,
+                    borderWidth: 1,
+                    borderColor: themeAccent.bubbleBorder,
+                    backgroundColor: themeAccent.bubbleBg,
                   }}
                 >
-                  <Text selectable style={{ color: tokens.onAccent, fontSize: 15, lineHeight: 22 }}>
+                  <Text selectable style={{ color: '#FFFFFF', fontFamily: AI_CHAT_FONT_FAMILY, fontSize: 15, lineHeight: 21, fontWeight: '500', includeFontPadding: false }}>
                     {m.content}
                   </Text>
                 </View>
@@ -1934,33 +2094,26 @@ const AiChatThread: React.FC<ReturnType<typeof useAiChat> & {
             );
           }
           return (
-            <View key={i} style={{ flexDirection: 'row', justifyContent: 'flex-start', alignItems: 'flex-end', marginBottom: 12, gap: 8 }}>
-              <ExpoImage
-                source={require('../../../assets/splash.png')}
-                style={{ width: 28, height: 28, borderRadius: 8 }}
-                contentFit="contain"
-                accessibilityLabel="REPLOOP AI avatar"
-              />
+            <View key={i} style={{ alignItems: 'flex-start', paddingRight: 16, gap: 6 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <BrandLogo size={17} variant="inline" />
+                <Text style={{ color: themeAccent.accent, fontFamily: AI_CHAT_FONT_FAMILY, fontSize: 11.5, fontWeight: '700', letterSpacing: 0.7, includeFontPadding: false }}>
+                  REPLOOP AI
+                </Text>
+              </View>
               <View
                 style={{
-                  maxWidth: '78%',
-                  paddingHorizontal: 14,
-                  paddingVertical: 10,
-                  borderRadius: 18,
-                  borderTopLeftRadius: 6,
-                  backgroundColor: aiSurface,
-                  borderWidth: 1,
-                  borderColor: aiBorder,
+                  maxWidth: '100%',
                 }}
               >
-                <AiReplyBody content={m.content} color={tokens.textPrimary} />
+                <AiReplyBody content={m.content} color="#FFFFFF" />
                 {m.paywall ? (
                   <Pressable
                     onPress={onGetMembership}
                     accessibilityLabel="Get Membership"
-                    style={{ marginTop: 12, backgroundColor: '#00B4D8', borderRadius: 999, paddingVertical: 10, paddingHorizontal: 16, alignItems: 'center' }}
+                    style={{ marginTop: 12, backgroundColor: themeAccent.accent, borderRadius: 999, paddingVertical: 10, paddingHorizontal: 16, alignItems: 'center' }}
                   >
-                    <Text style={{ color: '#000000', fontSize: 14, fontWeight: '800' }}>Get Membership</Text>
+                    <Text style={{ color: themeAccent.onAccent, fontSize: 14, fontWeight: '800' }}>Get Membership</Text>
                   </Pressable>
                 ) : null}
               </View>
@@ -1968,33 +2121,92 @@ const AiChatThread: React.FC<ReturnType<typeof useAiChat> & {
           );
         })}
         {isLoading && !isStreamingReply && (
-          <View style={{ flexDirection: 'row', justifyContent: 'flex-start', alignItems: 'center', marginBottom: 12, gap: 8 }}>
-            <ExpoImage
-              source={require('../../../assets/splash.png')}
-              style={{ width: 28, height: 28, borderRadius: 8 }}
-              contentFit="contain"
-              accessibilityLabel="REPLOOP AI avatar"
-            />
-            <View style={{ paddingHorizontal: 14, paddingVertical: 12, borderRadius: 18, borderTopLeftRadius: 6, backgroundColor: aiSurface, borderWidth: 1, borderColor: aiBorder }}>
-              <TypingDots color={tokens.textSecondary} />
+          <View style={{ alignItems: 'flex-start', paddingRight: 16, gap: 6 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <BrandLogo size={17} variant="inline" />
+              <Text style={{ color: themeAccent.accent, fontFamily: AI_CHAT_FONT_FAMILY, fontSize: 11.5, fontWeight: '700', letterSpacing: 0.7, includeFontPadding: false }}>
+                REPLOOP AI
+              </Text>
             </View>
+            <Text style={{ color: 'rgba(255,255,255,0.48)', fontFamily: AI_CHAT_FONT_FAMILY, fontSize: 14, lineHeight: 22, fontWeight: '500', includeFontPadding: false }}>Thinking…</Text>
           </View>
         )}
       </ScrollView>
 
-      {!historyOpen ? <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8, paddingTop: 10 }}>
+      {(!historyOpen || !showChatActions) && !hasUserMessages ? (
         <View
           style={{
-            flex: 1,
+            width: '100%',
+            maxWidth: threadMaxWidth,
+            alignSelf: 'center',
             flexDirection: 'row',
-            alignItems: 'flex-end',
-            borderRadius: 22,
+            flexWrap: 'wrap',
+            gap: 8,
+            paddingHorizontal: threadPadding,
+            paddingTop: 8,
+            paddingBottom: 2,
+          }}
+          accessibilityLabel="Suggested questions"
+        >
+          {AI_CHAT_QUICK_PROMPTS.map((prompt) => (
+            <Pressable
+              key={prompt}
+              onPress={() => void sendPreset(prompt)}
+              disabled={isLoading}
+              accessibilityRole="button"
+              accessibilityLabel={prompt}
+              style={({ pressed, hovered }) => ({
+                minHeight: 36,
+                paddingHorizontal: 12,
+                paddingVertical: 8,
+                borderRadius: 999,
+                overflow: 'hidden',
+                backgroundColor: hovered ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.06)',
+                borderWidth: 1,
+                borderColor: hovered ? themeAccent.bubbleBorder : themeAccent.chipBorder,
+                justifyContent: 'center',
+                alignItems: 'center',
+                opacity: isLoading ? 0.55 : pressed ? 0.8 : 1,
+              })}
+            >
+              <Text
+                style={{ color: 'rgba(255,255,255,0.84)', fontFamily: AI_CHAT_FONT_FAMILY, fontSize: 12.5, fontWeight: '500', includeFontPadding: false }}
+                numberOfLines={1}
+              >
+                {prompt}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
+
+      {(!historyOpen || !showChatActions) ? <View style={{
+        width: '100%',
+        maxWidth: threadMaxWidth,
+        alignSelf: 'center',
+        paddingHorizontal: threadPadding,
+        paddingTop: 8,
+        paddingBottom: Platform.OS === 'android' ? 18 : 16,
+      }}>
+        <View
+          style={{
+            width: '100%',
+            minHeight: 54,
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 8,
+            borderRadius: 999,
             borderWidth: 1,
-            borderColor: aiBorder,
-            backgroundColor: composerSurface,
-            paddingLeft: 14,
-            paddingRight: 6,
+            borderColor: input.trim().length > 0 ? themeAccent.composerBorder : 'rgba(255,255,255,0.18)',
+            backgroundColor: 'rgba(14,16,18,0.82)',
+            paddingLeft: 18,
+            paddingRight: 7,
             paddingVertical: 6,
+            shadowColor: '#000000',
+            shadowOffset: { width: 0, height: 12 },
+            shadowOpacity: 0.52,
+            shadowRadius: 18,
+            elevation: 8,
           }}
         >
           <TextInput
@@ -2002,25 +2214,121 @@ const AiChatThread: React.FC<ReturnType<typeof useAiChat> & {
             onChangeText={setInput}
             onFocus={() => scrollToEnd()}
             onSubmitEditing={handleSend}
-            placeholder="Ask anything..."
-            placeholderTextColor={tokens.textDisabled}
-            multiline
-            style={{ flex: 1, minHeight: 36, maxHeight: 120, fontSize: 16, lineHeight: 22, color: tokens.textPrimary, paddingVertical: 6 }}
+            placeholder="Ask REPLOOP AI…"
+            placeholderTextColor="rgba(255,255,255,0.38)"
+            returnKeyType="send"
+            keyboardAppearance="dark"
+            underlineColorAndroid="transparent"
+            selectionColor={themeAccent.accent}
+            maxLength={400}
+            accessibilityLabel="Message REPLOOP AI"
+            style={{ flex: 1, minHeight: 38, color: '#FFFFFF', fontFamily: AI_CHAT_FONT_FAMILY, fontSize: 15, fontWeight: '500', textAlignVertical: 'center', includeFontPadding: false }}
           />
           <Pressable
             onPress={handleSend}
             disabled={!input.trim() || isLoading}
-            style={{ width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: resolvedMode === 'dark' ? '#000000' : '#E5F8FC', opacity: !input.trim() || isLoading ? 0.45 : 1 }}
+            accessibilityRole="button"
+            accessibilityLabel="Send message"
+            accessibilityState={{ disabled: !input.trim() || isLoading }}
+            style={{ width: 38, height: 38, borderRadius: 999, alignItems: 'center', justifyContent: 'center', backgroundColor: input.trim() && !isLoading ? themeAccent.accent : 'rgba(255,255,255,0.12)' }}
           >
-            <ExpoImage
-              source={require('../../../assets/splash.png')}
-              style={{ width: 24, height: 24, borderRadius: 7 }}
-              contentFit="contain"
-              accessibilityLabel="Send message"
-            />
+            <Send size={16} color={input.trim() && !isLoading ? themeAccent.onAccent : 'rgba(255,255,255,0.4)'} />
           </Pressable>
         </View>
       </View> : null}
+      {historyOpen && !showChatActions ? (
+        <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 50, justifyContent: 'flex-end', alignItems: 'center' }}>
+          <Pressable
+            onPress={() => setHistoryOpen(false)}
+            accessibilityRole="button"
+            accessibilityLabel="Close chat history"
+            style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.74)' }}
+          />
+          <View style={{
+            width: '100%',
+            maxWidth: isWide ? 500 : 460,
+            maxHeight: '72%',
+            borderTopLeftRadius: 24,
+            borderTopRightRadius: 24,
+            paddingHorizontal: 20,
+            paddingTop: 18,
+            paddingBottom: Platform.OS === 'android' ? 24 : 26,
+            backgroundColor: 'rgba(14,14,16,0.97)',
+            borderTopWidth: 1,
+            borderLeftWidth: 1,
+            borderRightWidth: 1,
+            borderColor: 'rgba(255,255,255,0.12)',
+            gap: 14,
+            ...(isWide ? { marginBottom: 24, borderBottomWidth: 1, borderRadius: 24 } : {}),
+          }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+              <Text accessibilityRole="header" style={{ color: '#FFFFFF', fontFamily: AI_CHAT_FONT_FAMILY, fontSize: 18, fontWeight: '700', letterSpacing: -0.3, includeFontPadding: false }}>
+                History
+              </Text>
+              <Pressable
+                onPress={() => setHistoryOpen(false)}
+                accessibilityRole="button"
+                accessibilityLabel="Dismiss history"
+                hitSlop={10}
+                style={{ width: 38, height: 38, borderRadius: 999, alignItems: 'center', justifyContent: 'center', marginRight: -8 }}
+              >
+                <X size={17} color="rgba(255,255,255,0.68)" />
+              </Pressable>
+            </View>
+            <Pressable
+              onPress={startNewChat}
+              accessibilityRole="button"
+              accessibilityLabel="Start new chat"
+              style={{ width: '100%', height: 46, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.06)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.14)', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}
+            >
+              <Plus size={15} color={themeAccent.accent} />
+              <Text style={{ color: '#FFFFFF', fontFamily: AI_CHAT_FONT_FAMILY, fontSize: 14.5, fontWeight: '600', includeFontPadding: false }}>New chat</Text>
+            </Pressable>
+            <ScrollView style={{ width: '100%' }} contentContainerStyle={{ gap: 8, paddingBottom: 4 }} showsVerticalScrollIndicator={false}>
+              {conversations.map((conversation) => (
+                <View
+                  key={conversation.id}
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    minHeight: 60,
+                    borderRadius: 14,
+                    borderWidth: 1,
+                    borderColor: conversation.id === activeChatId ? themeAccent.bubbleBorder : 'rgba(255,255,255,0.06)',
+                    backgroundColor: conversation.id === activeChatId ? themeAccent.bubbleBg : 'rgba(255,255,255,0.03)',
+                    paddingLeft: 14,
+                    paddingRight: 6,
+                  }}
+                >
+                  <Pressable
+                    onPress={() => openConversation(conversation.id)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Open conversation ${conversation.title}`}
+                    style={{ flex: 1, paddingVertical: 12, gap: 3 }}
+                  >
+                    <Text numberOfLines={1} style={{ color: '#FFFFFF', fontFamily: AI_CHAT_FONT_FAMILY, fontSize: 14.5, fontWeight: '500', includeFontPadding: false }}>
+                      {conversation.title}
+                    </Text>
+                    <Text numberOfLines={1} style={{ color: 'rgba(255,255,255,0.48)', fontFamily: AI_CHAT_FONT_FAMILY, fontSize: 12, includeFontPadding: false }}>
+                      {conversation.messages.filter((message) => message.role === 'user').length} messages · {new Date(conversation.updatedAt).toLocaleDateString()}
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => deleteConversation(conversation.id)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Delete conversation ${conversation.title}`}
+                    disabled={isLoading}
+                    hitSlop={8}
+                    style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', opacity: isLoading ? 0.4 : 1 }}
+                  >
+                    <Trash2 size={14} color="rgba(255,255,255,0.4)" />
+                  </Pressable>
+                </View>
+              ))}
+            </ScrollView>
+          </View>
+        </View>
+      ) : null}
     </View>
   );
 };
@@ -2056,8 +2364,6 @@ const ChatBody: React.FC<{
       testID="ai-chat-body"
       style={{
         flex: 1,
-        paddingHorizontal: 16,
-        paddingTop: 16,
         paddingBottom: keyboardHeight > 0 ? keyboardHeight + 30 : insetsBottom,
       }}
     >
@@ -2070,149 +2376,83 @@ export const AiChatScreen: React.FC<{
   onBack: () => void;
   initialPrompt?: string;
 }> = ({ onBack, initialPrompt }) => {
-  const { tokens, resolvedMode } = useTheme();
-  const headerControlSurface = resolvedMode === 'light' ? '#F8FAFC' : tokens.surfaceElevated;
-  const headerControlBorder = resolvedMode === 'light' ? '#E7EDF2' : tokens.border;
   const insets = useSafeAreaInsets();
-  const chat = useAiChat(initialPrompt);
+  const chat = useAiChat(initialPrompt, true);
   const [showPremium, setShowPremium] = useState(false);
+  const activeConversation = chat.conversations.find(
+    (conversation) => conversation.id === chat.activeChatId,
+  );
+  const latestUserMessage = [...chat.messages].reverse().find((message) => message.role === 'user');
+  const activeTheme = latestUserMessage
+    ? getAiChatThemeForInput(latestUserMessage.content, activeConversation?.theme)
+    : activeConversation?.theme ?? getAiChatGoalTheme();
+  const themeAccent = AI_CHAT_ACCENTS[activeTheme];
 
   return (
-    <View style={{ flex: 1, backgroundColor: tokens.bg }}>
-      <StatusBar
-        barStyle={resolvedMode === 'dark' ? 'light-content' : 'dark-content'}
-      />
-      <LinearGradient
-        pointerEvents="none"
-        colors={resolvedMode === 'dark'
-          ? [
-              'rgba(0, 180, 216, 0.2)',
-              'rgba(0, 180, 216, 0.14)',
-              'rgba(0, 180, 216, 0.07)',
-              'rgba(0, 180, 216, 0.025)',
-              'rgba(0, 0, 0, 0)',
-            ]
-          : [
-              'rgba(0, 180, 216, 0.15)',
-              'rgba(0, 180, 216, 0.1)',
-              'rgba(0, 180, 216, 0.05)',
-              'rgba(0, 180, 216, 0.02)',
-              'rgba(255, 255, 255, 0)',
-            ]}
-        locations={[0, 0.2, 0.48, 0.76, 1]}
-        start={{ x: 0.5, y: 0 }}
-        end={{ x: 0.5, y: 1 }}
-        style={{
-          position: 'absolute',
-          top: 0,
-          left: 0,
-          right: 0,
-          height: '68%',
-        }}
-      />
-      {/* Header */}
+    <View style={{ flex: 1, backgroundColor: '#000000', overflow: 'hidden' }}>
+      <StatusBar barStyle="light-content" />
+      <AtmosphericGlow theme={activeTheme} />
       <View
         testID="ai-chat-header"
         style={{
           flexDirection: 'row',
           alignItems: 'center',
-          paddingHorizontal: 16,
-          paddingTop: insets.top + 4,
+          justifyContent: 'space-between',
+          width: '100%',
+          maxWidth: 520,
+          alignSelf: 'center',
+          paddingHorizontal: 18,
+          paddingTop: insets.top + 12,
           paddingBottom: 10,
-          borderBottomWidth: resolvedMode === 'light' ? 0.5 : 1,
-          borderBottomColor: resolvedMode === 'light' ? 'rgba(10,10,10,0.05)' : tokens.border,
-          gap: 8,
+          borderBottomWidth: 1,
+          borderColor: 'rgba(255,255,255,0.08)',
         }}
       >
         <Pressable
           onPress={onBack}
+          accessibilityRole="button"
           accessibilityLabel="Back"
+          hitSlop={8}
           style={{
-            width: 40,
-            height: 40,
-            borderRadius: 20,
+            flexDirection: 'row',
             alignItems: 'center',
-            justifyContent: 'center',
-            backgroundColor: headerControlSurface,
-            borderWidth: 1,
-            borderColor: headerControlBorder,
+            gap: 4,
+            minHeight: 40,
+            minWidth: 74,
+            paddingHorizontal: 6,
+            marginLeft: -6,
+            borderRadius: 10,
           }}
         >
-          <ChevronLeft size={20} color={tokens.textPrimary} />
+          <ChevronLeft size={16} color="rgba(255,255,255,0.68)" />
+          <Text style={{ color: 'rgba(255,255,255,0.68)', fontFamily: AI_CHAT_FONT_FAMILY, fontSize: 14, fontWeight: '500', includeFontPadding: false }}>Back</Text>
         </Pressable>
-        <ExpoImage
-          source={require('../../../assets/splash.png')}
-          style={{ width: 36, height: 36, borderRadius: 10 }}
-          contentFit="contain"
-          accessibilityLabel="REPLOOP logo"
-        />
-        <View style={{ flex: 1, minWidth: 0 }}>
-          <Text style={{ fontSize: 17, fontWeight: '800', color: tokens.textPrimary }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+          <BrandLogo size={20} variant="inline" />
+          <Text style={{ fontFamily: AI_CHAT_FONT_FAMILY, fontSize: 13, fontWeight: '700', letterSpacing: 0.75, color: '#FFFFFF', includeFontPadding: false }}>
             REPLOOP AI
           </Text>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 }}>
-            <View
-              style={{
-                width: 8,
-                height: 8,
-                borderRadius: 4,
-                backgroundColor: chat.isLoading ? '#F59E0B' : '#22C55E',
-              }}
-            />
-            <Text style={{ fontSize: 12, color: tokens.textSecondary }}>
-              {chat.isStreamingReply ? 'Writing…' : chat.isLoading ? 'Thinking…' : 'Online'}
-            </Text>
-          </View>
         </View>
         <Pressable
           testID="ai-chat-header-history"
-          onPress={() => chat.setHistoryOpen(!chat.historyOpen)}
-          disabled={chat.isLoading}
+          onPress={() => chat.setHistoryOpen(true)}
           accessibilityRole="button"
-          accessibilityLabel={chat.historyOpen ? 'Back to chat' : 'Chat history'}
+          accessibilityLabel="Chat history"
+          hitSlop={8}
           style={{
-            height: 38,
             flexDirection: 'row',
             alignItems: 'center',
-            justifyContent: 'center',
-            gap: 4,
-            borderRadius: 19,
-            paddingHorizontal: 9,
+            gap: 5,
+            minHeight: 34,
+            paddingHorizontal: 10,
+            borderRadius: 10,
             borderWidth: 1,
-            borderColor: headerControlBorder,
-            backgroundColor: headerControlSurface,
-            opacity: chat.isLoading ? 0.5 : 1,
+            borderColor: 'rgba(255,255,255,0.14)',
+            backgroundColor: 'rgba(255,255,255,0.06)',
           }}
         >
-          {chat.historyOpen
-            ? <ChevronLeft size={15} color={tokens.textPrimary} />
-            : <Clock3 size={14} color={tokens.textPrimary} />}
-          <Text style={{ color: tokens.textPrimary, fontSize: 11, fontWeight: '700' }}>
-            {chat.historyOpen ? 'Back' : 'History'}
-          </Text>
-        </Pressable>
-        <Pressable
-          testID="ai-chat-header-new"
-          onPress={chat.startNewChat}
-          disabled={chat.isLoading}
-          accessibilityRole="button"
-          accessibilityLabel="New chat"
-          style={{
-            height: 38,
-            flexDirection: 'row',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: 4,
-            borderRadius: 19,
-            paddingHorizontal: 9,
-            borderWidth: 1,
-            borderColor: headerControlBorder,
-            backgroundColor: headerControlSurface,
-            opacity: chat.isLoading ? 0.5 : 1,
-          }}
-        >
-          <Plus size={14} color={tokens.textPrimary} />
-          <Text style={{ color: tokens.textPrimary, fontSize: 11, fontWeight: '700' }}>New</Text>
+          <Clock3 size={13} color={themeAccent.accent} />
+          <Text style={{ color: 'rgba(255,255,255,0.9)', fontFamily: AI_CHAT_FONT_FAMILY, fontSize: 12, fontWeight: '600', includeFontPadding: false }}>History</Text>
         </Pressable>
       </View>
 
@@ -2221,7 +2461,7 @@ export const AiChatScreen: React.FC<{
           intentionally shares no wrapper: BottomSheet already shrinks for
           the keyboard and a second offset would double-shift. */}
       <ChatBody
-        insetsBottom={Math.max(insets.bottom, 12) + 8}
+        insetsBottom={insets.bottom}
         chat={chat}
         onGetMembership={() => setShowPremium(true)}
         showChatActions={false}

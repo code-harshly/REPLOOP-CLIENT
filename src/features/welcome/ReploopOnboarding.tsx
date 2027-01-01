@@ -334,6 +334,7 @@ export function ReploopOnboarding({
             <Pressable
               onPress={onContinueWithGoogle}
               accessibilityRole="button"
+              accessibilityLabel="Continue with Google"
               style={({ pressed }) => [
                 styles.secondaryBtn,
                 {

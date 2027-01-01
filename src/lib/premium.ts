@@ -3,7 +3,7 @@ import type { User, WorkoutTemplate } from '../types';
 /** Free tier: at most this many own (non-coach-assigned) templates. */
 export const FREE_TEMPLATE_LIMIT = 3;
 
-export type PremiumPlanId = 'monthly' | 'yearly';
+export type PremiumPlanId = 'monthly' | 'yearly' | 'lifetime' | 'promotional';
 
 export interface PremiumPlan {
   id: PremiumPlanId;
@@ -18,9 +18,10 @@ export const PREMIUM_PLANS: PremiumPlan[] = [
   { id: 'yearly', label: '1 Year', price: '₹2,000', detail: 'Billed every year', months: 12 },
 ];
 
-/** Active subscription: the plan must have a future expiry. */
+/** Active premium access: subscriptions need a future expiry; lifetime access does not. */
 export function isPremiumUser(user: User | null | undefined, now: Date = new Date()): boolean {
   if (!user || !user.premiumPlan) return false;
+  if (user.premiumPlan === 'lifetime') return true;
   if (!user.premiumExpiresAt) return false;
   return new Date(user.premiumExpiresAt).getTime() > now.getTime();
 }
@@ -40,10 +41,14 @@ export interface PremiumStatus {
 const PLAN_SHORT_LABELS: Record<PremiumPlanId, string> = {
   monthly: 'Monthly',
   yearly: 'Yearly',
+  lifetime: 'Lifetime',
+  promotional: 'Pro',
 };
 
 function knownPlanId(plan: string | null | undefined): PremiumPlanId | null {
-  return plan === 'monthly' || plan === 'yearly' ? plan : null;
+  return plan === 'monthly' || plan === 'yearly' || plan === 'lifetime' || plan === 'promotional'
+    ? plan
+    : null;
 }
 
 /**
@@ -57,6 +62,9 @@ export function premiumStatus(
   const planId = knownPlanId(user?.premiumPlan ?? null);
   if (!planId) {
     return { state: 'free', planId: null, planLabel: null, daysLeft: null, expiresAt: null };
+  }
+  if (planId === 'lifetime') {
+    return { state: 'active', planId, planLabel: PLAN_SHORT_LABELS[planId], daysLeft: null, expiresAt: null };
   }
   const expiresAt = user?.premiumExpiresAt ?? null;
   if (expiresAt && new Date(expiresAt).getTime() > now.getTime()) {
