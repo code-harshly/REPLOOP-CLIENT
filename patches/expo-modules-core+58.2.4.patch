@@ -1,9 +1,8 @@
 diff --git a/node_modules/expo-modules-core/expo-module-gradle-plugin/build.gradle.kts b/node_modules/expo-modules-core/expo-module-gradle-plugin/build.gradle.kts
-index 5f972ac..e69de29 100644
+index d69284b..5634154 100644
 --- a/node_modules/expo-modules-core/expo-module-gradle-plugin/build.gradle.kts
 +++ b/node_modules/expo-modules-core/expo-module-gradle-plugin/build.gradle.kts
-@@ -2,7 +2,7 @@
- import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+@@ -3,7 +3,7 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
  import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
  
  plugins {
@@ -11,3 +10,4 @@ index 5f972ac..e69de29 100644
 +  kotlin("jvm") version "2.3.21"
    id("java-gradle-plugin")
  }
+ 
