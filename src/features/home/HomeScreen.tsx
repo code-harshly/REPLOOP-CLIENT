@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import NetInfo from '@react-native-community/netinfo';
-import { View, Text, ScrollView, Pressable, StyleSheet, Dimensions, RefreshControl, Platform, Modal, type ViewInstance } from 'react-native';
+import { View, Text, ScrollView, Pressable, StyleSheet, Dimensions, RefreshControl, Platform, type ViewInstance } from 'react-native';
 import { Image as ExpoImage } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../theme/tokens';
@@ -36,13 +36,8 @@ import {
   User as UserIcon,
   Settings,
   LogOut,
-  Sparkles,
-  X,
 } from 'lucide-react-native';
 import { ProfilePicturePreview } from '../../components/ui/ProfilePicturePreview';
-import { WorkoutCompletionScreen } from '../workout/WorkoutCompletionScreen';
-import { WorkoutDiagnosticCard } from '../workout/WorkoutDiagnosticCard';
-import type { WorkoutDiagnostic } from '../workout/workoutDiagnostics';
 import { WorkoutPreviewModal } from '../workout/WorkoutPreviewModal';
 import { QuickWorkoutModal } from '../workout/QuickWorkoutModal';
 import { MotivationQuotesModal } from './MotivationQuotesModal';
@@ -59,7 +54,6 @@ interface HomeScreenProps {
   onNavigateToWorkout: () => void;
   onOpenMuscleAnalysis: () => void;
   onOpenLeaderboard: () => void;
-  onAskAiAboutDiagnostic?: (prompt: string) => void;
 }
 
 interface TopLiftData {
@@ -89,94 +83,6 @@ const EXERCISE_BY_ID: Map<string, Exercise> = new Map(
   EXERCISE_LIBRARY.map((e) => [e.id, e])
 );
 
-const POST_WORKOUT_PREVIEW_SESSION_ID = 'post-workout-ui-preview';
-const POST_WORKOUT_PREVIEW_STARTED_AT = new Date().toISOString();
-const POST_WORKOUT_PREVIEW_SESSION: WorkoutSession = {
-  id: POST_WORKOUT_PREVIEW_SESSION_ID,
-  userId: 'preview-user',
-  name: 'Full Body Preview',
-  startedAt: POST_WORKOUT_PREVIEW_STARTED_AT,
-  endedAt: POST_WORKOUT_PREVIEW_STARTED_AT,
-  durationSeconds: 3180,
-  status: 'completed',
-  createdAt: POST_WORKOUT_PREVIEW_STARTED_AT,
-  updatedAt: POST_WORKOUT_PREVIEW_STARTED_AT,
-};
-const POST_WORKOUT_PREVIEW_SETS: LoggedSet[] = [
-  { exerciseId: 'ex_bb_bench', weightKg: 60, reps: 10 },
-  { exerciseId: 'ex_lat_pulldown', weightKg: 50, reps: 12 },
-  { exerciseId: 'ex_leg_press', weightKg: 140, reps: 10 },
-].map((set, index) => ({
-  ...set,
-  id: `post-workout-ui-preview-set-${index + 1}`,
-  userId: 'preview-user',
-  sessionId: POST_WORKOUT_PREVIEW_SESSION_ID,
-  setIndex: 1,
-  type: 'working',
-  completed: true,
-  performedAt: POST_WORKOUT_PREVIEW_STARTED_AT,
-  createdAt: POST_WORKOUT_PREVIEW_STARTED_AT,
-  updatedAt: POST_WORKOUT_PREVIEW_STARTED_AT,
-}));
-
-const BENCH_DIAGNOSTIC_PREVIEWS: WorkoutDiagnostic[] = [
-  {
-    type: 'weight_plateau',
-    title: 'WEIGHT PLATEAU',
-    message: 'Stuck at 80 kg for 5 sessions? Let AI spot the bottleneck and fix your progression.',
-    prompt: 'Workout diagnostic: same top working weight of 80 kg for 5 consecutive sessions\nExercise: Barbell Bench Press\nCurrent session completed sets: Set 1: 80 kg × 8 reps\nMost recent previous session sets: Set 1: 80 kg × 8 reps',
-    exerciseId: 'ex_bb_bench',
-    cooldownScopeId: 'preview-plateau',
-  },
-  {
-    type: 'weight_drop',
-    title: 'LOAD DROP',
-    message: "Weight dropped on Barbell Bench Press today (50 kg → 45 kg). Want AI to check if it's fatigue, recovery, or pacing?",
-    prompt: 'Workout diagnostic: top working weight dropped from 50 kg to 45 kg\nExercise: Barbell Bench Press\nCurrent session completed sets: Set 1: 45 kg × 8 reps\nMost recent previous session sets: Set 1: 50 kg × 8 reps',
-    exerciseId: 'ex_bb_bench',
-    cooldownScopeId: 'preview-weight-drop',
-  },
-  {
-    type: 'rep_falloff',
-    title: 'SET FATIGUE',
-    message: 'Sharp rep drop across sets on Barbell Bench Press (12 → 9 → 6). Let AI optimize your rest times and set structure.',
-    prompt: 'Workout diagnostic: rep falloff from 12 to 9 to 6 reps at 50 kg\nExercise: Barbell Bench Press\nCurrent session completed sets: Set 1: 50 kg × 12 reps; Set 2: 50 kg × 9 reps; Set 3: 50 kg × 6 reps',
-    exerciseId: 'ex_bb_bench',
-    cooldownScopeId: 'preview-rep-falloff',
-  },
-  {
-    type: 'over_exertion',
-    title: 'INTENSITY CHECK',
-    message: 'That was a steep load jump from 50 kg to 65 kg on Barbell Bench Press. Let AI help protect your form and recovery.',
-    prompt: 'Workout diagnostic: over-exertion risk from a steep load jump\nExercise: Barbell Bench Press\nCurrent session completed sets: Set 1: 50 kg × 8 reps; Set 2: 65 kg × 5 reps',
-    exerciseId: 'ex_bb_bench',
-    cooldownScopeId: 'preview-over-exertion',
-  },
-];
-
-const POST_WORKOUT_DIAGNOSTIC_PREVIEWS: WorkoutDiagnostic[] = [
-  {
-    type: 'volume_intensity_dip',
-    title: 'SESSION TREND',
-    message: "Your volume is below your recent average and intensity is below your recent average. Let AI adjust your next session's targets.",
-    prompt: 'Workout diagnostic: volume / intensity dip\nWorkout: Full Body Preview\nCurrent session: 2,600 kg volume, 3.4 exercises/hour\nRecent sessions: 3,200 kg volume; 4.1 exercises/hour',
-    cooldownScopeId: 'preview-volume-intensity',
-  },
-  {
-    type: 'muscle_group_skipped',
-    title: 'MUSCLE GROUP SKIPPED',
-    message: 'You skipped Quads compared with recent sessions. Let AI rebalance your next targets.',
-    prompt: 'Workout diagnostic: key muscle groups were skipped\nWorkout: Full Body Preview\nSkipped muscle groups: Quads\nMuscles trained today: Chest, Back, Shoulders',
-    cooldownScopeId: 'preview-muscle-group',
-  },
-  {
-    type: 'return_after_break',
-    title: 'WELCOME BACK',
-    message: 'Back after 14 days away? Let AI recalibrate your targets for a safe return.',
-    prompt: 'Workout diagnostic: returning after a training break\nWorkout: Full Body Preview\nDays since last completed workout: 14\nCurrent completed sets: Set 1: 60 kg × 10 reps',
-    cooldownScopeId: 'preview-return-break',
-  },
-];
 
 // Module-level cache survives Home tab unmounts, so ordinary tab switches do
 // not reroll the quote.
@@ -218,7 +124,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onNavigateToWorkout,
   onOpenMuscleAnalysis,
   onOpenLeaderboard,
-  onAskAiAboutDiagnostic,
 }) => {
   const { tokens, resolvedMode } = useTheme();
   // Single source of truth for weight display: profile pref, default kg.
@@ -266,9 +171,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const [sessions, setSessions] = useState<WorkoutSession[]>(() => localDb.getSessions());
   const [allSets, setAllSets] = useState<LoggedSet[]>(() => localDb.getSets());
   const [isWorkoutPreviewOpen, setIsWorkoutPreviewOpen] = useState(false);
-  const [isPostWorkoutPreviewOpen, setIsPostWorkoutPreviewOpen] = useState(false);
-  const [isAiDiagnosticsPreviewOpen, setIsAiDiagnosticsPreviewOpen] = useState(false);
-  const [dismissedPreviewDiagnostics, setDismissedPreviewDiagnostics] = useState<string[]>([]);
   const [isQuickWorkoutOpen, setIsQuickWorkoutOpen] = useState(false);
   const [templates, setTemplates] = useState<WorkoutTemplate[]>(() => localDb.getTemplates());
   const [isStepsModalOpen, setIsStepsModalOpen] = useState(false);
@@ -2072,124 +1974,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           sets={allSets}
           onStartWorkout={handleStartWorkoutTemplate}
         />
-        <Modal
-          visible={isPostWorkoutPreviewOpen}
-          animationType="slide"
-          presentationStyle="fullScreen"
-          onRequestClose={() => setIsPostWorkoutPreviewOpen(false)}
-        >
-          <WorkoutCompletionScreen
-            session={POST_WORKOUT_PREVIEW_SESSION}
-            allSessions={[POST_WORKOUT_PREVIEW_SESSION]}
-            allSets={POST_WORKOUT_PREVIEW_SETS}
-            weightUnit={weightUnit}
-            onDone={() => setIsPostWorkoutPreviewOpen(false)}
-          />
-        </Modal>
-        <Modal
-          visible={isAiDiagnosticsPreviewOpen}
-          animationType="slide"
-          presentationStyle="fullScreen"
-          onRequestClose={() => setIsAiDiagnosticsPreviewOpen(false)}
-        >
-          <View style={{ flex: 1, backgroundColor: tokens.bg }}>
-            <View
-              style={{
-                paddingTop: insets.top + 12,
-                paddingHorizontal: 20,
-                paddingBottom: 14,
-                borderBottomWidth: 1,
-                borderBottomColor: tokens.border,
-                backgroundColor: tokens.surface,
-              }}
-            >
-              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9 }}>
-                  <Sparkles size={20} color="#00B4D8" />
-                  <Text style={{ color: tokens.textPrimary, fontSize: 20, fontWeight: '900' }}>
-                    AI diagnostics
-                  </Text>
-                </View>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Close AI diagnostics preview"
-                  onPress={() => setIsAiDiagnosticsPreviewOpen(false)}
-                  style={{
-                    width: 38,
-                    height: 38,
-                    borderRadius: 19,
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    borderWidth: 1,
-                    borderColor: tokens.border,
-                  }}
-                >
-                  <X size={19} color={tokens.textPrimary} />
-                </Pressable>
-              </View>
-              <Text style={{ color: tokens.textSecondary, fontSize: 12, marginTop: 7 }}>
-                Preview each diagnostic card as it appears during and after a workout.
-              </Text>
-            </View>
-            <ScrollView
-              contentContainerStyle={{
-                paddingHorizontal: 20,
-                paddingTop: 16,
-                paddingBottom: Math.max(insets.bottom, 24),
-                gap: 12,
-              }}
-              showsVerticalScrollIndicator={false}
-            >
-              <Text style={{ color: '#00B4D8', fontSize: 11, fontWeight: '900', letterSpacing: 1 }}>
-                ACTIVE WORKOUT
-              </Text>
-              {BENCH_DIAGNOSTIC_PREVIEWS.map((diagnostic) => {
-                const previewKey = `${diagnostic.type}:${diagnostic.cooldownScopeId}`;
-                if (dismissedPreviewDiagnostics.includes(previewKey)) return null;
-                return (
-                  <WorkoutDiagnosticCard
-                    key={previewKey}
-                    diagnostic={diagnostic}
-                    accessibilityPrefix="Barbell Bench Press"
-                    onDismiss={() =>
-                      setDismissedPreviewDiagnostics((current) =>
-                        current.includes(previewKey) ? current : [...current, previewKey],
-                      )
-                    }
-                    onFix={() => {
-                      setIsAiDiagnosticsPreviewOpen(false);
-                      onAskAiAboutDiagnostic?.(diagnostic.prompt);
-                    }}
-                  />
-                );
-              })}
-
-              <Text style={{ color: '#00B4D8', fontSize: 11, fontWeight: '900', letterSpacing: 1, marginTop: 8 }}>
-                POST-WORKOUT SUMMARY
-              </Text>
-              {POST_WORKOUT_DIAGNOSTIC_PREVIEWS.map((diagnostic) => {
-                const previewKey = `${diagnostic.type}:${diagnostic.cooldownScopeId}`;
-                if (dismissedPreviewDiagnostics.includes(previewKey)) return null;
-                return (
-                  <WorkoutDiagnosticCard
-                    key={previewKey}
-                    diagnostic={diagnostic}
-                    accessibilityPrefix="Full Body Preview"
-                    onDismiss={() =>
-                      setDismissedPreviewDiagnostics((current) =>
-                        current.includes(previewKey) ? current : [...current, previewKey],
-                      )
-                    }
-                    onFix={() => {
-                      setIsAiDiagnosticsPreviewOpen(false);
-                      onAskAiAboutDiagnostic?.(diagnostic.prompt);
-                    }}
-                  />
-                );
-              })}
-            </ScrollView>
-          </View>
-        </Modal>
         <QuickWorkoutModal
           isOpen={isQuickWorkoutOpen}
           onClose={() => setIsQuickWorkoutOpen(false)}

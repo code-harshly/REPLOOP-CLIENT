@@ -4,6 +4,9 @@
     "experimentalDecorators": true,
     "useDefineForClassFields": false,
     "module": "ESNext",
+    "typeRoots": [
+      "./node_modules/@types"
+    ],
     "types": [
       "jest",
       "node"

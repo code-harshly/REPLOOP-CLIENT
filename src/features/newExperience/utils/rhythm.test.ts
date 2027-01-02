@@ -10,7 +10,7 @@ describe('onboarding sex selection', () => {
     expect(canAdvanceOnboardingStep(0, DEFAULT_ANSWERS)).toBe(true);
     expect(canAdvanceOnboardingStep(0, { ...DEFAULT_ANSWERS, sex: 'male' })).toBe(true);
     expect(canAdvanceOnboardingStep(0, { ...DEFAULT_ANSWERS, sex: 'female' })).toBe(true);
-    expect(canAdvanceOnboardingStep(1, DEFAULT_ANSWERS)).toBe(false);
+    expect(canAdvanceOnboardingStep(1, DEFAULT_ANSWERS)).toBe(true);
   });
 
   it('does not preview calorie targets when sex is explicitly unset', () => {

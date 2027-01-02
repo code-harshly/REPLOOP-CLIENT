@@ -492,7 +492,6 @@ export default function MainApp() {
                 onNavigateToWorkout={() => handleSelectTab('workout')}
                 onOpenMuscleAnalysis={() => setIsMuscleAnalysisOpen(true)}
                 onOpenLeaderboard={() => setIsLeaderboardOpen(true)}
-                onAskAiAboutDiagnostic={handleOpenAiChatWithPrompt}
               />
           )}
           {currentTab === 'workout' && (
