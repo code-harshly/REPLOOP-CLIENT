@@ -18,7 +18,11 @@ export function getAccessToken(): string | null {
 
 /** Trailing slashes stripped so callers can always join with a leading '/'. */
 export function apiBase(): string {
-  return (process.env.EXPO_PUBLIC_API_URL || '').trim().replace(/\/$/, '');
+  const base = (process.env.EXPO_PUBLIC_API_URL || '').trim().replace(/\/$/, '');
+  if (Platform.OS !== 'web' && base && !/^https:\/\//i.test(base)) {
+    return '';
+  }
+  return base;
 }
 
 export function apiUrl(path: string): string {

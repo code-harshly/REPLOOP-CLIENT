@@ -16,13 +16,13 @@
       "usesAppleSignIn": true
     },
     "android": {
+      "allowBackup": false,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#000000"
       },
       "package": "com.reploop.fitness",
       "permissions": [
-        "android.permission.ACTIVITY_RECOGNITION",
         "android.permission.health.READ_STEPS"
       ]
     },
@@ -53,12 +53,6 @@
           "granularPermissions": [
             "photo"
           ]
-        }
-      ],
-      [
-        "expo-sensors",
-        {
-          "motionPermission": "Allow REPLOOP to count your steps and track daily activity."
         }
       ],
       [

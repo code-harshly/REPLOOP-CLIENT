@@ -1449,7 +1449,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             <Pressable
               onPress={onOpenMuscleAnalysis}
               accessibilityRole="button"
-              accessibilityLabel="Open analysis"
+              accessibilityLabel="Open dashboard"
               style={({ pressed }) => [
                 styles.homeShortcutCard,
                 {
@@ -1467,7 +1467,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               </View>
               <View>
                 <Text style={[styles.homeShortcutTitle, { color: tokens.textPrimary }]}>
-                  Analysis
+                  Dashboard
                 </Text>
                 <Text style={[styles.homeShortcutSubtitle, { color: tokens.textSecondary }]}>
                   Muscle balance & progress
@@ -1503,26 +1503,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 </Text>
               </View>
             </Pressable>
-          </View>
-          <View style={{ flexDirection: 'row', gap: 10, marginTop: 10 }}>
-            <Button
-              onPress={() => setIsPostWorkoutPreviewOpen(true)}
-              icon={<Play size={14} color={tokens.onAccent} />}
-              style={{ flex: 1 }}
-            >
-              Test post-workout
-            </Button>
-            <Button
-              variant="secondary"
-              onPress={() => {
-                setDismissedPreviewDiagnostics([]);
-                setIsAiDiagnosticsPreviewOpen(true);
-              }}
-              icon={<Sparkles size={14} color={tokens.accent} />}
-              style={{ flex: 1 }}
-            >
-              Test AI diagnostics
-            </Button>
           </View>
         </View>
 
